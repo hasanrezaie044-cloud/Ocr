@@ -12,7 +12,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ir.atieh.formocr.pipeline.AppLog
 import ir.atieh.formocr.pipeline.ImageLoader
@@ -37,12 +36,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // Held here, not created in the composable, so the share-sheet import
-        // and the on-screen flow are the same view model instance.
-        val vm: AppViewModel = viewModel()
         setContent {
             FormOcrTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    // viewModel() is itself @Composable, so it has to be called
+                    // inside the composition rather than in onCreate.  Hoisting
+                    // it here still gives one instance: nav host and the share
+                    // sheet both read this same object.
+                    val vm: AppViewModel = viewModel()
                     FormOcrNavHost(vm = vm)
                     SharedImport(vm)
                 }
