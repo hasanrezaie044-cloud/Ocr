@@ -2,6 +2,7 @@ package ir.atieh.formocr.pipeline
 
 import android.content.Context
 import java.io.File
+import kotlin.math.abs
 
 /**
  * End-to-end pipeline: photograph -> [FormDocument].
