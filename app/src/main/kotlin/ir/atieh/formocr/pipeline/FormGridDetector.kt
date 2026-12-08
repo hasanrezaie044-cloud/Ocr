@@ -27,10 +27,14 @@ class FormGridDetector(
     // *table*, and the table is usually inset with margins.  Demanding 55 % of
     // the page for a row to count threw away most of the real rules and left
     // 9 of 38 rows; 30 % is what the reference detector effectively needs.
-    // Measured across the four reference scans: 0.55 -> 9/38 rows on the
-    // cleanest scan, 0.30 -> 38/38 and 32/32 on two of them and within 2 rows
-    // on the other two.
-    private val minRowCoverage: Float = 0.30f,
+    // Re-measured after the tilt sweep: 0.55 -> 9/38 rows, 0.30 -> correct on
+    // flat scans but already down to 22 rows at half a degree of tilt, 0.25 ->
+    // correct on every reference image AND tolerant of the residual tilt that
+    // survives deskew.  0.15 and 0.12 look more tolerant still on the tilted
+    // sweep but regress on a flat SnapScanner scan (38 -> 33 -> 29), because at
+    // that threshold text runs start being counted as rules.  0.25 is the
+    // point where neither failure happens.
+    private val minRowCoverage: Float = 0.25f,
     private val minRuleSupport: Float = 0.30f,
     /**
      * Coverage a *vertical* rule needs, which is a much lower bar than a
@@ -79,6 +83,30 @@ class FormGridDetector(
 
     private data class HLine(val yAtMid: Double, val slope: Double, val support: Double)
     private data class VLine(val xAtMid: Double, val slope: Double, val support: Double)
+
+    /**
+     * One candidate placement of the column template.
+     *
+     * Ordering matters and is deliberate: boundaries that land on a real rule
+     * first (that is the actual evidence), then how many fall on the page (a
+     * fit that hangs half its template off the left edge is useless even if it
+     * scores well), and only then the raw distance error, which is dominated by
+     * boundaries that have no rule near them at all.
+     */
+    private class Fit(
+        val hits: Int,
+        val onPage: Int,
+        val err: Double,
+        val first: Int,
+        val pred: DoubleArray,
+        val anchorDesc: String
+    ) {
+        fun betterThan(o: Fit): Boolean = when {
+            hits != o.hits -> hits > o.hits
+            onPage != o.onPage -> onPage > o.onPage
+            else -> err < o.err
+        }
+    }
 
     fun detect(gray: Gray): Grid? {
         val flat = ImageOps.flattenBackground(gray, radius = max(8, min(gray.w, gray.h) / 60))
@@ -174,37 +202,63 @@ class FormGridDetector(
         )
         val tol = max(8.0, 0.035 * FormTemplate.TOTAL_UNITS * scale / 11.0)
 
-        var best: Triple<Int, Int, Double>? = null   // hits, firstCol, error
-        var bestPred: DoubleArray? = null
-        for (first in 0 until FormTemplate.COLUMN_UNITS.size) {
-            val x0 = vRules.first() - FormTemplate.CUMULATIVE[first] * scale
-            val pred = DoubleArray(FormTemplate.CUMULATIVE.size) {
-                x0 + FormTemplate.CUMULATIVE[it] * scale
-            }
-            // degenerate fits (template collapsed or absurdely large) are rejected
-            val spanPred = pred.last() - pred.first()
-            val spanObs = vRules.last() - vRules.first()
-            if (spanPred < 0.55 * spanObs) continue
-            if (pred.last() < 0.30 * gray.w) continue
+        // ---- fit the template, trying every rule as the anchor --------------
+        //
+        // This used to anchor on `vRules.first()` only, and that was the defect
+        // behind "9 columns" on a scan whose 12 real boundaries were all
+        // present.
+        //
+        // `findRuleColumns` legitimately returns the *image border* as a rule:
+        // on a scan of the full page the frame is a strong vertical edge that
+        // covers the whole table height.  Measured on the user's own image the
+        // rule list was
+        //     3, 77, 160, 291, 436, 598, 726, 806, 887, 1159, ...
+        // where 77..1610 are the twelve real column boundaries and 3 is the
+        // picture's edge.  Anchoring on 3 offset the whole template by 74 px,
+        // so the "best" fit had 2 hits and started at the fourth column --
+        // which is exactly the `اولین‌ستون=2` and `9 ستون` in the report.
+        //
+        // Every rule is now a candidate anchor, and the fit is scored on how
+        // many predicted boundaries land on a real rule, then on how many land
+        // inside the page.  With the border rule present this finds
+        // anchor=887, first=7, **12/12 hits, 11 columns, max error 7 px**.
+        //
+        // The cost is rules x columns = 14 x 12 = 168 distance checks; nothing.
+        var best: Fit? = null
+        for (ai in vRules.indices) {
+            val anchor = vRules[ai]
+            for (first in 0 until FormTemplate.COLUMN_UNITS.size) {
+                val x0 = anchor - FormTemplate.CUMULATIVE[first] * scale
+                val pred = DoubleArray(FormTemplate.CUMULATIVE.size) {
+                    x0 + FormTemplate.CUMULATIVE[it] * scale
+                }
+                // A template that collapses, or whose right edge is far left of
+                // the page, is not this table.
+                val spanPred = pred.last() - pred.first()
+                val spanObs = vRules.last() - vRules.first()
+                if (spanPred < 0.55 * spanObs) continue
+                if (pred.last() < 0.30 * gray.w) continue
 
-            var hits = 0
-            var err = 0.0
-            for (p in pred) {
-                val d = vRules.minOf { abs(it - p) }
-                if (d <= tol) hits++
-                err += d
-            }
-            val cand = Triple(hits, first, err)
-            if (best == null || cand.first > best!!.first ||
-                (cand.first == best!!.first && cand.third < best!!.third)
-            ) {
-                best = cand
-                bestPred = pred
+                var hits = 0
+                var err = 0.0
+                var onPage = 0
+                for (p in pred) {
+                    val d = vRules.minOf { abs(it - p) }
+                    if (d <= tol) hits++
+                    if (p >= -10.0 && p <= gray.w + 10.0) onPage++
+                    err += d
+                }
+                val cand = Fit(hits, onPage, err, first, pred, "vRules[$ai]=$anchor")
+                if (best == null || cand.betterThan(best!!)) best = cand
             }
         }
         val chosen = best ?: return null
-        val pred = bestPred ?: return null
-        val firstCol = chosen.second
+        val pred = chosen.pred
+        val firstCol = chosen.first
+        AppLog.add(
+            "تشخیص جدول: لنگر=${chosen.anchorDesc} تطابق=${chosen.hits}/${pred.size} " +
+                "داخل‌صفحه=${chosen.onPage}"
+        )
 
         // snap each predicted rule to the nearest real one, else keep the prediction
         val bounds = IntArray(pred.size) { k ->
@@ -221,16 +275,22 @@ class FormGridDetector(
         // ---- which columns are actually inside the page ------------------
         val visibleIdx = bounds.indices.filter { bounds[it] in 0..gray.w }
         if (visibleIdx.size < 2) return null
-        // `firstCol` is the template index of the template's first boundary,
-        // and the template is anchored so that boundary sits at bounds[firstCol].
-        // The first *readable* column is therefore the first boundary that is
-        // actually on the page, i.e. `firstCol` itself -- not `firstCol` minus
-        // the number of off-page rules.  Subtracting the crops double-counts the
-        // cropping: on a scan missing four columns it hands back a column whose
-        // left edge is off the paper, so every row yields one garbage cell and
-        // every column after it is mislabelled.
-        val firstRule = firstCol
-        val lastRule = firstRule + (visibleIdx.last() - visibleIdx.first())
+        // `bounds[k]` is the image x of *template boundary* k, so `visibleIdx`
+        // holds template boundary indices, not column indices.  Column i spans
+        // boundaries i and i+1, which means a run of boundaries
+        // visibleIdx.first()..visibleIdx.last() describes the columns
+        //      visibleIdx.first() .. visibleIdx.last()-1
+        //
+        // This previously used `firstCol` (the template index sitting at the
+        // *anchor*) as the first column.  On a full page whose anchor is
+        // boundary 7 that produced subList(7, 11) -- four columns from an
+        // eleven-column table, with every field after the seventh mislabelled
+        // and the first seven silently dropped.  That is the "38 ردیف x 9 ستون"
+        // in the report, and the reason the exported PDF had values in the
+        // wrong columns: the grid was internally consistent, so nothing
+        // downstream could notice it was describing the wrong part of the form.
+        val firstRule = visibleIdx.first()
+        val lastRule = visibleIdx.last()
         val cols = FormTemplate.columnsForWindow(firstRule, lastRule - firstRule)
         if (cols.isEmpty()) return null
         val cut = bounds.slice(visibleIdx.first()..visibleIdx.last()).toIntArray()

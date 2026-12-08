@@ -193,6 +193,7 @@ object Exporter {
             )
         }
         drawPageHeader(canvas)
+        y = drawQualityWarning(canvas, cells, y)
 
         // print columns right-to-left, as a Persian reader expects
         fun drawHeaderRow(c: Canvas, top: Float) {
@@ -203,6 +204,20 @@ object Exporter {
                 c.drawText(columns[i].labelFa, x + colW[i] - 4f, top + 15f, bodyPaint)
             }
             c.drawLine(margin, top + headerH - 6f, pageWidth - margin, top + headerH - 6f, linePaint)
+            // Vertical rules.
+            //
+            // The exported PDF contained 34 horizontal lines and *zero*
+            // vertical ones, so the table was printed as a stack of ruled rows
+            // with no column separators -- which is exactly the "PDF that
+            // merely looks like a table" this work is supposed to stop
+            // producing.  `fit()` also silently truncates into a column whose
+            // edges are not drawn, so a value that overflowed looked like it
+            // belonged to the neighbour.
+            var vx = pageWidth - margin
+            for (i in 0..columns.size) {
+                c.drawLine(vx, top, vx, top + headerH, linePaint)
+                if (i < columns.size) vx -= colW[i]
+            }
         }
         drawHeaderRow(canvas, y)
         y += headerH
@@ -217,6 +232,9 @@ object Exporter {
                 )
                 canvas = pageInfo.canvas
                 drawPageHeader(canvas)
+                // The warning is printed once, on page 1.  Repeating it on every
+                // continuation page would push the table down unpredictably and
+                // could push the first row off the bottom of a page.
                 y = margin + 38f
                 drawHeaderRow(canvas, y)
                 y += headerH
@@ -233,6 +251,11 @@ object Exporter {
                 canvas.drawText(shown, x + colW[i] - 4f, y + 15f, paint)
             }
             canvas.drawLine(margin, y + rowH - 5f, pageWidth - margin, y + rowH - 5f, linePaint)
+            var vxRow = pageWidth - margin
+            for (i in 0..columns.size) {
+                canvas.drawLine(vxRow, y, vxRow, y + rowH, linePaint)
+                if (i < columns.size) vxRow -= colW[i]
+            }
             y += rowH
         }
 
