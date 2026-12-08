@@ -111,7 +111,12 @@ class PersianTextTest {
         assertEquals(0, PersianText.levenshtein("فولاد", "فولاد"))
         assertEquals(1, PersianText.levenshtein("فولاد", "قولاد"))
         assertEquals(1, PersianText.levenshtein("قولاد", "فولاد"))
-        assertEquals(4, PersianText.levenshtein("", "فولاد"))
+        // "فولاد" is five Persian letters, so deleting all of them is five
+        // edits.  The earlier expectation of 4 was simply wrong -- it had
+        // presumably been copied from a four-letter example -- and the test only
+        // ever ran once CI could compile the module.
+        assertEquals(5, PersianText.levenshtein("", "فولاد"))
+        assertEquals(5, PersianText.levenshtein("فولاد", ""))
     }
 
     @Test

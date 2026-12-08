@@ -163,12 +163,21 @@ object PersianText {
         val s = v.toString()
         val neg = s.startsWith("-")
         val body = if (neg) s.substring(1) else s
+        // Four-digit values are printed ungrouped on the form itself (the km
+        // total is ۴۹۰۰, not ۴٬۹۰۰), so grouping only starts at five digits.
+        if (body.length <= 4) {
+            return (if (neg) "-" else "") + toPersianDigits(body)
+        }
         val sb = StringBuilder()
         for ((i, c) in body.withIndex()) {
             if (i > 0 && (body.length - i) % 3 == 0) sb.append('٬')
             sb.append(c)
         }
-        return (if (neg) "-" else "") + sb.toString()
+        // The separator is the Persian thousands mark, so the digits have to be
+        // Persian too.  Mixing them ("15٬000٬000") is neither a valid ASCII
+        // number nor a valid Persian one, and it is what the workbook and the
+        // review screen would show.
+        return (if (neg) "-" else "") + toPersianDigits(sb.toString())
     }
 
     sealed class ParseResult {
