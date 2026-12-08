@@ -66,7 +66,17 @@ class FormGridDetector(
         val kept = longestEvenBlock(hRows.map { it.first.toDouble() }, gray.h) ?: return null
         val bodyTops = kept.map { hRows[it] }
         val rows = bodyTops.size - 1
+        // The form has 28-42 data rows, depending on the month.  A lattice far
+        // outside that range is not a short table, it is a *failed* detection:
+        // a page tilted by a degree or two starts dropping rules, and the
+        // survivor set still forms a perfectly regular ladder.  Accepting it
+        // produces a grid whose pitch (and therefore scale, and therefore every
+        // column boundary) is wrong, so every cell is cut across real rows and
+        // the document is filled with confident garbage.  Refusing is the
+        // honest outcome: the caller reports "grid not found" and the user is
+        // asked for a straighter photo, instead of being handed wrong numbers.
         if (rows < 5) return null
+        if (rows !in 20..60) return null
         val yTop = bodyTops.first().first
         val yBottom = bodyTops.last().first
         val pitch = (yBottom - yTop).toDouble() / rows
