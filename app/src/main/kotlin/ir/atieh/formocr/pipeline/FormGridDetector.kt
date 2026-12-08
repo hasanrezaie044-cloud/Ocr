@@ -87,6 +87,11 @@ class FormGridDetector(
         // filling in.  Both numbers are consequences of the corrected local
         // threshold in ImageOps.adaptiveInk, not independent tuning.
         val ink = ImageOps.adaptiveInk(flat, window = 41, k = 0.50)
+        // Ink coverage is the single most diagnostic number in this stage: a
+        // value near zero means the threshold found no print at all, a value
+        // near one means it saturated and there are no rules left, and the
+        // healthy range for this form is roughly 0.05-0.20.
+        val inkCoverage = ink.data.count { it.toInt() != 0 }.toDouble() / (ink.w * ink.h)
 
         // ---- horizontal rules -------------------------------------------
         //
@@ -109,10 +114,21 @@ class FormGridDetector(
         val hMask = ImageOps.openHorizontal(ink, max(24, hWidth / 28))
         val hCov = ImageOps.rowCoverage(hMask, hSpan[0], hSpan[1], dilate = false)
         val hRows = findRuleRows(hCov, minRowCoverage)
-        if (hRows.size < 4) return null
+        if (hRows.size < 4) {
+            AppLog.add(
+                "تشخیص جدول: فقط ${hRows.size} خط افقی (حداقل ۴)؛ " +
+                    "پوشش بیشینه=${"%.2f".format(hCov.maxOrNull() ?: 0f)} " +
+                    "آستانه=$minRowCoverage"
+            )
+            return null
+        }
 
         // pick the longest evenly-spaced block = the table body
-        val kept = longestEvenBlock(hRows.map { it.first.toDouble() }, gray.h) ?: return null
+        val kept = longestEvenBlock(hRows.map { it.first.toDouble() }, gray.h)
+        if (kept == null) {
+            AppLog.add("تشخیص جدول: ${hRows.size} خط افقی بود ولی هیچ نردبان منظمی نداشتند")
+            return null
+        }
         val bodyTops = kept.map { hRows[it] }
         val rows = bodyTops.size - 1
         // The form has 28-42 data rows, depending on the month.  A lattice far
@@ -124,8 +140,14 @@ class FormGridDetector(
         // the document is filled with confident garbage.  Refusing is the
         // honest outcome: the caller reports "grid not found" and the user is
         // asked for a straighter photo, instead of being handed wrong numbers.
-        if (rows < 5) return null
-        if (rows !in 20..60) return null
+        if (rows < 5) {
+            AppLog.add("تشخیص جدول: نردبان فقط $rows ردیف (حداقل ۵)")
+            return null
+        }
+        if (rows !in 20..60) {
+            AppLog.add("تشخیص جدول: $rows ردیف بیرون از محدودهٔ فرم (۲۰..۶۰)؛ pitch=${"%.1f".format(pitch)}")
+            return null
+        }
         val yTop = bodyTops.first().first
         val yBottom = bodyTops.last().first
         val pitch = (yBottom - yTop).toDouble() / rows
@@ -134,11 +156,22 @@ class FormGridDetector(
         val vMask = ImageOps.openVertical(ink, max(20, (yBottom - yTop) / 26))
         val vCov = ImageOps.columnCoverage(vMask, yTop, yBottom, dilate = false)
         val vRules = findRuleColumns(vCov, minColumnSupport, max(5, gray.w / 220))
-        if (vRules.size < 2) return null
+        if (vRules.size < 2) {
+            AppLog.add(
+                "تشخیص جدول: فقط ${vRules.size} خط عمودی (حداقل ۲)؛ " +
+                    "پوشش بیشینه=${"%.2f".format(vCov.maxOrNull() ?: 0f)} آستانه=$minColumnSupport"
+            )
+            return null
+        }
 
         // ---- scale + column window --------------------------------------
         val scale = FormTemplate.WIDTH_PER_PITCH * pitch / FormTemplate.TOTAL_UNITS
         if (scale <= 0.0) return null
+        AppLog.add(
+            "تشخیص جدول: ${rows} ردیف، pitch=${"%.1f".format(pitch)}، " +
+                "${vRules.size} خط عمودی، scale=${"%.4f".format(scale)}، " +
+                "ضخامت جوهر=${"%.3f".format(inkCoverage)}"
+        )
         val tol = max(8.0, 0.035 * FormTemplate.TOTAL_UNITS * scale / 11.0)
 
         var best: Triple<Int, Int, Double>? = null   // hits, firstCol, error

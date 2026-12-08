@@ -112,6 +112,26 @@ class OcrEngine(context: Context) {
             page
         }
 
+        // Frame statistics, recorded *before* the grid search so that a failure
+        // can be told apart from a bad image.  Darkness and contrast separate
+        // "the camera saw nothing" from "the pipeline lost it", which is the
+        // question the log has to answer.
+        var dark = 0
+        var sum = 0.0
+        var sum2 = 0.0
+        for (b in upright.data) {
+            val v = b.toInt() and 0xFF
+            sum += v; sum2 += (v * v).toDouble()
+            if (v < 100) dark++
+        }
+        val n = upright.data.size.toDouble().coerceAtLeast(1.0)
+        val mean = sum / n
+        val sd = kotlin.math.sqrt(kotlin.math.max(0.0, sum2 / n - mean * mean))
+        AppLog.add(
+            "کیفیت تصویر: روشنایی=${"%.0f".format(mean)} انحراف=${"%.0f".format(sd)} " +
+                "تیره=${"%.1f".format(100.0 * dark / n)}٪"
+        )
+
         val deskewed = Deskew.autoRotate(upright)
         val grid = FormGridDetector().detect(deskewed)
         if (grid == null) {
@@ -373,7 +393,12 @@ object Deskew {
         var bestScore = -1.0
         var a = -maxDeg
         while (a <= maxDeg) {
-            val r = ImageOps.rotate(ink, a)
+            // rotateMask, not rotate: see ImageOps.rotateMask.  Rotating a
+            // mask with the photograph's out-of-bounds value (255 = white =
+            // paper for a photo, but INK for a mask) made the score grow
+            // monotonically with the angle, so the search always returned the
+            // end of its range and the true peak was never seen.
+            val r = ImageOps.rotateMask(ink, a)
             // Project the mask onto the vertical axis and sum the squares.
             val prof = DoubleArray(r.h)
             for (y in 0 until r.h) {
