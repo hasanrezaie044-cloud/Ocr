@@ -165,71 +165,61 @@ jobs:
             # The names are libtesseract.so and libleptonica.so, not the
             # libtess.so that old tess-two shipped.  A wrong name here fails the
             # build for a reason that is not a defect, so the list is explicit.
-            for abi in arm64-v8a x86_64; do
-              for lib in libtesseract.so libleptonica.so; do
-                unzip -l "$APK" | grep -q "lib/$abi/$lib" \
-                  || { echo "::error::$lib missing for $abi in $APK"; exit 1; }
-              done
+            for lib in libtesseract.so libleptonica.so libonnxruntime.so; do
+              unzip -l "$APK" | grep -q "lib/arm64-v8a/$lib" \
+                || { echo "::error::$lib missing for arm64-v8a in $APK"; exit 1; }
             done
-            echo "native OCR libraries present for arm64-v8a and x86_64"
+            echo "native OCR libraries present for arm64-v8a"
+            # Nothing else may be packaged: an extra ABI silently doubles the
+            # download, and both runtimes are large enough for that to matter.
+            if unzip -l "$APK" | grep -qE 'lib/(x86|x86_64|armeabi-v7a)/'; then
+              echo "::error::$APK carries an ABI besides arm64-v8a"
+              unzip -l "$APK" | grep -E 'lib/(x86|x86_64|armeabi-v7a)/' | head
+              exit 1
+            fi
           done
           echo "Sideload APK: $(du -h "$SL" | cut -f1)  Debug APK: $(du -h "$DBG" | cut -f1)"
 
-      - name: Upload installable APKs
+      - name: Upload the installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: app-installable-apks
-          path: |
-            app/build/outputs/apk/sideload/*.apk
-            app/build/outputs/apk/debug/*.apk
+          name: app-sideload-apk
+          path: app/build/outputs/apk/sideload/*.apk
           if-no-files-found: error
 
-      - name: Publish the installable APKs on a Release
+      - name: Publish the installable APK on a Release
         # A build artifact is not a practical way to install an app: it is a zip
         # and downloading it needs a GitHub login.  A Release asset is a plain
         # .apk over a public URL, which is what a phone can actually open.
         #
-        # Two are published on purpose.  The sideload build is minified and small
-        # but is the *only* one that has had R8 applied, so if the shrinker ever
-        # breaks something at runtime the unminified debug build is the known
-        # good fallback and must not require a new release to exist.
+        # Only the sideload build is published.  The unminified debug variant was
+        # tried as a fallback and was 73 MB -- nobody can be asked to download
+        # that on mobile data to work around a hypothetical R8 fault.  If R8 ever
+        # does break something, the artifact `app-sideload-apk` plus the failure
+        # is a better trade than a second 73 MB file on every release.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           SHA=$(git rev-parse --short HEAD)
           SL=$(find app/build/outputs/apk/sideload -name '*.apk' | head -n 1)
-          DBG=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
           test -n "$SL" || { echo "::error::no sideload APK to publish"; exit 1; }
-          test -n "$DBG" || { echo "::error::no debug APK to publish"; exit 1; }
           SIDELOAD="formocr-$SHA.apk"
-          DEBUG_APK="formocr-$SHA-debug.apk"
           cp "$SL" "$SIDELOAD"
-          cp "$DBG" "$DEBUG_APK"
           SL_SIZE=$(stat -c %s "$SIDELOAD")
-          DBG_SIZE=$(stat -c %s "$DEBUG_APK")
           {
-            echo "## Installable APKs"
+            echo "## Installable APK"
             echo
-            echo "Both are signed with the standard Android debug key, so Android"
-            echo "will install them.  No secrets are involved."
-            echo
-            echo "| File | Size | Notes |"
-            echo "| --- | --- | --- |"
-            printf '| \`%s\` | %s MB | Minified (R8). **Download this one.** |\n' \
-              "$SIDELOAD" "$((SL_SIZE / 1048576))"
-            printf '| \`%s\` | %s MB | Not minified. Fallback if the small one misbehaves. |\n' \
-              "$DEBUG_APK" "$((DBG_SIZE / 1048576))"
-            echo
-            echo "The two use different application ids, so they install side by side:"
-            echo "the minified build is \`ir.atieh.formocr\`, the fallback is"
-            echo "\`ir.atieh.formocr.debug\`.  Installing over an older build of the same"
-            echo "id keeps its data; a build signed with a different key does not, and"
-            echo "Android will ask you to uninstall first."
+            echo "**$SIDELOAD - $((SL_SIZE / 1048576)) MB** - signed with the standard"
+            echo "Android debug key, so Android installs it.  No secrets are involved."
             echo
             echo "    adb install -r $SIDELOAD"
             echo
-            echo "Then open the app and allow camera access.  Everything runs offline."
+            echo "Or open this page on the phone and tap the file.  The first time,"
+            echo "allow \"install unknown apps\" for the browser."
+            echo
+            echo "arm64 only, which covers every 64-bit Android phone.  Everything runs"
+            echo "offline: the app has no internet permission at all."
             echo
             echo "Built from commit ${GITHUB_SHA} on ${GITHUB_REF_NAME}."
           } > /tmp/notes.md
@@ -237,9 +227,17 @@ jobs:
             gh release create latest --title "Installable APK" \
               --notes-file /tmp/notes.md --latest
           fi
-          gh release upload latest "$SIDELOAD" "$DEBUG_APK" --clobber
+          gh release upload latest "$SIDELOAD" --clobber
+          # The page is what a user sees; a pile of superseded builds of the same
+          # app is actively confusing, and two of them are ~75 MB of dead weight
+          # on a repository that will keep taking new ones.
+          for old in $(gh release view latest --json assets -q '.assets[].name'); do
+            if [ "$old" != "$SIDELOAD" ]; then
+              gh release delete-asset latest "$old" --yes || true
+            fi
+          done
           gh release edit latest --notes-file /tmp/notes.md
-          echo "published $SIDELOAD ($SL_SIZE B) and $DEBUG_APK ($DBG_SIZE B)"
+          echo "published $SIDELOAD ($SL_SIZE B)"
 
       - name: Upload unit test report
         if: always()

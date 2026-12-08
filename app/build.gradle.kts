@@ -18,11 +18,20 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
-            // 64-bit only.  Tesseract4Android ships arm64-v8a, armeabi-v7a, x86
-            // and x86_64; restricting to arm64 plus the emulator's x86_64 drops
-            // two copies of libtesseract.so and libtess.so from the APK.  Every
-            // phone this app targets (Android 8+, 64-bit) is arm64.
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            // arm64-v8a only.
+            //
+            // Two native OCR runtimes are packaged here and both dominate the
+            // APK: ONNX Runtime is ~15 MB per ABI and Tesseract is ~8 MB, so
+            // every architecture added doubles the download.  The first version
+            // of this app shipped arm64 *and* x86_64 for emulator convenience
+            // and paid 25 MB of the user's data for it.
+            //
+            // Every phone this app targets is a 64-bit ARM Android device
+            // (Android 8+, i.e. arm64), and the release that was tested is
+            // arm64.  x86_64 is only needed to run on an emulator; builds for
+            // that are produced by flipping this line, not by shipping it to
+            // phones.
+            abiFilters += listOf("arm64-v8a")
         }
         resourceConfigurations += listOf("fa", "en")
     }
