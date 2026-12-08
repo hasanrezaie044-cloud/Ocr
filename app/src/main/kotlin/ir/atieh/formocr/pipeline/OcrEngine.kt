@@ -259,6 +259,41 @@ class OcrEngine(context: Context) {
         )
     }
 
+    /**
+     * Recognise a synthetic digit and return whatever came back.
+     *
+     * Returns null when the network is unavailable.  The returned string is not
+     * asserted against an expected value: the model was trained on real cells
+     * from this form and a drawn glyph is out of distribution, so a wrong digit
+     * here is not a fault.  An *empty* result is, because it means the graph
+     * produced no output at all.
+     */
+    fun selfTestDigit(): String? {
+        if (!recognizer.available) return null
+        val cell = Synthetic.glyph('۳', 64, 96)
+        val r = numericReader.selfTestRead(cell)
+        return r
+    }
+
+    /**
+     * Read Persian text from a synthetic image.
+     *
+     * The picture is "۱۴۰۵" drawn by the same generator as the digit test, so
+     * this exercises the native library, the traineddata, and the image handover
+     * to Tesseract -- the three things whose absence produced an empty date
+     * column on every device.
+     */
+    fun selfTestText(): String? {
+        val engine = textEngine ?: return null
+        val img = Synthetic.text("۱۴۰۵/۰۷/۰۱", 60, 460)
+        return try {
+            engine.readLine(img)
+        } catch (t: Throwable) {
+            AppLog.add("آزمون متن شکست خورد", t)
+            throw t
+        }
+    }
+
     /** Human-readable engine state, for the diagnostics screen. */
     fun diagnostics(): List<Pair<String, String>> = listOf(
         "مدل ارقام" to if (recognizer.available) "آماده" else "بارگذاری نشد",

@@ -136,12 +136,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     appCtx.engine().process(gray)
                 }
                 if (outcome == null) {
+                    // Before telling the user what to do about their photo,
+                    // check that the *engines* work at all.  "Grid not found" and
+                    // "Tesseract never loaded" look identical from the outside
+                    // (empty document) but only one of them is the user's fault,
+                    // and asking someone to re-shoot a perfectly good form
+                    // because a library is missing is the worst possible answer.
+                    val engineOk = withContext(Dispatchers.Default) {
+                        runCatching {
+                            ir.atieh.formocr.pipeline.SelfTest.run(appCtx.engine())
+                        }.getOrElse { t ->
+                            ir.atieh.formocr.pipeline.AppLog.add("آزمون خودکار موتور ناموفق", t)
+                            emptyList()
+                        }
+                    }
+                    val broken = engineOk.filter { !it.ok }
+                    val engineBlock = if (broken.isEmpty()) "" else
+                        "\n\n⚠ موتور OCR روی این گوشی کار نمی‌کند:\n" +
+                            broken.joinToString("\n") { "• ${it.name}: ${it.detail}" }
+                    engineOk.forEach {
+                        ir.atieh.formocr.pipeline.AppLog.add(
+                            "آزمون موتور: ${it.name}=${if (it.ok) "سالم" else "خراب"} (${it.detail})"
+                        )
+                    }
                     _progress.value = Progress(
                         stage = "تشخیص جدول", finished = true,
-                        error = "جدول فرم در تصویر پیدا نشد.\n" +
+                        error = ("جدول فرم در تصویر پیدا نشد.\n" +
                             "• صفحه را صاف و موازی دوربین بگیرید (کجی بیش از ۲ درجه جدول را خراب می‌کند)\n" +
                             "• کل جدول، با حاشیه، داخل کادر باشد\n" +
-                            "• نور یکنواخت باشد و سایه روی جدول نیفتد"
+                            "• نور یکنواخت باشد و سایه روی جدول نیفتد" + engineBlock)
                     )
                     onDone(null)
                     return@launch
