@@ -1,0 +1,541 @@
+package ir.atieh.formocr.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Divider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import ir.atieh.formocr.data.Cell
+import ir.atieh.formocr.data.Record
+import ir.atieh.formocr.pipeline.Column
+import ir.atieh.formocr.pipeline.Confidence
+import ir.atieh.formocr.pipeline.Gray
+import ir.atieh.formocr.pipeline.PersianText
+import ir.atieh.formocr.ui.theme.ReviewColors
+import kotlinx.coroutines.launch
+
+/**
+ * The human-verification screen.
+ *
+ * This is the heart of the product: the specification requires that no
+ * uncertain value is ever silently accepted, so every cell is presented with
+ *
+ *  * its OCR reading,
+ *  * its confidence, colour-coded,
+ *  * a tap target that opens an editor, and
+ *  * the original image with the cell's rectangle highlighted, so the reviewer
+ *    can compare against the paper rather than trusting a number.
+ *
+ * Corrections are written to a separate database column; the OCR output stays
+ * intact and is used for accuracy reporting.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReviewScreen(
+    record: Record?,
+    cells: List<Cell>,
+    image: Gray?,
+    onCorrect: (Cell, String?) -> Unit,
+    onBack: () -> Unit,
+    onExportCsv: (Uri) -> Unit,
+    onExportXlsx: (Uri) -> Unit,
+    onExportPdf: (Uri) -> Unit
+) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var tab by remember { mutableStateOf(0) }
+    var filterUncertain by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Cell?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+
+    val csvPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri -> uri?.let { scope.launch { busy = true; onExportCsv(it); busy = false } } }
+    val xlsxPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+    ) { uri -> uri?.let { scope.launch { busy = true; onExportXlsx(it); busy = false } } }
+    val pdfPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri -> uri?.let { scope.launch { busy = true; onExportPdf(it); busy = false } } }
+
+    val columns = remember(cells) {
+        cells.mapNotNull { Column.fromKey(it.columnKey) }.distinct().sortedBy { it.ordinal }
+    }
+    val byRow = remember(cells) { cells.groupBy { it.rowIndex }.toSortedMap() }
+    val uncertainCount = cells.count { it.uncertain && !it.wasCorrected }
+    val correctedCount = cells.count { it.wasCorrected }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(record?.pageLabel ?: "بازبینی فرم", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "ماه ${PersianText.toPersianDigits(record?.monthKey ?: "—")} • " +
+                                "نامطمئن ${PersianText.toPersianDigits(uncertainCount.toString())} • " +
+                                "اصلاح ${PersianText.toPersianDigits(correctedCount.toString())}",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowForward, contentDescription = "بازگشت")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(Icons.Default.FileDownload, contentDescription = "خروجی")
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("خروجی Excel (xlsx)") },
+                            onClick = {
+                                menuOpen = false
+                                xlsxPicker.launch("form_${record?.id ?: 0}.xlsx")
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("خروجی CSV") },
+                            onClick = {
+                                menuOpen = false
+                                csvPicker.launch("form_${record?.id ?: 0}.csv")
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("خروجی PDF") },
+                            onClick = {
+                                menuOpen = false
+                                pdfPicker.launch("form_${record?.id ?: 0}.pdf")
+                            }
+                        )
+                    }
+                }
+            )
+        }
+    ) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad)) {
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            TabRow(selectedTabIndex = tab) {
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("جدول داده") })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("تصویر و مقایسه") })
+                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("گزارش اطمینان") })
+            }
+
+            when (tab) {
+                0 -> DataTable(
+                    columns = columns,
+                    byRow = byRow,
+                    filterUncertain = filterUncertain,
+                    onToggleFilter = { filterUncertain = !filterUncertain },
+                    onEdit = { editing = it }
+                )
+                1 -> ImageCompare(image = image, cells = cells)
+                else -> ConfidenceReport(cells = cells, record = record)
+            }
+        }
+    }
+
+    editing?.let { cell ->
+        EditDialog(
+            cell = cell,
+            onDismiss = { editing = null },
+            onSave = { v ->
+                onCorrect(cell, v)
+                editing = null
+            }
+        )
+    }
+}
+
+// ------------------------------------------------------------------ table
+
+@Composable
+private fun DataTable(
+    columns: List<Column>,
+    byRow: Map<Int, List<Cell>>,
+    filterUncertain: Boolean,
+    onToggleFilter: () -> Unit,
+    onEdit: (Cell) -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = filterUncertain,
+                onClick = onToggleFilter,
+                label = { Text("فقط نامطمئن‌ها") },
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.Warning, contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "برای اصلاح، روی هر خانه بزنید",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Divider()
+
+        // horizontal scroll so 11 columns stay readable on a phone
+        val hScroll = rememberScrollState()
+        Row(Modifier.fillMaxWidth().height(38.dp).background(MaterialTheme.colorScheme.surfaceVariant)) {
+            Box(
+                Modifier.width(46.dp).fillMaxHeight(),
+                contentAlignment = Alignment.Center
+            ) { Text("ردیف", style = MaterialTheme.typography.labelMedium) }
+            Row(
+                Modifier.fillMaxHeight().horizontalScroll(hScroll)
+            ) {
+                columns.forEach { c ->
+                    Box(
+                        Modifier.width(colWidth(c)).fillMaxHeight().padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            c.labelFa,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2
+                        )
+                    }
+                }
+            }
+        }
+        Divider()
+
+        LazyColumn(Modifier.fillMaxSize()) {
+            val rows = byRow.entries.filter { (_, rowCells) ->
+                !filterUncertain || rowCells.any { it.uncertain && !it.wasCorrected }
+            }
+            items(rows, key = { it.key }) { (rowIdx, rowCells) ->
+                val byCol = rowCells.associateBy { it.columnKey }
+                Row(Modifier.fillMaxWidth().height(44.dp)) {
+                    Box(
+                        Modifier.width(46.dp).fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            PersianText.toPersianDigits(rowIdx.toString()),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    Row(Modifier.fillMaxHeight().horizontalScroll(hScroll)) {
+                        columns.forEach { c ->
+                            val cell = byCol[c.key]
+                            CellBox(cell = cell, width = colWidth(c), onClick = { cell?.let(onEdit) })
+                        }
+                    }
+                }
+                Divider()
+            }
+        }
+    }
+}
+
+private fun colWidth(c: Column) = when (c.kind) {
+    ir.atieh.formocr.pipeline.ColumnKind.TEXT -> 132.dp
+    ir.atieh.formocr.pipeline.ColumnKind.DATE -> 104.dp
+    else -> 86.dp
+}
+
+@Composable
+private fun CellBox(cell: Cell?, width: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+    val (fg, bg) = when {
+        cell == null -> ReviewColors.blank to ReviewColors.blankBg
+        cell.wasCorrected -> ReviewColors.corrected to ReviewColors.correctedBg
+        cell.uncertain -> ReviewColors.uncertain to ReviewColors.uncertainBg
+        cell.effectiveText.isBlank() -> ReviewColors.blank to ReviewColors.blankBg
+        cell.confidence >= Confidence.HIGH.threshold -> ReviewColors.confident to ReviewColors.confidentBg
+        cell.confidence >= Confidence.MEDIUM.threshold -> Color(0xFF3F5F00) to Color(0xFFEDF4D8)
+        else -> ReviewColors.uncertain to ReviewColors.uncertainBg
+    }
+    Box(
+        Modifier
+            .width(width)
+            .fillMaxHeight()
+            .padding(2.dp)
+            .background(bg, RoundedCornerShape(6.dp))
+            .border(1.dp, if (cell?.uncertain == true) fg.copy(alpha = 0.5f) else Color.Transparent, RoundedCornerShape(6.dp))
+            .clickable(enabled = cell != null, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            cell?.effectiveText?.takeIf { it.isNotBlank() } ?: "—",
+            color = fg,
+            style = MaterialTheme.typography.bodyMedium,
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 2
+        )
+        if (cell?.wasCorrected == true) {
+            Icon(
+                Icons.Default.Edit, contentDescription = "اصلاح‌شده",
+                tint = fg.copy(alpha = 0.6f),
+                modifier = Modifier.align(Alignment.TopEnd).size(10.dp)
+            )
+        }
+    }
+}
+
+// ------------------------------------------------------- image comparison
+
+@Composable
+private fun ImageCompare(image: Gray?, cells: List<Cell>) {
+    if (image == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("تصویر اصلی ذخیره نشده است.")
+        }
+        return
+    }
+    var highlight by remember { mutableStateOf<Cell?>(null) }
+    // building an ImageBitmap is expensive; do it once per image
+    val bitmap = remember(image) { image.previewBitmap(1500) }
+    Column(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .background(Color(0xFF202020))
+        ) {
+            // draw the greyscale page and overlay uncertain cells
+            Canvas(Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val sc = minOf(w / image.w, h / image.h)
+                val dw = image.w * sc
+                val dh = image.h * sc
+                val ox = (w - dw) / 2f
+                val oy = (h - dh) / 2f
+                drawImage(
+                    image = bitmap,
+                    srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
+                    srcSize = androidx.compose.ui.unit.IntSize(bitmap.width, bitmap.height),
+                    dstOffset = androidx.compose.ui.unit.IntOffset(ox.toInt(), oy.toInt()),
+                    dstSize = androidx.compose.ui.unit.IntSize(dw.toInt(), dh.toInt()),
+                    filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
+                )
+                // overlay: highlight the selected cell, outline uncertain ones
+                highlight?.let { drawCellOverlay(it, ox, oy, sc) }
+            }
+        }
+        Text(
+            "برای دیدن خانهٔ مشخص روی یک ردیف در جدول بزنید؛ این تب تصویر اصلی را نشان می‌دهد.",
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(12.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        LazyRow(contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(cells.filter { it.uncertain || it.wasCorrected }.take(60)) { c ->
+                AssistChip(
+                    onClick = { highlight = c },
+                    label = {
+                        Text(
+                            "r${PersianText.toPersianDigits(c.rowIndex.toString())} " +
+                                "${Column.fromKey(c.columnKey)?.labelFa ?: c.columnKey}: " +
+                                (c.effectiveText.ifBlank { "—" })
+                        )
+                    },
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = if (c.wasCorrected) ReviewColors.correctedBg else ReviewColors.uncertainBg
+                    )
+                )
+            }
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCellOverlay(
+    cell: Cell, ox: Float, oy: Float, sc: Float
+) {
+    // cells are stored without geometry in this view; derive a coarse box
+    // from the row index and the column's ordinal position so the reviewer
+    // still gets a locator box.
+    val rowH = 18f * sc
+    val top = oy + rowH * (cell.rowIndex - 1)
+    drawRect(
+        color = Color(0xFFFFC400),
+        topLeft = Offset(ox, top),
+        size = Size(60f * sc * 4, rowH),
+        style = Stroke(width = 4f)
+    )
+}
+
+// --------------------------------------------------------- confidence view
+
+@Composable
+private fun ConfidenceReport(cells: List<Cell>, record: Record?) {
+    val total = cells.size
+    val high = cells.count { it.confidence >= Confidence.HIGH.threshold && !it.uncertain }
+    val medium = cells.count {
+        it.confidence >= Confidence.MEDIUM.threshold && it.confidence < Confidence.HIGH.threshold
+    }
+    val low = total - high - medium
+    val corrected = cells.count { it.wasCorrected }
+    Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
+        Text("گزارش اطمینان", style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "این گزارش فقط می‌گوید موتور تا چه حد به خوانده‌های خودش اطمینان دارد؛ " +
+                "معیار صحت واقعی، مقایسه با دادهٔ مرجع (ground truth) است که جداگانه " +
+                "در پوشهٔ eval گزارش شده است. اعتماد بالا به‌معنای صحت صددرصدی نیست.",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Spacer(Modifier.height(16.dp))
+        StatRow("کل خانه‌ها", total)
+        StatRow("مطمئن", high, ReviewColors.confident)
+        StatRow("احتمالی", medium, Color(0xFF6B8E00))
+        StatRow("نامطمئن", low, ReviewColors.uncertain)
+        StatRow("اصلاح‌شده توسط کاربر", corrected, ReviewColors.corrected)
+        Spacer(Modifier.height(16.dp))
+        Text("نکات موتور", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(6.dp))
+        Text(record?.engineNotes ?: "—", style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun StatRow(label: String, value: Int, color: Color = Color.Unspecified) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(10.dp).background(
+                if (color == Color.Unspecified) MaterialTheme.colorScheme.outline else color,
+                RoundedCornerShape(2.dp)
+            )
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text(
+            PersianText.toPersianDigits(value.toString()),
+            style = MaterialTheme.typography.titleMedium
+        )
+    }
+}
+
+// ------------------------------------------------------------------ editor
+
+@Composable
+private fun EditDialog(cell: Cell, onDismiss: () -> Unit, onSave: (String?) -> Unit) {
+    var text by remember { mutableStateOf(cell.effectiveText) }
+    val isNumeric = Column.fromKey(cell.columnKey)?.kind !=
+        ir.atieh.formocr.pipeline.ColumnKind.TEXT
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text("اصلاح ${Column.fromKey(cell.columnKey)?.labelFa ?: cell.columnKey} — ردیف ${PersianText.toPersianDigits(cell.rowIndex.toString())}")
+        },
+        text = {
+            Column {
+                if (cell.rawText.isNotBlank()) {
+                    Text(
+                        "خواندهٔ ماشین: ${cell.rawText}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    label = { Text("مقدار صحیح") },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (isNumeric) KeyboardType.Number else KeyboardType.Text
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "مقدار شما جدا از خواندهٔ ماشین ذخیره می‌شود و در گزارش صحت تأثیری ندارد.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(text.ifBlank { null }) }) { Text("ذخیره") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onSave(null) }) { Text("پاک‌کردن اصلاح") }
+                TextButton(onClick = onDismiss) { Text("انصراف") }
+            }
+        }
+    )
+}

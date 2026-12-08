@@ -1,0 +1,59 @@
+{
+ "model": "app/src/main/assets/models/digits_crnn.onnx",
+ "dataset": "four supplied reference scans (C and D are the same page)",
+ "numeric_cells": 332,
+ "numeric_exact": 0.7681,
+ "digit_exact": 0.8657,
+ "per_column": {
+  "serial": {
+   "n": 71,
+   "correct": 51,
+   "exact": 0.7183,
+   "digit_accuracy": 0.8696
+  },
+  "km": {
+   "n": 104,
+   "correct": 100,
+   "exact": 0.9615,
+   "digit_accuracy": 0.9846
+  },
+  "rownum": {
+   "n": 104,
+   "correct": 56,
+   "exact": 0.5385,
+   "digit_accuracy": 0.6354
+  },
+  "highway": {
+   "n": 7,
+   "correct": 3,
+   "exact": 0.4286,
+   "digit_accuracy": 0.8571
+  },
+  "hours": {
+   "n": 46,
+   "correct": 45,
+   "exact": 0.9783,
+   "digit_accuracy": 0.9783
+  }
+ },
+ "per_form": {
+  "A": {
+   "rows": 38,
+   "cells": 304
+  },
+  "C": {
+   "rows": 33,
+   "cells": 132
+  },
+  "D": {
+   "rows": 33,
+   "cells": 264
+  }
+ },
+ "caveats": [
+  "C and D are two photographs of the same document; treat them as one session.",
+  "A is the only independent session in the set.",
+  "Figures are within-dataset only and are not a claim of general accuracy.",
+  "Text columns are read by Tesseract + closed-vocabulary snapping and are reported separately; see eval/REPORT.md."
+ ]
+}

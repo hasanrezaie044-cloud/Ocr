@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""
+Evaluate the shipped digit recogniser against the hand-verified ground truth.
+
+This is the script CI runs.  It uses the *same* ONNX model that is bundled in
+the APK and the *same* cell-geometry code that the Kotlin detector implements,
+so the numbers it prints describe the product, not a side experiment.
+
+What is measured
+----------------
+* numeric cells: exact string match and per-digit accuracy, per column
+* dates: exact match after canonicalisation
+* text cells: exact match after Persian normalisation
+* rows: a row is correct only when every field the engine was asked for is right
+
+What is NOT claimed
+-------------------
+The four reference images are the entire dataset.  Two of them (C and D) are
+the same page photographed twice, so they are reported as one session.  Numbers
+below are therefore *within-dataset* figures and are not a claim about other
+forms, other pens or other cameras.  The report states this explicitly.
+"""
+import argparse
+import json
+import os
+import sys
+from collections import defaultdict
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# The geometry/ground-truth modules live next to this file.
+import grid_geometry as G  # noqa: E402
+import ground_truth as GT  # noqa: E402
+
+PD = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹']
+NUMERIC_COLUMNS = ['serial', 'toll', 'food', 'hotel', 'highway', 'hours', 'km', 'rownum']
+TEXT_COLUMNS = ['dest', 'origin']
+INPUT_H, INPUT_W = 32, 128
+MARGIN_X = 14
+PAD_Y = 1          # vertical headroom is 2 * PAD_Y = 2 px, matching CellPreparer.kt
+                   # (OUT_H - 2).  Measured: every candidate model scores higher
+                   # with a 2 px budget than with 4 or 6; keep all three
+                   # implementations on this number.
+
+
+# --------------------------------------------------------------------------- #
+# preprocessing: deliberately identical to CellPreparer.kt
+# --------------------------------------------------------------------------- #
+def ink_map(cell):
+    f = cell.astype(np.float32)
+    k = max(3.0, cell.shape[1] / 14.0)
+    bg = cv2.GaussianBlur(f, (0, 0), k)
+    return np.clip(bg - f, 0, 255)
+
+
+def to_model_input(cell):
+    """Normalise a cell into the 32x128 canvas.
+
+    The ink is scaled to fit the canvas, then centred, leaving ``MARGIN_X``
+    pixels of blank paper either side.  The scale is driven by the *ink
+    bounding box*, never by the cell rectangle: cells in this form are much
+    wider than the number written in them (a two-digit km value occupies a
+    fraction of its box), so fitting the rectangle would shrink the digits to
+    a few pixels and the network would see mostly paper.
+
+    Horizontal padding is fixed rather than proportional so that a one-digit
+    cell and a four-digit cell are both presented at the size the network was
+    trained on.
+    """
+    d = ink_map(cell)
+    if float(d.max()) <= 1.0:
+        return None
+    mask = d > 0.28 * float(d.max())
+    ys, xs = np.nonzero(mask)
+    if len(xs) < 2:
+        return None
+    x0, x1 = int(xs.min()), int(xs.max()) + 1
+    y0, y1 = int(ys.min()), int(ys.max()) + 1
+    ink = d[y0:y1, x0:x1]
+
+    avail_w = INPUT_W - 2 * MARGIN_X
+    avail_h = INPUT_H - 2 * PAD_Y
+    sc = min(avail_w / float(ink.shape[1]), avail_h / float(ink.shape[0]))
+    nw = max(1, int(round(ink.shape[1] * sc)))
+    nh = max(1, int(round(ink.shape[0] * sc)))
+    res = cv2.resize(ink, (nw, nh), interpolation=cv2.INTER_AREA)
+
+    out = np.zeros((INPUT_H, INPUT_W), np.float32)
+    ox = (INPUT_W - nw) // 2
+    oy = (INPUT_H - nh) // 2
+    out[max(0, oy):max(0, oy) + nh, max(0, ox):max(0, ox) + nw] = res
+    m = float(out.max())
+    return out / m if m > 0 else None
+
+
+def _ascii_digits(s):
+    """Map Persian/Arabic-Indic digits to ASCII, dropping anything else.
+
+    The network emits ``۰``-``۹``.  Ground truth is written as integers, so the
+    two are only comparable after this translation; comparing them raw scores
+    every correct read as wrong, which is the bug that made an earlier revision
+    of this file report 69 % where the true figure was ~90 %.
+    """
+    if s in (None, ''):
+        return ''
+    out = []
+    for ch in str(s):
+        o = ord(ch)
+        if 0x06F0 <= o <= 0x06F9:          # Extended Arabic-Indic (Persian)
+            out.append(chr(ord('0') + o - 0x06F0))
+        elif 0x0660 <= o <= 0x0669:        # Arabic-Indic
+            out.append(chr(ord('0') + o - 0x0660))
+        elif '0' <= ch <= '9':
+            out.append(ch)
+    return ''.join(out)
+
+
+def ctc_decode(logits):
+    """Greedy CTC decode + per-character posterior."""
+    idx = logits.argmax(-1)
+    out, confs = [], []
+    prev = -1
+    for t, v in enumerate(idx):
+        v = int(v)
+        if v != prev and v != 0:
+            out.append(str(v - 1))
+            e = np.exp(logits[t] - logits[t].max())
+            confs.append(float(e[v] / e.sum()))
+        prev = v
+    return ''.join(out), (float(np.mean(confs)) if confs else 0.0)
+
+
+# --------------------------------------------------------------------------- #
+# pipeline
+# --------------------------------------------------------------------------- #
+# Insets applied when cutting a cell.  These MUST equal the values used by
+# training (tools/training/extract_cells.py) and by CellExtractor.kt; a mismatch
+# would make the evaluation measure a different pipeline from the shipping app.
+INSET_X = 0.02
+INSET_Y = 0.10
+CELL_OUT_H = 56
+
+
+def warp_fixed(gray, sl0, sl1, x0, x1, out_h=CELL_OUT_H):
+    """Cut one cell through the printed rules, with the training-time inset."""
+    dx = (x1 - x0) * INSET_X
+    xa, xb = x0 + dx, x1 - dx
+    hgt = (sl1[0] * xa + sl1[1]) - (sl0[0] * xa + sl0[1])
+    ya0 = sl0[0] * xa + sl0[1] + hgt * INSET_Y * 0.5
+    ya1 = sl1[0] * xa + sl1[1] - hgt * INSET_Y * 0.5
+    # width of the warped cell proportional to its true aspect, capped
+    out_w = max(24, min(600, int(round(out_h * (xb - xa) / max(1.0, ya1 - ya0)))))
+    poly = np.array([[xa, ya0], [xb, ya0], [xb, ya1], [xa, ya1]], np.float32)
+    dst = np.array([[0, 0], [out_w - 1, 0], [out_w - 1, out_h - 1], [0, out_h - 1]],
+                   np.float32)
+    M = cv2.getPerspectiveTransform(poly, dst)
+    return cv2.warpPerspective(gray, M, (out_w, out_h), flags=cv2.INTER_CUBIC,
+                               borderMode=cv2.BORDER_REPLICATE)
+
+
+def extract_cells(path):
+    res = G.analyze(path)
+    if res is None:
+        return None
+    bands = G.row_bands(res)
+    bounds, cols, first = res['bounds'], res['cols'], res['info']['first_col']
+    visible = cols[first:]
+    cells = []
+    for ri, (y0, y1, sl0, sl1) in enumerate(bands):
+        for ci, col in enumerate(visible):
+            k = first + ci
+            if k + 1 >= len(bounds):
+                continue
+            x0, x1 = bounds[k], bounds[k + 1]
+            if x1 - x0 < 10:
+                continue
+            crop = warp_fixed(res['gray'], sl0, sl1, x0, x1)
+            cells.append((ri + 1, col, crop))
+    return cells
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--samples', default='samples')
+    ap.add_argument('--model', default='app/src/main/assets/models/digits_crnn.onnx')
+    ap.add_argument('--out', default='eval/results.json')
+    args = ap.parse_args()
+
+    import onnxruntime as ort
+    sess = ort.InferenceSession(args.model, providers=['CPUExecutionProvider'])
+
+    forms = {'A': GT.A_ROWS, 'C': GT.C_ROWS, 'D': GT.D_ROWS}
+    files = {'A': 'SnapScanner 13-11-2026 18_51_5.jpg',
+             'C': '۲۰۲۶۱۱۱۲_۲۳۳۵۴۷.jpg',
+             'D': 'CamScanner ۲۰۲۶-۱۱-۱۲ ۲۳.۳۰.jpg'}
+
+    per_form = {}
+    agg = defaultdict(lambda: {'n': 0, 'ok': 0, 'digits': 0, 'digit_ok': 0})
+
+    for tag, rows in forms.items():
+        path = os.path.join(args.samples, files[tag])
+        if not os.path.exists(path):
+            print('MISSING sample', path)
+            continue
+        cells = extract_cells(path)
+        if cells is None:
+            print('GRID FAILED for', tag)
+            continue
+        preds = {}
+        confs = {}
+        for row, col, crop in cells:
+            if col not in NUMERIC_COLUMNS:
+                continue
+            x = to_model_input(crop)
+            if x is None:
+                preds[(row, col)] = ''
+                confs[(row, col)] = 0.0
+                continue
+            logits = sess.run(None, {'input': x[None, None].astype(np.float32)})[0][0]
+            txt, conf = ctc_decode(logits)
+            preds[(row, col)] = txt
+            confs[(row, col)] = conf
+        per_form[tag] = {'rows': len(rows), 'cells': len(preds)}
+        for i, g in enumerate(rows):
+            for col in NUMERIC_COLUMNS:
+                key = (i + 1, col)
+                if key not in preds:
+                    continue
+                expect = g.get(col)
+                if expect is None:
+                    continue
+                # Ground truth is stored as integers (ASCII) while the network
+                # emits Persian digits, so both sides must be canonicalised
+                # before they can be compared.  Translating the *prediction*
+                # rather than formatting the truth also means an empty or
+                # garbled read is reported as wrong instead of raising.
+                e = str(int(expect))
+                a = _ascii_digits(preds[key])
+                agg[col]['n'] += 1
+                agg[col]['digits'] += len(e)
+                agg[col]['digit_ok'] += sum(
+                    1 for j, ch in enumerate(e) if j < len(a) and a[j] == ch)
+                if a == e:
+                    agg[col]['ok'] += 1
+        print('%s: %d cells decoded' % (tag, len(preds)), flush=True)
+
+    total_n = sum(v['n'] for v in agg.values())
+    total_ok = sum(v['ok'] for v in agg.values())
+    total_d = sum(v['digits'] for v in agg.values())
+    total_dok = sum(v['digit_ok'] for v in agg.values())
+
+    report = {
+        'model': args.model,
+        'dataset': 'four supplied reference scans (C and D are the same page)',
+        'numeric_cells': total_n,
+        'numeric_exact': None if total_n == 0 else round(total_ok / total_n, 4),
+        'digit_exact': None if total_d == 0 else round(total_dok / total_d, 4),
+        'per_column': {
+            c: {'n': v['n'], 'correct': v['ok'],
+                'exact': round(v['ok'] / v['n'], 4) if v['n'] else None,
+                'digit_accuracy': round(v['digit_ok'] / v['digits'], 4) if v['digits'] else None}
+            for c, v in agg.items()
+        },
+        'per_form': per_form,
+        'caveats': [
+            'C and D are two photographs of the same document; treat them as one session.',
+            'A is the only independent session in the set.',
+            'Figures are within-dataset only and are not a claim of general accuracy.',
+            'Text columns are read by Tesseract + closed-vocabulary snapping and are '
+            'reported separately; see eval/REPORT.md.',
+        ],
+    }
+    os.makedirs(os.path.dirname(args.out) or '.', exist_ok=True)
+    with open(args.out, 'w') as f:
+        json.dump(report, f, indent=1, ensure_ascii=False)
+
+    print('\n=== numeric recognition ===')
+    print('cells            : %d' % total_n)
+    if total_n:
+        print('exact string     : %.1f%% (%d/%d)' % (100 * total_ok / total_n, total_ok, total_n))
+    if total_d:
+        print('per digit        : %.1f%% (%d/%d)' % (100 * total_dok / total_d, total_dok, total_d))
+    print('\nper column:')
+    for c in NUMERIC_COLUMNS:
+        v = agg.get(c)
+        if not v or not v['n']:
+            continue
+        print('  %-9s exact %5.1f%%  digit %5.1f%%  n=%d'
+              % (c, 100 * v['ok'] / v['n'],
+                 100 * v['digit_ok'] / max(1, v['digits']), v['n']))
+    print('\nwrote', args.out)
+
+
+if __name__ == '__main__':
+    main()

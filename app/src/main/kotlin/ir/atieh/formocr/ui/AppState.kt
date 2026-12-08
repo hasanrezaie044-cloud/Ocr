@@ -1,0 +1,227 @@
+package ir.atieh.formocr.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import ir.atieh.formocr.FormOcrApp
+import ir.atieh.formocr.data.Cell
+import ir.atieh.formocr.data.Record
+import ir.atieh.formocr.pipeline.FormDocument
+import ir.atieh.formocr.pipeline.Gray
+import ir.atieh.formocr.pipeline.ImageLoader
+import ir.atieh.formocr.pipeline.OcrEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Single view model for the whole flow.
+ *
+ * Keeping one holder avoids the classic bug where the review screen and the
+ * export operate on different copies of the same document.  Every mutation
+ * goes through the database so nothing can drift.
+ */
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val appCtx get() = getApplication<FormOcrApp>()
+    private val dao get() = appCtx.database.formDao()
+
+    // ------------------------------------------------------------- home list
+    private val _records = MutableStateFlow<List<Record>>(emptyList())
+    val records: StateFlow<List<Record>> = _records.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            dao.observeAll().collect { _records.value = it }
+        }
+    }
+
+    // ------------------------------------------------------------ processing
+    data class Progress(
+        val stage: String,
+        val index: Int = 0,
+        val total: Int = 0,
+        val finished: Boolean = false,
+        val error: String? = null
+    )
+
+    private val _progress = MutableStateFlow<Progress?>(null)
+    val progress: StateFlow<Progress?> = _progress.asStateFlow()
+
+    /** The document currently open in the review screen. */
+    private val _openRecordId = MutableStateFlow<Long?>(null)
+    val openRecordId: StateFlow<Long?> = _openRecordId.asStateFlow()
+
+    private val _openCells = MutableStateFlow<List<Cell>>(emptyList())
+    val openCells: StateFlow<List<Cell>> = _openCells.asStateFlow()
+
+    private val _openRecord = MutableStateFlow<Record?>(null)
+    val openRecord: StateFlow<Record?> = _openRecord.asStateFlow()
+
+    private val _openImage = MutableStateFlow<Gray?>(null)
+    val openImage: StateFlow<Gray?> = _openImage.asStateFlow()
+
+    /**
+     * Runs OCR on a picture and stores the result.
+     *
+     * The engine is invoked on [Dispatchers.Default] and the UI only ever sees
+     * progress ticks, because a full page takes a second or two on a mid-range
+     * phone and blocking the main thread there would ANR.
+     */
+    fun process(gray: Gray, sourceLabel: String, onDone: (Long?) -> Unit) {
+        viewModelScope.launch {
+            _progress.value = Progress(stage = "آماده‌سازی موتور OCR")
+            try {
+                val outcome = withContext(Dispatchers.Default) {
+                    appCtx.engine().process(gray)
+                }
+                if (outcome == null) {
+                    _progress.value = Progress(
+                        stage = "تشخیص جدول", finished = true,
+                        error = "جدول فرم در تصویر پیدا نشد. تصویر را کامل‌تر و با نور یکنواخت بگیرید."
+                    )
+                    onDone(null)
+                    return@launch
+                }
+                _progress.value = Progress(stage = "ذخیرهٔ نتیجه", finished = false)
+
+                val doc = outcome.document
+                val imageFile = withContext(Dispatchers.IO) {
+                    ImageLoader.saveJpeg(appCtx, gray, "page_${System.currentTimeMillis()}.jpg")
+                }
+                val cells = doc.toCells()
+                val uncertain = cells.count { it.uncertain }
+                val record = Record(
+                    capturedAt = System.currentTimeMillis(),
+                    monthKey = doc.monthKeyOrNull(),
+                    pageLabel = sourceLabel,
+                    account = doc.header.account,
+                    rowCount = doc.rows.size,
+                    imagePath = imageFile.name,
+                    gridConfidence = doc.meta.gridConfidence,
+                    engineNotes = buildNotes(doc, outcome.diagnostics, uncertain),
+                    modelTag = "${doc.meta.digitModel} / ${doc.meta.textModel}"
+                )
+                val id = withContext(Dispatchers.IO) { dao.save(record, cells) }
+                _progress.value = _progress.value?.copy(finished = true)
+                onDone(id)
+            } catch (t: Throwable) {
+                _progress.value = Progress(
+                    stage = "خطا", finished = true,
+                    error = t.message ?: t.javaClass.simpleName
+                )
+                onDone(null)
+            }
+        }
+    }
+
+    private fun buildNotes(
+        doc: FormDocument,
+        d: OcrEngine.Diagnostics,
+        uncertain: Int
+    ): String {
+        val sb = StringBuilder()
+        sb.append("ردیف‌های یافت‌شده: ").append(doc.rows.size)
+        sb.append(" | ستون‌ها: ").append(d.columnsSeen)
+        sb.append(" | تطابق خطوط جدول: ").append(d.ruleHits)
+        sb.append(" | اعتماد شبکه: ").append("%.2f".format(d.gridConfidence))
+        sb.append(" | نامطمئن: ").append(uncertain).append('/').append(doc.meta.totalFields)
+        if (!d.digitModel) sb.append(" | مدل ارقام بارگذاری نشد: ").append(d.digitError ?: "?")
+        if (!d.textEngine) sb.append(" | موتور متن بارگذاری نشد: ").append(d.textError ?: "?")
+        return sb.toString()
+    }
+
+    fun clearProgress() {
+        _progress.value = null
+    }
+
+    // ---------------------------------------------------------------- review
+    fun open(id: Long) {
+        viewModelScope.launch {
+            val rec = withContext(Dispatchers.IO) { dao.record(id) }
+            _openRecord.value = rec
+            _openRecordId.value = id
+            _openCells.value = withContext(Dispatchers.IO) { dao.cells(id) }
+            val path = rec?.imagePath
+            _openImage.value = withContext(Dispatchers.IO) {
+                if (path == null) null
+                else ImageLoader.fromFile(
+                    java.io.File(java.io.File(appCtx.filesDir, "pages"), path)
+                )?.gray
+            }
+        }
+    }
+
+    fun closeDocument() {
+        _openRecordId.value = null
+        _openRecord.value = null
+        _openCells.value = emptyList()
+        _openImage.value = null
+    }
+
+    /** Persist a human correction.  The OCR [Cell.rawText] is untouched. */
+    fun correct(cell: Cell, newValue: String?) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                dao.correct(cell.id, newValue?.takeIf { it.isNotBlank() }, System.currentTimeMillis())
+                _openCells.value = dao.cells(cell.recordId)
+            }
+        }
+    }
+
+    fun deleteRecord(id: Long) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { dao.deleteRecord(id) }
+        }
+    }
+
+    suspend fun search(q: String): List<Record> = withContext(Dispatchers.IO) {
+        if (q.isBlank()) dao.allRecords() else dao.search(q)
+    }
+
+    suspend fun allCells(id: Long): List<Cell> = withContext(Dispatchers.IO) { dao.cellsSync(id) }
+
+    companion object {
+        fun todayLabel(): String =
+            SimpleDateFormat("yyyy/MM/dd", Locale.US).format(Date())
+    }
+}
+
+/** Convert an in-memory [FormDocument] into persistable [Cell] rows. */
+fun FormDocument.toCells(): List<Cell> {
+    val out = ArrayList<Cell>()
+    for (row in rows) {
+        for ((col, v) in row.fields) {
+            out.add(
+                Cell(
+                    recordId = 0,
+                    rowIndex = row.index,
+                    columnKey = col.key,
+                    rawText = v.raw,
+                    normalizedText = v.normalized,
+                    confidence = v.confidence,
+                    uncertain = v.uncertain,
+                    note = v.note
+                )
+            )
+        }
+    }
+    return out
+}
+
+/** Best-effort Jalali month key ("1405/05") extracted from the date cells. */
+fun FormDocument.monthKeyOrNull(): String? {
+    val counts = HashMap<String, Int>()
+    for (row in rows) {
+        val d = row.fields.entries.firstOrNull { it.key.key == "date" }?.value?.asDate() ?: continue
+        val key = d.take(7)
+        counts[key] = (counts[key] ?: 0) + 1
+    }
+    return counts.maxByOrNull { it.value }?.key
+}
