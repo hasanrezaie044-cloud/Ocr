@@ -1,6 +1,6 @@
 # Build log (failure)
 
-Commit d96ae173e086965b2cf105751fdadd62d84aa3f6, run 48116565917.
+Commit f1ad2f541458017131aa7128dd3710eca57a01f9, run 48135151807.
 
 ```
 
@@ -40,9 +40,14 @@ Daemon will be stopped at the end of the build
 w: [ksp] /home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/data/FormDatabase.kt:15: Schema export directory was not provided to the annotation processor so Room cannot export the schema. You can either provide `room.schemaLocation` annotation processor argument by applying the Room Gradle plugin (id 'androidx.room') OR set exportSchema to false.
 
 > Task :app:compileDebugKotlin FAILED
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt:280:13 Unresolved reference 'abs'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt:328:20 Unresolved reference 'abs'.
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_6-1796750339691.json
+e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/pipeline/Components.kt:51:34 Unresolved reference 'max'.
+e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/pipeline/Components.kt:51:49 Unresolved reference 'min'.
+e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/pipeline/DocumentDetector.kt:135:67 Argument type mismatch: actual type is 'kotlin.Float', but 'kotlin.Double' was expected.
+e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/pipeline/DocumentDetector.kt:156:30 No value passed for parameter 'data'.
+e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/pipeline/DocumentDetector.kt:169:29 No value passed for parameter 'data'.
+e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/DocumentAnalyzer.kt:278:57 Unresolved reference 'min'.
+e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/DocumentAnalyzer.kt:340:32 Unresolved reference 'min'.
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_6-1796755918454.json
 
 FAILURE: Build failed with an exception.
 
@@ -251,6 +256,6 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilat
 	... 2 more
 
 
-BUILD FAILED in 23s
+BUILD FAILED in 28s
 18 actionable tasks: 5 executed, 13 from cache
 ```
