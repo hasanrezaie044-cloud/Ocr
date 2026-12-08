@@ -132,6 +132,88 @@ object ImageOps {
         return d
     }
 
+    /**
+     * Square binary closing: dilate then erode with a [size] x [size] box.
+     *
+     * Used by [DocumentDetector] to bridge the gaps that printed text and
+     * handwriting punch into the paper's silhouette.  The radius has to stay
+     * small -- a large close will also bridge the paper to whatever bright
+     * object happens to be behind it, merging two regions into a shape that has
+     * no four-cornered interpretation.
+     */
+    fun close(bin: Gray, size: Int): Gray = erodeSquare(dilateSquare(bin, size), size)
+
+    /** Square binary opening: erode then dilate. Removes specks. */
+    fun openSquare(bin: Gray, size: Int): Gray = dilateSquare(erodeSquare(bin, size), size)
+
+    fun dilateSquare(bin: Gray, size: Int): Gray {
+        val r = max(1, size / 2)
+        val out = Gray.of(bin.w, bin.h, 0)
+        // Separable: horizontal then vertical, which turns O(size^2) per pixel
+        // into two O(size) passes and is what makes this affordable per frame.
+        val tmp = Gray.of(bin.w, bin.h, 0)
+        for (y in 0 until bin.h) {
+            for (x in 0 until bin.w) {
+                var hit = false
+                val x0 = max(0, x - r)
+                val x1 = min(bin.w - 1, x + r)
+                var xx = x0
+                while (xx <= x1) {
+                    if (bin[xx, y] != 0) { hit = true; break }
+                    xx++
+                }
+                if (hit) tmp[x, y] = 255
+            }
+        }
+        for (y in 0 until bin.h) {
+            val y0 = max(0, y - r)
+            val y1 = min(bin.h - 1, y + r)
+            for (x in 0 until bin.w) {
+                var hit = false
+                var yy = y0
+                while (yy <= y1) {
+                    if (tmp[x, yy] != 0) { hit = true; break }
+                    yy++
+                }
+                if (hit) out[x, y] = 255
+            }
+        }
+        return out
+    }
+
+    fun erodeSquare(bin: Gray, size: Int): Gray {
+        val r = max(1, size / 2)
+        val tmp = Gray.of(bin.w, bin.h, 0)
+        val out = Gray.of(bin.w, bin.h, 0)
+        for (y in 0 until bin.h) {
+            for (x in 0 until bin.w) {
+                var all = true
+                val x0 = max(0, x - r)
+                val x1 = min(bin.w - 1, x + r)
+                var xx = x0
+                while (xx <= x1) {
+                    if (bin[xx, y] == 0) { all = false; break }
+                    xx++
+                }
+                if (all) tmp[x, y] = 255
+            }
+        }
+        for (y in 0 until bin.h) {
+            val y0 = max(0, y - r)
+            val y1 = min(bin.h - 1, y + r)
+            for (x in 0 until bin.w) {
+                var all = true
+                var yy = y0
+                while (yy <= y1) {
+                    if (tmp[x, yy] == 0) { all = false; break }
+                    yy++
+                }
+                if (all) out[x, y] = 255
+            }
+        }
+        return out
+    }
+
     // ------------------------------------------------------------ binarising
     /**
      * Adaptive (Sauvola-style) binarisation that returns an *ink mask*
@@ -381,6 +463,31 @@ object ImageOps {
 
     // --------------------------------------------------------- projections
     /** Fraction of rows that contain ink, per column. */
+    /**
+     * Horizontal extent of the pixels set in [bin], as `[x0, x1]` inclusive.
+     *
+     * Used as the denominator when a coverage ratio is meant to describe a
+     * *table* rather than a whole page: printed rules span the table, and the
+     * white margin around it would otherwise make every rule look short.
+     * Falls back to the full width when the mask is empty.
+     */
+    fun inkColumnSpan(bin: Gray): IntArray {
+        var left = -1
+        var right = -1
+        for (x in 0 until bin.w) {
+            var any = false
+            for (y in 0 until bin.h) {
+                if (bin[x, y] != 0) { any = true; break }
+            }
+            if (any) {
+                if (left < 0) left = x
+                right = x
+            }
+        }
+        if (left < 0) return intArrayOf(0, bin.w - 1)
+        return intArrayOf(left, right)
+    }
+
     fun columnCoverage(bin: Gray, y0: Int, y1: Int, dilate: Boolean = true): FloatArray {
         val out = FloatArray(bin.w)
         val a = max(0, y0); val b = min(bin.h, y1)

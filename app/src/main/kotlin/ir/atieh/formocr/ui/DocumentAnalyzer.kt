@@ -1,0 +1,486 @@
+package ir.atieh.formocr.ui
+
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import ir.atieh.formocr.pipeline.AppLog
+import ir.atieh.formocr.pipeline.DocumentDetector
+import ir.atieh.formocr.pipeline.Gray
+import ir.atieh.formocr.pipeline.ImageOps
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * What the live overlay is currently telling the user.
+ *
+ * These are separate states rather than independent flags because the trace has
+ * to be honest: "table found" must never be shown on the strength of the phone
+ * being level, and "document found" must never be inferred from the level
+ * sensor.  Each value below is produced by an actual result from
+ * [DocumentDetector] on an actual camera frame.
+ */
+enum class ScanStage {
+    SEARCHING_DOCUMENT,
+    DOCUMENT_FOUND,
+    SEARCHING_TABLE,
+    TABLE_FOUND,
+    READY
+}
+
+/**
+ * Immutable snapshot of one analysis result, in **preview widget coordinates**.
+ *
+ * Converting to widget coordinates inside the analyser rather than in the
+ * composable keeps the rotation/translation logic in one place, and means the
+ * overlay never has to know how CameraX cropped the frame.
+ */
+data class ScanOverlay(
+    val documentQuad: FloatArray?,   // 8 floats, TL TR BR BL, or null
+    val tableQuad: FloatArray?,      // 8 floats, TL TR BR BL, or null
+    val stage: ScanStage,
+    val tableRows: Int = 0,
+    val tableCols: Int = 0
+) {
+    /** True when the document outline has locked onto something stable. */
+    val documentStable: Boolean get() = documentQuad != null
+
+    companion object {
+        val EMPTY = ScanOverlay(null, null, ScanStage.SEARCHING_DOCUMENT)
+    }
+}
+
+/**
+ * Analyses camera frames to find the sheet and the table inside it, live.
+ *
+ * Three requirements shape this design:
+ *
+ *  * **It must not slow the preview down.** Frames are sampled -- one analysis
+ *    at a time, and never more often than [MIN_INTERVAL_MS] apart.  CameraX
+ *    delivers a new frame every 33 ms; running edge detection on all of them
+ *    would starve the preview on a mid-range phone.  Analysis additionally runs
+ *    at a fixed small width, so the cost does not grow with the sensor's
+ *    megapixels.
+ *
+ *  * **The outline must not jitter.** A raw detection per frame jumps by tens
+ *    of pixels as the threshold happens to change.  Detections are smoothed
+ *    against the previous one both in time (exponential) and by a confidence
+ *    rule: a new quad is accepted only when it agrees broadly with the old one,
+ *    otherwise it has to be reported twice before it is believed.  A single
+ *    wild frame can therefore never drag the outline across the screen.
+ *
+ *  * **Nothing is shown that was not measured.** If detection fails, the overlay
+ *    clears rather than leaving a stale green box on screen.  A stale box is
+ *    worse than none: the user aims at it and the capture then fails.
+ */
+class DocumentAnalyzer(
+    private val listener: (ScanOverlay) -> Unit
+) : ImageAnalysis.Analyzer {
+
+    /**
+     * Size of the preview widget, in the same pixels Compose draws in.
+     *
+     * CameraX fills that widget with FILL_CENTER, so the camera frame is scaled
+     * to *cover* it and the overflow is cropped.  Mapping frame pixels to widget
+     * pixels therefore needs the scale factor and the crop offset, both derived
+     * from the two aspect ratios.  Without this the outlines are drawn at the
+     * analyser resolution in widget space -- a box a few centimetres across in
+     * the top-left corner -- which looks exactly like "detection is broken".
+     */
+    @Volatile
+    var widgetWidth: Int = 0
+
+    @Volatile
+    var widgetHeight: Int = 0
+
+    /** One analysis in flight at a time; a second frame is dropped, not queued. */
+    private val busy = AtomicBoolean(false)
+
+    private var lastRunAt = 0L
+
+    // --- temporal state -----------------------------------------------------
+    private var smoothed: FloatArray? = null
+    /** Consecutive frames a candidate has agreed with the smoothed quad. */
+    private var agreement = 0
+    /** A pending candidate that did not yet agree with the smoothed quad. */
+    private var candidate: FloatArray? = null
+    private var candidateCount = 0
+
+    private var smoothedTable: FloatArray? = null
+    private var lastStage = ScanStage.SEARCHING_DOCUMENT
+    private var lastTableRows = 0
+    private var lastTableCols = 0
+
+    override fun analyze(image: ImageProxy) {
+        val now = System.currentTimeMillis()
+        if (now - lastRunAt < MIN_INTERVAL_MS) {
+            image.close()
+            return
+        }
+        if (!busy.compareAndSet(false, true)) {
+            image.close()
+            return
+        }
+        lastRunAt = now
+        try {
+            val gray = toGray(image) ?: run {
+                listener(ScanOverlay(smoothed, smoothedTable, lastStage))
+                return
+            }
+            analyzeGray(gray)
+        } catch (t: Throwable) {
+            // A crash here would take the preview down with it.  The analysis
+            // path is best-effort by design: the shutter still works without it.
+            AppLog.add("تحلیل زندهٔ دوربین ناموفق", t)
+            listener(ScanOverlay(null, null, ScanStage.SEARCHING_DOCUMENT))
+        } finally {
+            busy.set(false)
+            image.close()
+        }
+    }
+
+    private fun analyzeGray(gray: Gray) {
+        val docRaw = DocumentDetector.find(gray)
+        val doc = smoothDocument(docRaw)
+
+        if (doc == null) {
+            // Document lost: the table inside it cannot be trusted either, so
+            // both outlines go away together rather than one outliving the other.
+            smoothedTable = null
+            agreement = 0
+            lastStage = ScanStage.SEARCHING_DOCUMENT
+            listener(ScanOverlay(null, null, lastStage))
+            return
+        }
+
+        // ---- table inside the document -----------------------------------
+        //
+        // Independent from the document search: this looks for the longest
+        // evenly spaced run of horizontal rules *within* the sheet, which is the
+        // same signal the offline grid detector uses.  It runs on a cropped,
+        // deskewed copy so a tilted sheet does not smear the projection.
+        val table = findTable(gray, doc)
+        smoothedTable = if (table == null) null else smoothQuad(table, smoothedTable)
+
+        val stage = when {
+            smoothedTable != null && agreement >= STABLE_FRAMES -> ScanStage.READY
+            smoothedTable != null -> ScanStage.TABLE_FOUND
+            else -> ScanStage.DOCUMENT_FOUND
+        }
+        lastStage = stage
+        listener(
+            ScanOverlay(
+                documentQuad = toWidget(doc, gray.w, gray.h),
+                tableQuad = smoothedTable?.let { toWidget(it, gray.w, gray.h) },
+                stage = stage,
+                tableRows = lastTableRows,
+                tableCols = lastTableCols
+            )
+        )
+    }
+
+    /**
+     * Temporal smoothing of the document quad.
+     *
+     * Agreement is judged by relative corner displacement, not absolute: the
+     * sheet legitimately moves a few pixels between frames while the user
+     * breathes, and treating that as disagreement would make the outline feel
+     * frozen.  A quarter of the quad's own size is the tolerance -- big enough
+     * to absorb hand tremor, small enough that a genuinely different outline
+     * (the user turned the phone) has to prove itself over two frames.
+     */
+    private fun smoothDocument(raw: DocumentDetector.Quad?): FloatArray? {
+        if (raw == null) {
+            smoothed = null
+            candidate = null
+            candidateCount = 0
+            return null
+        }
+        val flat = floatArrayOf(
+            raw.x[0], raw.y[0], raw.x[1], raw.y[1],
+            raw.x[2], raw.y[2], raw.x[3], raw.y[3]
+        )
+        val prev = smoothed
+        if (prev == null) {
+            smoothed = flat
+            agreement = 1
+            return flat
+        }
+        val tolerance = raw.meanSize() * AGREEMENT_FRACTION
+        if (maxCornerDistance(prev, flat) <= tolerance) {
+            // Same sheet: blend, so the outline follows without twitching.
+            for (i in 0 until 8) prev[i] = prev[i] + SMOOTHING * (flat[i] - prev[i])
+            agreement++
+            candidate = null
+            candidateCount = 0
+            return prev
+        }
+        // Disagrees.  Believe it only after it repeats -- a one-frame jump is
+        // almost always a threshold artefact, not a real change of view.
+        val c = candidate
+        if (c != null && maxCornerDistance(c, flat) <= tolerance) {
+            candidateCount++
+            if (candidateCount >= CONFIRM_FRAMES) {
+                smoothed = flat
+                candidate = null
+                candidateCount = 0
+                agreement = 1
+                return flat
+            }
+        } else {
+            candidate = flat.copyOf()
+            candidateCount = 1
+        }
+        return prev
+    }
+
+    private fun smoothQuad(raw: FloatArray, prev: FloatArray?): FloatArray {
+        if (prev == null) return raw.copyOf()
+        var size = 0f
+        for (i in 0 until 4) {
+            val j = (i + 1) % 4
+            size += hypot(raw[j * 2] - raw[i * 2], raw[j * 2 + 1] - raw[i * 2 + 1])
+        }
+        size /= 4f
+        if (maxCornerDistance(prev, raw) <= size * 0.3f) {
+            for (i in 0 until 8) prev[i] = prev[i] + SMOOTHING * (raw[i] - prev[i])
+            return prev
+        }
+        return raw.copyOf()
+    }
+
+    /**
+     * Locate the table inside [doc].
+     *
+     * Deliberately the cheapest possible version of what the offline detector
+     * does, because this runs while the preview is live: rectify the sheet at a
+     * small fixed width, project the ink onto the vertical axis, and look for the
+     * longest run of peaks with an even spacing.  Rows are counted from that
+     * pitch.  It is a *guide*, not the reading pipeline -- the real geometry is
+     * computed once, on the captured still.
+     */
+    private fun findTable(gray: Gray, doc: FloatArray): FloatArray? {
+        val quad = DocumentDetector.Quad(
+            floatArrayOf(doc[0], doc[2], doc[4], doc[6]),
+            floatArrayOf(doc[1], doc[3], doc[5], doc[7])
+        )
+        val flatPage = try {
+            ir.atieh.formocr.pipeline.Perspective.rectify(gray, quad) ?: return null
+        } catch (t: Throwable) {
+            return null
+        }
+        if (flatPage.w < 120 || flatPage.h < 160) return null
+
+        val ink = ImageOps.adaptiveInk(
+            ImageOps.flattenBackground(flatPage, max(8, min(flatPage.w, flatPage.h) / 60)),
+            window = 41, k = 0.50
+        )
+        val span = ImageOps.inkColumnSpan(ink)
+        val tableW = span[1] - span[0]
+        if (tableW < 80) return null
+
+        val hMask = ImageOps.openHorizontal(ink, max(20, tableW / 28))
+        val cov = ImageOps.rowCoverage(hMask, span[0], span[1], dilate = false)
+        // Same 0.30 the offline detector uses; measured on reference scans.
+        val peaks = ArrayList<Int>()
+        for (y in 1 until cov.size - 1) {
+            if (cov[y] < 0.30f) continue
+            if (cov[y] >= cov[y - 1] && cov[y] >= cov[y + 1]) peaks.add(y)
+        }
+        if (peaks.size < 8) return null
+
+        // Longest run whose consecutive gaps are consistent.  Nine rows is one
+        // data row plus its borders: below that it is not this form's table.
+        var bestStart = 0
+        var bestLen = 0
+        for (s in 0 until peaks.size - 4) {
+            var pitch = 0f
+            var end = s
+            for (j in s + 1 until peaks.size) {
+                val d = (peaks[j] - peaks[end]).toFloat()
+                if (pitch == 0f) {
+                    if (d < 6f) continue
+                    pitch = d
+                    end = j
+                    continue
+                }
+                val k = Math.round(d / pitch).toFloat()
+                if (k < 1f || k > 2f) continue
+                if (abs(d - k * pitch) > 0.18f * pitch) continue
+                end = j
+                pitch = 0.75f * pitch + 0.25f * (d / k)
+            }
+            if (end - s > bestLen) { bestLen = end - s; bestStart = s }
+        }
+        val rows = bestLen
+        if (rows < 8) return null
+        lastTableRows = rows
+        lastTableCols = estimateColumns(ink, span[0], span[1], flatPage, peaks[bestStart], peaks[bestStart + bestLen])
+
+        // Express the table back in *source* coordinates so the overlay can draw
+        // it.  Only the vertical extent is meaningful here -- the horizontal
+        // extent is the ink span -- and it is mapped through the same quad, so a
+        // tilted sheet still gets a correctly slanted outline.
+        val topFlat = peaks[bestStart].toFloat() / flatPage.h
+        val botFlat = peaks[bestStart + bestLen].toFloat() / flatPage.h
+        return lerpQuad(doc, quad, topFlat, botFlat, span[0].toFloat() / flatPage.w, span[1].toFloat() / flatPage.w)
+    }
+
+    /** Count vertical rules inside the table band, as a column estimate. */
+    private fun estimateColumns(
+        ink: Gray, x0: Int, x1: Int, page: Gray, yTop: Int, yBot: Int
+    ): Int {
+        val band = max(10, (yBot - yTop) / 2)
+        val mask = ImageOps.openVertical(ink, band)
+        val cov = ImageOps.columnCoverage(mask, yTop, yBot, dilate = false)
+        var count = 0
+        for (x in x0 + 1 until min(x1, cov.size - 1)) {
+            if (cov[x] < 0.30f) continue
+            if (cov[x] >= cov[x - 1] && cov[x] >= cov[x + 1]) count++
+        }
+        return count
+    }
+
+    /**
+     * Map a rectangle in rectified-page coordinates back onto the source quad.
+     *
+     * Bilinear interpolation between the quad's four edges -- exact for the
+     * y extent and a good approximation in x, which is all a guide outline
+     * needs.
+     */
+    private fun lerpQuad(
+        doc: FloatArray, @Suppress("UNUSED_PARAMETER") q: DocumentDetector.Quad,
+        vTop: Float, vBot: Float, uLeft: Float, uRight: Float
+    ): FloatArray {
+        fun point(u: Float, v: Float): FloatArray {
+            // Top edge and bottom edge, then blend between them.
+            val tx = doc[0] + (doc[2] - doc[0]) * u
+            val ty = doc[1] + (doc[3] - doc[1]) * u
+            val bx = doc[6] + (doc[4] - doc[6]) * u
+            val by = doc[7] + (doc[5] - doc[7]) * u
+            return floatArrayOf(tx + (bx - tx) * v, ty + (by - ty) * v)
+        }
+        val tl = point(uLeft, vTop)
+        val tr = point(uRight, vTop)
+        val br = point(uRight, vBot)
+        val bl = point(uLeft, vBot)
+        return floatArrayOf(tl[0], tl[1], tr[0], tr[1], br[0], br[1], bl[0], bl[1])
+    }
+
+    /**
+     * Convert a camera frame to greyscale [Gray], upright.
+     *
+     * Only the Y plane is read when the frame is YUV: that is the luminance the
+     * detector wants and it skips the colour conversion entirely. YUV frames are
+     * also already at a modest resolution, unlike a JPEG.
+     */
+    private fun toGray(image: ImageProxy): Gray? {
+        val rotation = image.imageInfo.rotationDegrees
+        val w = image.width
+        val h = image.height
+        if (w < 40 || h < 40) return null
+
+        val plane = image.planes[0]
+        val buffer = plane.buffer
+        val rowStride = plane.rowStride
+        val pixelStride = plane.pixelStride
+        buffer.rewind()
+        val gray = Gray.of(w, h)
+        if (pixelStride == 1 && rowStride == w) {
+            buffer.get(gray.data, 0, minOf(buffer.remaining(), w * h))
+        } else {
+            val row = ByteArray(rowStride)
+            for (y in 0 until h) {
+                val n = minOf(rowStride, buffer.remaining())
+                buffer.get(row, 0, n)
+                var x = 0
+                var i = 0
+                while (x < w && i + pixelStride <= n) {
+                    gray.data[y * w + x] = row[i]
+                    x++
+                    i += pixelStride
+                }
+            }
+        }
+        // Rotation is applied here rather than on the overlay: the coordinates
+        // the listener receives are in the *widget's* frame, which is what it
+        // draws in.  A 90-degree rotation swaps the dimensions.
+        return when (rotation) {
+            90 -> rotateGray(gray, true)
+            180 -> rotateGray(rotateGray(gray, true), true)
+            270 -> rotateGray(gray, false)
+            else -> gray
+        }
+    }
+
+    private fun rotateGray(src: Gray, clockwise: Boolean): Gray {
+        val out = Gray.of(src.h, src.w)
+        for (y in 0 until src.h) {
+            for (x in 0 until src.w) {
+                if (clockwise) out[src.h - 1 - y, x] = src[x, y]
+                else out[y, src.w - 1 - x] = src[x, y]
+            }
+        }
+        return out
+    }
+
+    /**
+     * Map a quad from frame coordinates to preview-widget coordinates.
+     *
+     * FILL_CENTER means: scale by the larger of the two ratios so the frame
+     * covers the widget, then centre it, then crop whatever hangs off the edge.
+     * Returns null when the widget has not been laid out yet -- drawing nothing
+     * for one frame is correct, drawing at the wrong scale is not.
+     */
+    private fun toWidget(quad: FloatArray, frameW: Int, frameH: Int): FloatArray? {
+        val vw = widgetWidth
+        val vh = widgetHeight
+        if (vw <= 0 || vh <= 0 || frameW <= 0 || frameH <= 0) return null
+        val sx = vw.toFloat() / frameW
+        val sy = vh.toFloat() / frameH
+        val s = max(sx, sy)
+        val dx = (vw - frameW * s) / 2f
+        val dy = (vh - frameH * s) / 2f
+        return FloatArray(8) {
+            if (it % 2 == 0) quad[it] * s + dx else quad[it] * s + dy
+        }
+    }
+
+    private fun maxCornerDistance(a: FloatArray, b: FloatArray): Float {
+        var m = 0f
+        for (i in 0 until 4) {
+            val d = hypot(a[i * 2] - b[i * 2], a[i * 2 + 1] - b[i * 2 + 1])
+            if (d > m) m = d
+        }
+        return m
+    }
+
+    companion object {
+        /** Never analyse more often than this, whatever the camera delivers. */
+        private const val MIN_INTERVAL_MS = 160L
+
+        /** Exponential smoothing weight for each new agreeing detection. */
+        private const val SMOOTHING = 0.45f
+
+        /** Corner displacement, as a fraction of quad size, that counts as "same". */
+        private const val AGREEMENT_FRACTION = 0.25f
+
+        /** Frames a disagreeing candidate must repeat before it is believed. */
+        private const val CONFIRM_FRAMES = 2
+
+        /** Agreeing frames before the status may say "ready". */
+        private const val STABLE_FRAMES = 4
+
+        fun rotateBitmap(bmp: Bitmap, degrees: Int): Bitmap {
+            if (degrees % 360 == 0) return bmp
+            val m = Matrix().apply { postRotate(degrees.toFloat()) }
+            return Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        }
+
+        fun executor(): Executor = Executor { it.run() }
+    }
+}
