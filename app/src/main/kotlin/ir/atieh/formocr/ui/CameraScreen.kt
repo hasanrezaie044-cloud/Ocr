@@ -1,0 +1,224 @@
+package ir.atieh.formocr.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import ir.atieh.formocr.pipeline.Gray
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.concurrent.Executors
+
+/**
+ * Camera capture screen.
+ *
+ * The camera is used only as an input device: the photo is converted straight
+ * to greyscale in memory and handed to the pipeline.  Nothing is written to the
+ * device's public storage and nothing leaves the phone.
+ *
+ * The framing overlay shows the aspect ratio the form is printed at (A4), which
+ * is the single biggest factor in getting a good grid fit -- users otherwise
+ * shoot from an angle with the page half out of frame.
+ */
+@Composable
+fun CameraScreen(
+    onCaptured: (Gray) -> Unit,
+    onBack: () -> Unit
+) {
+    val ctx = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> hasPermission = granted }
+
+    LaunchedEffect(Unit) {
+        if (!hasPermission) launcher.launch(Manifest.permission.CAMERA)
+    }
+
+    if (!hasPermission) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    "برای عکس گرفتن از فرم، اجازهٔ دسترسی به دوربین لازم است.",
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                IconButton(onClick = onBack) {
+                    Icon(Icons.Default.ArrowForward, contentDescription = "بازگشت")
+                }
+            }
+        }
+        return
+    }
+
+    val previewView = remember { PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
+    val executor = remember { Executors.newSingleThreadExecutor() }
+    val imageCapture = remember {
+        ImageCapture.Builder()
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+            .build()
+    }
+    var busy by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        val providerFuture = ProcessCameraProvider.getInstance(ctx)
+        providerFuture.addListener({
+            try {
+                val provider = providerFuture.get()
+                val preview = Preview.Builder().build().also {
+                    it.setSurfaceProvider(previewView.surfaceProvider)
+                }
+                provider.unbindAll()
+                provider.bindToLifecycle(
+                    lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture
+                )
+            } catch (_: Throwable) {
+            }
+        }, ContextCompat.getMainExecutor(ctx))
+        onDispose {
+            try {
+                if (providerFuture.isDone) providerFuture.get().unbindAll()
+            } catch (_: Throwable) {
+            }
+            executor.shutdown()
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+
+        // A4 framing guide
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val guideW = w * 0.88f
+            val guideH = guideW * 1.414f
+            val left = (w - guideW) / 2f
+            val top = ((h - guideH) / 2f).coerceAtLeast(h * 0.06f)
+            drawRect(
+                color = Color(0x99FFFFFF),
+                topLeft = Offset(left, top),
+                size = androidx.compose.ui.geometry.Size(guideW, guideH),
+                style = Stroke(width = 3f)
+            )
+        }
+
+        Text(
+            "کل جدول را داخل کادر بگیرید؛ صفحه را صاف و با نور یکنواخت نگه دارید.",
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 56.dp, start = 24.dp, end = 24.dp)
+        )
+
+        Row(
+            Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(bottom = 40.dp),
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Box(
+                Modifier
+                    .size(76.dp)
+                    .background(Color.White, CircleShape)
+                    .padding(8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                IconButton(
+                    enabled = !busy,
+                    onClick = {
+                        busy = true
+                        imageCapture.takePicture(
+                            executor,
+                            object : ImageCapture.OnImageCapturedCallback() {
+                                override fun onCaptureSuccess(image: ImageProxy) {
+                                    val bitmap = image.toBitmap()
+                                    image.close()
+                                    val gray = with(bitmap) {
+                                        val argb = IntArray(width * height)
+                                        getPixels(argb, 0, width, 0, 0, width, height)
+                                        val g = ir.atieh.formocr.pipeline.ImageOps.fromArgb(
+                                            argb, width, height
+                                        )
+                                        recycle()
+                                        g
+                                    }
+                                    busy = false
+                                    onCaptured(gray)
+                                }
+
+                                override fun onError(exception: ImageCaptureException) {
+                                    busy = false
+                                }
+                            }
+                        )
+                    }
+                ) {
+                    Box(
+                        Modifier.size(52.dp).background(MaterialTheme.colorScheme.primary, CircleShape)
+                    )
+                }
+            }
+        }
+
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+        ) {
+            Icon(Icons.Default.ArrowForward, contentDescription = "بازگشت", tint = Color.White)
+        }
+        Spacer40()
+    }
+}
+
+@Composable
+private fun Spacer40() {
+    Box(Modifier.height(0.dp))
+}

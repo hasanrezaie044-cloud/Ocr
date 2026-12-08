@@ -1,0 +1,102 @@
+package ir.atieh.formocr.data
+
+import androidx.room.ColumnInfo
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+/**
+ * One scanned form.
+ *
+ * The OCR output is immutable once written.  Human corrections live in a
+ * *separate* column ([corrections]) so that the evaluation never accidentally
+ * measures corrected data, and so that "what the machine read" can always be
+ * recovered for diagnostics.  This is the single most important schema
+ * decision in the app.
+ */
+@Entity(
+    tableName = "records",
+    indices = [Index("capturedAt"), Index("monthKey")]
+)
+data class Record(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+
+    /** When the page was scanned (device clock, millis). */
+    val capturedAt: Long,
+
+    /** Jalali month of the *form*, e.g. "1405/05", used for grouping/search. */
+    val monthKey: String? = null,
+
+    /** Sheet/page number printed on the form, kept verbatim. */
+    val pageLabel: String? = null,
+
+    /** Driver name as printed, if read. */
+    val account: String? = null,
+
+    /** Number of table rows the engine found. */
+    val rowCount: Int = 0,
+
+    /** Path (relative to filesDir) of the stored page photograph. */
+    val imagePath: String? = null,
+
+    /** Grid confidence 0..1 from the detector. */
+    val gridConfidence: Float = 0f,
+
+    /** Free-form engine notes (missing models, low confidence warnings). */
+    val engineNotes: String? = null,
+
+    /** Which digit model produced this record, for reproducibility. */
+    val modelTag: String? = null,
+
+    /** Human-authored corrections, JSON {rowKey: {col: value}}. */
+    @ColumnInfo(name = "corrections")
+    val corrections: String = "{}"
+)
+
+/**
+ * One recognised cell.
+ *
+ * [rawText] is exactly what the engine emitted and is never overwritten.
+ * [correctedText] is only written by the reviewer UI.
+ * A single row of a form is grouped by [rowIndex]; [columnKey] matches
+ * `Column.key`.
+ */
+@Entity(
+    tableName = "cells",
+    foreignKeys = [
+        ForeignKey(
+            entity = Record::class,
+            parentColumns = ["id"],
+            childColumns = ["recordId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("recordId"), Index(value = ["recordId", "rowIndex", "columnKey"], unique = true)]
+)
+data class Cell(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val recordId: Long,
+    val rowIndex: Int,
+    val columnKey: String,
+
+    /** Exactly what the OCR produced. */
+    val rawText: String,
+    /** Persian-normalised OCR output, for display and comparison. */
+    val normalizedText: String,
+    /** 0..1 posterior or heuristic score. */
+    val confidence: Float,
+    /** True when the engine wants a human to look at this cell. */
+    val uncertain: Boolean,
+    /** Optional reviewer-facing explanation. */
+    val note: String? = null,
+
+    /** Human correction; null means "no correction was made". */
+    val correctedText: String? = null,
+    /** Wall clock of the correction, for auditing. */
+    val correctedAt: Long? = null
+) {
+    /** The value that should be displayed and exported. */
+    val effectiveText: String get() = correctedText ?: normalizedText
+    val wasCorrected: Boolean get() = correctedText != null
+}

@@ -1,0 +1,273 @@
+package ir.atieh.formocr.export
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
+import android.text.TextPaint
+import ir.atieh.formocr.data.Cell
+import ir.atieh.formocr.data.Record
+import ir.atieh.formocr.pipeline.Column
+import ir.atieh.formocr.pipeline.PersianText
+import java.io.OutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Export of a scanned form to CSV, XLSX and PDF.
+ *
+ * All three honour the same contract: the value that is written is
+ * [Cell.effectiveText] -- the human correction when one exists, otherwise the
+ * OCR reading.  Cells that the engine flagged as uncertain are additionally
+ * marked in a dedicated column and, in the PDF, rendered in amber, so a person
+ * receiving the export can see which numbers were verified by a human.
+ */
+object Exporter {
+
+    private fun columnsOf(cells: List<Cell>): List<Column> =
+        cells.mapNotNull { Column.fromKey(it.columnKey) }
+            .distinct()
+            .sortedBy { it.ordinal }
+
+    private fun headerRow(columns: List<Column>): List<String> =
+        columns.map { it.labelFa } + listOf("وضعیت", "اعتماد")
+
+    private fun statusOf(cell: Cell): String = when {
+        cell.wasCorrected -> "اصلاح‌شده"
+        cell.uncertain -> "نیاز به بازبینی"
+        else -> "خودکار"
+    }
+
+    // --------------------------------------------------------------- CSV
+
+    /**
+     * UTF-8 CSV with a BOM, because Excel on Windows will otherwise render
+     * Persian as mojibake.
+     */
+    fun writeCsv(record: Record, cells: List<Cell>, out: OutputStream) {
+        val columns = columnsOf(cells)
+        val sb = StringBuilder()
+        sb.append('\uFEFF')
+        sb.append(headerRow(columns).joinToString(",") { csv(it) }).append("\r\n")
+        val byRow = cells.groupBy { it.rowIndex }.toSortedMap()
+        for ((rowIdx, rowCells) in byRow) {
+            val byCol = rowCells.associateBy { it.columnKey }
+            val vals = ArrayList<String>(columns.size)
+            vals.add(rowIdx.toString())
+            for (c in columns) vals.add(csv(byCol[c.key]?.effectiveText ?: ""))
+            val anyCell = rowCells.firstOrNull()
+            vals.add(csv(statusOf(rowCells.firstOrNull { it.uncertain } ?: anyCell!!)))
+            sb.append(vals.joinToString(",")).append("\r\n")
+        }
+        // metadata trailer, so the file is self-describing
+        sb.append("\r\n")
+        sb.append(csv("# فرم: " + (record.pageLabel ?: "-"))).append("\r\n")
+        sb.append(csv("# ماه: " + (record.monthKey ?: "-"))).append("\r\n")
+        sb.append(csv("# تاریخ اسکن: " + fmt(record.capturedAt))).append("\r\n")
+        out.write(sb.toString().toByteArray(Charsets.UTF_8))
+        out.flush()
+    }
+
+    private fun csv(s: String): String {
+        val needsQuote = s.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
+        val body = s.replace("\"", "\"\"")
+        return if (needsQuote) "\"$body\"" else body
+    }
+
+    // -------------------------------------------------------------- XLSX
+
+    fun writeXlsx(record: Record, cells: List<Cell>, out: OutputStream) {
+        val columns = columnsOf(cells)
+        val w = XlsxWriter(sheetName = sheetNameFor(record))
+        val widths = ArrayList<Double>()
+        widths.add(6.0)
+        columns.forEach { c ->
+            widths.add(
+                when (c.kind) {
+                    ir.atieh.formocr.pipeline.ColumnKind.TEXT -> 26.0
+                    ir.atieh.formocr.pipeline.ColumnKind.DATE -> 14.0
+                    else -> 13.0
+                }
+            )
+        }
+        widths.add(16.0)
+        w.columnWidths = widths
+
+        // The writer takes XlsxWriter.Cell values, not Strings; the header row is
+        // plain text, so wrap each label.
+        w.addRow((listOf("ردیف") + columns.map { it.labelFa } + listOf("وضعیت"))
+            .map { XlsxWriter.Cell.Text(it) })
+        val byRow = cells.groupBy { it.rowIndex }.toSortedMap()
+        for ((rowIdx, rowCells) in byRow) {
+            val byCol = rowCells.associateBy { it.columnKey }
+            val line = ArrayList<XlsxWriter.Cell>()
+            line.add(XlsxWriter.Cell.Number(rowIdx.toDouble()))
+            for (c in columns) {
+                val cell = byCol[c.key]
+                val text = cell?.effectiveText ?: ""
+                if (text.isBlank()) {
+                    line.add(XlsxWriter.Cell.Text(""))
+                } else if (c.kind == ir.atieh.formocr.pipeline.ColumnKind.DATE) {
+                    line.add(XlsxWriter.Cell.Date(text))
+                } else {
+                    val num = PersianText.digitsToLatin(text)
+                        .replace("٬", "").replace(",", "").toDoubleOrNull()
+                    if (num != null && c.kind != ir.atieh.formocr.pipeline.ColumnKind.TEXT) {
+                        line.add(XlsxWriter.Cell.Number(num))
+                    } else {
+                        line.add(XlsxWriter.Cell.Text(text))
+                    }
+                }
+            }
+            line.add(XlsxWriter.Cell.Text(
+                if (rowCells.any { it.uncertain }) "نیاز به بازبینی" else
+                    if (rowCells.any { it.wasCorrected }) "اصلاح‌شده" else "خودکار"
+            ))
+            w.addRow(line)
+        }
+        // a small audit block at the bottom
+        w.addRow(XlsxWriter.Cell.Text(""))
+        w.addRow(XlsxWriter.Cell.Text("تاریخ اسکن"), XlsxWriter.Cell.Text(fmt(record.capturedAt)))
+        w.addRow(XlsxWriter.Cell.Text("مدل OCR"), XlsxWriter.Cell.Text(record.modelTag ?: "-"))
+        w.addRow(XlsxWriter.Cell.Text("اعتماد شبکه"), XlsxWriter.Cell.Text("%.2f".format(record.gridConfidence)))
+        w.writeTo(out)
+        out.flush()
+    }
+
+    private fun sheetNameFor(record: Record): String {
+        val base = record.pageLabel ?: record.monthKey ?: "Form"
+        // Excel caps sheet names at 31 chars and forbids : \ / ? * [ ]
+        return base.replace(Regex("[:\\\\/?*\\[\\]]"), "-").take(31).ifBlank { "Form" }
+    }
+
+    // --------------------------------------------------------------- PDF
+
+    /**
+     * Renders a paginated, right-to-left table with the review status
+     * highlighted.  Uses the platform [PdfDocument]: no external PDF library,
+     * no font embedding problems, and it produces a file that opens everywhere.
+     */
+    fun writePdf(
+        record: Record,
+        cells: List<Cell>,
+        pageWidth: Int,
+        pageHeight: Int,
+        out: OutputStream
+    ) {
+        val doc = PdfDocument()
+        val margin = 28f
+        val columns = columnsOf(cells)
+        val headerH = 26f
+        val rowH = 22f
+        val usableW = pageWidth - 2 * margin
+
+        val baseWeight = widthsOf(columns)
+        val totalWeight = baseWeight.sum()
+        val colW = baseWeight.map { ((it / totalWeight) * usableW).toFloat() }.toFloatArray()
+
+        val titlePaint = TextPaint().apply {
+            color = Color.BLACK; textSize = 16f; isAntiAlias = true
+            textAlign = Paint.Align.RIGHT
+        }
+        val bodyPaint = TextPaint().apply {
+            color = Color.BLACK; textSize = 11f; isAntiAlias = true
+            textAlign = Paint.Align.RIGHT
+        }
+        val warnPaint = TextPaint(bodyPaint).apply { color = Color.rgb(150, 90, 0) }
+        val linePaint = Paint().apply {
+            color = Color.LTGRAY; strokeWidth = 0.7f; style = Paint.Style.STROKE
+        }
+
+        var pageNo = 1
+        var pageInfo = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNo).create())
+        var canvas = pageInfo.canvas
+        var y = margin + 18f
+
+        fun drawPageHeader(c: Canvas) {
+            c.drawText("فرم صورت‌حساب راننده — ${record.pageLabel ?: ""}", pageWidth - margin, margin, titlePaint)
+            c.drawText(
+                "اسکن: ${fmt(record.capturedAt)}   مدل: ${record.modelTag ?: "-"}   " +
+                    "اعتماد شبکه: ${"%.2f".format(record.gridConfidence)}",
+                pageWidth - margin, margin + 14f, bodyPaint
+            )
+        }
+        drawPageHeader(canvas)
+
+        // print columns right-to-left, as a Persian reader expects
+        fun drawHeaderRow(c: Canvas, top: Float) {
+            var x = pageWidth - margin
+            c.drawText("ردیف", x, top + 15f, bodyPaint)
+            for (i in columns.indices.reversed()) {
+                x -= colW[i]
+                c.drawText(columns[i].labelFa, x + colW[i] - 4f, top + 15f, bodyPaint)
+            }
+            c.drawLine(margin, top + headerH - 6f, pageWidth - margin, top + headerH - 6f, linePaint)
+        }
+        drawHeaderRow(canvas, y)
+        y += headerH
+
+        val byRow = cells.groupBy { it.rowIndex }.toSortedMap()
+        for ((rowIdx, rowCells) in byRow) {
+            if (y + rowH > pageHeight - margin) {
+                doc.finishPage(pageInfo)
+                pageNo++
+                pageInfo = doc.startPage(
+                    PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNo).create()
+                )
+                canvas = pageInfo.canvas
+                drawPageHeader(canvas)
+                y = margin + 38f
+                drawHeaderRow(canvas, y)
+                y += headerH
+            }
+            val byCol = rowCells.associateBy { it.columnKey }
+            var x = pageWidth - margin
+            canvas.drawText(rowIdx.toString(), x, y + 15f, bodyPaint)
+            for (i in columns.indices.reversed()) {
+                x -= colW[i]
+                val cell = byCol[columns[i].key]
+                val text = cell?.effectiveText ?: ""
+                val paint = if (cell?.uncertain == true && cell.wasCorrected.not()) warnPaint else bodyPaint
+                val shown = fit(text, colW[i] - 6f, paint)
+                canvas.drawText(shown, x + colW[i] - 4f, y + 15f, paint)
+            }
+            canvas.drawLine(margin, y + rowH - 5f, pageWidth - margin, y + rowH - 5f, linePaint)
+            y += rowH
+        }
+
+        // legend
+        y += 10f
+        if (y < pageHeight - margin) {
+            canvas.drawText(
+                "رنگ نارنجی: مقدار نامطمئن که توسط کاربر اصلاح نشده است",
+                pageWidth - margin, y + 12f, warnPaint
+            )
+        }
+        doc.finishPage(pageInfo)
+        doc.writeTo(out)
+        doc.close()
+        out.flush()
+    }
+
+    private fun widthsOf(columns: List<Column>): DoubleArray =
+        DoubleArray(columns.size) {
+            when (columns[it].kind) {
+                ir.atieh.formocr.pipeline.ColumnKind.TEXT -> 3.0
+                ir.atieh.formocr.pipeline.ColumnKind.DATE -> 1.6
+                else -> 1.2
+            }
+        }
+
+    /** Trim text with an ellipsis so it never bleeds into the next column. */
+    private fun fit(text: String, width: Float, paint: TextPaint): String {
+        if (text.isEmpty()) return text
+        if (paint.measureText(text) <= width) return text
+        var s = text
+        while (s.length > 1 && paint.measureText("$s…") > width) s = s.dropLast(1)
+        return "$s…"
+    }
+
+    private fun fmt(millis: Long): String =
+        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(millis))
+}
