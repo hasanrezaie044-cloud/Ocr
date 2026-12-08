@@ -734,32 +734,36 @@ object ImageOps {
     fun keepEnclosed(mask: Gray): Gray {
         val w = mask.w
         val h = mask.h
-        val inv = Gray.of(w, h, 0)
-        for (i in 0 until w * h) inv.data[i] = if (mask.data[i].toInt() != 0) 0 else 255.toByte()
-        // Flood the background from the border by scanning repeatedly; a queue
-        // would be faster but this runs on a <=480 px mask and the extra passes
-        // are cheaper than the allocation.
+        // Work on a copy of the mask itself: 255 means foreground, and the pass
+        // removes foreground that is reachable from the border.
+        val out = Gray(w, h, mask.data.copyOf())
         val queue = IntArray(w * h)
         var head = 0
         var tail = 0
+        fun push(i: Int) {
+            if (out.data[i].toInt() != 0) {
+                out.data[i] = 0
+                queue[tail++] = i
+            }
+        }
         for (x in 0 until w) {
-            if (inv[x, 0].toInt() != 0) { inv[x, 0] = 0; queue[tail++] = x }
-            if (inv[x, h - 1].toInt() != 0) { inv[x, h - 1] = 0; queue[tail++] = (h - 1) * w + x }
+            push(x)
+            push((h - 1) * w + x)
         }
         for (y in 0 until h) {
-            if (inv[0, y].toInt() != 0) { inv[0, y] = 0; queue[tail++] = y * w }
-            if (inv[w - 1, y].toInt() != 0) { inv[w - 1, y] = 0; queue[tail++] = y * w + w - 1 }
+            push(y * w)
+            push(y * w + w - 1)
         }
         while (head < tail) {
             val i = queue[head++]
             val x = i % w
             val y = i / w
-            if (x > 0) { val j = i - 1; if (inv.data[j].toInt() != 0) { inv.data[j] = 0; queue[tail++] = j } }
-            if (x < w - 1) { val j = i + 1; if (inv.data[j].toInt() != 0) { inv.data[j] = 0; queue[tail++] = j } }
-            if (y > 0) { val j = i - w; if (inv.data[j].toInt() != 0) { inv.data[j] = 0; queue[tail++] = j } }
-            if (y < h - 1) { val j = i + w; if (inv.data[j].toInt() != 0) { inv.data[j] = 0; queue[tail++] = j } }
+            if (x > 0) push(i - 1)
+            if (x < w - 1) push(i + 1)
+            if (y > 0) push(i - w)
+            if (y < h - 1) push(i + w)
         }
-        return inv
+        return out
     }
 
     /**

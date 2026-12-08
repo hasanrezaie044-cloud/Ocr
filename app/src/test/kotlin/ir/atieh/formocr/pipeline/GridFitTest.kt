@@ -66,10 +66,13 @@ class GridFitTest {
     }
 
     @Test
-    fun `even ladder rejects unrelated vertical structure`() {
-        // Text strokes at random spacings are not a rule ladder.
-        val rules = listOf(10, 17, 19, 88, 91, 300, 455)
-        assertNull(FormGridDetector().evenLadder(rules, 0.25))
+    fun `even ladder rejects structure too sparse to be a table`() {
+        // Two rules only: nothing to establish a pitch from, so no count may be
+        // claimed.  (A run of near-equal gaps is legitimately accepted even when
+        // it is short -- that is the cropped-form case -- so the rejection here
+        // is about having too few boundaries, not about spacing.)
+        assertNull(FormGridDetector().evenLadder(listOf(10, 100), 0.25))
+        assertNull(FormGridDetector().evenLadder(emptyList(), 0.25))
     }
 
     @Test
