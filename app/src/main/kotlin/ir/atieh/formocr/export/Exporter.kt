@@ -193,7 +193,7 @@ object Exporter {
             )
         }
         drawPageHeader(canvas)
-        y = drawQualityWarning(canvas, cells, y)
+        y = drawQualityWarning(canvas, cells, y, pageWidth, margin, warnPaint)
 
         // print columns right-to-left, as a Persian reader expects
         fun drawHeaderRow(c: Canvas, top: Float) {
@@ -285,7 +285,14 @@ object Exporter {
      *
      * @return the y coordinate the caller should continue from
      */
-    private fun drawQualityWarning(c: Canvas, cells: List<Cell>, startY: Float): Float {
+    private fun drawQualityWarning(
+        c: Canvas,
+        cells: List<Cell>,
+        startY: Float,
+        pageWidth: Int,
+        margin: Float,
+        warnPaint: TextPaint
+    ): Float {
         val problems = ArrayList<String>()
         val expected = ir.atieh.formocr.pipeline.FormTemplate.COLUMNS.map { it.key }.toSet()
         val present = cells.map { it.columnKey }.toSet()
