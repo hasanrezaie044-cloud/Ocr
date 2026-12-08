@@ -1,6 +1,6 @@
 # Build log (failure)
 
-Commit 3bd0ae4178342e8ddd3d3dc849b61402225dd5ec, run 48104625367.
+Commit 98f2461cf1935a73e80ebf61d784882a5bb2f7a6, run 48105042424.
 
 ```
 To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.9/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
@@ -14,28 +14,25 @@ Daemon will be stopped at the end of the build
 > Task :app:mapDebugSourceSetPaths
 > Task :app:generateDebugResources FROM-CACHE
 > Task :app:packageDebugResources FROM-CACHE
-> Task :app:mergeDebugResources
 > Task :app:parseDebugLocalResources FROM-CACHE
 > Task :app:createDebugCompatibleScreenManifests
 > Task :app:extractDeepLinksDebug FROM-CACHE
+> Task :app:mergeDebugResources
 > Task :app:processDebugMainManifest
 > Task :app:processDebugManifest
 > Task :app:javaPreCompileDebug FROM-CACHE
 > Task :app:preDebugUnitTestBuild UP-TO-DATE
-> Task :app:javaPreCompileDebugUnitTest FROM-CACHE
 > Task :app:processDebugManifestForPackage
+> Task :app:javaPreCompileDebugUnitTest FROM-CACHE
 > Task :app:processDebugResources
 
 > Task :app:kspDebugKotlin
-e: The daemon has terminated unexpectedly on startup attempt #1 with error code: 0. The daemon process output:
-    1. Kotlin compile daemon is ready
 w: [ksp] /home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/data/FormDatabase.kt:15: Schema export directory was not provided to the annotation processor so Room cannot export the schema. You can either provide `room.schemaLocation` annotation processor argument by applying the Room Gradle plugin (id 'androidx.room') OR set exportSchema to false.
 
 > Task :app:compileDebugKotlin FAILED
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/MainActivity.kt:36:18 Functions which invoke @Composable functions must be marked with the @Composable annotation
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/MainActivity.kt:41:32 @Composable invocations can only happen from the context of a @Composable function
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/CameraScreen.kt:241:41 Argument type mismatch: actual type is 'kotlin.String', but 'kotlin.Throwable' was expected.
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_6-1796746850686.json
+e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/MainActivity.kt:37:18 Functions which invoke @Composable functions must be marked with the @Composable annotation
+e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/MainActivity.kt:42:32 @Composable invocations can only happen from the context of a @Composable function
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_6-1796746975151.json
 
 FAILURE: Build failed with an exception.
 
@@ -244,6 +241,6 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilat
 	... 2 more
 
 
-BUILD FAILED in 38s
+BUILD FAILED in 42s
 18 actionable tasks: 10 executed, 8 from cache
 ```
