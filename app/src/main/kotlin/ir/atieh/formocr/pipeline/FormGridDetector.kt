@@ -59,18 +59,8 @@ class FormGridDetector(
         // ---- horizontal rules -------------------------------------------
         val hMask = ImageOps.openHorizontal(ink, max(24, gray.w / 28))
         val hCov = ImageOps.rowCoverage(hMask, 0, gray.w, dilate = false)
-        val rawRows = findRuleRows(hCov, minRowCoverage)
-        if (rawRows.size < 4) return null
-        // A printed table line is often a *double* rule: two thin strokes a few
-        // pixels apart, one of which is partly lost to the photograph.  Both
-        // survive the coverage test, and a lattice built from them is twice as
-        // dense as the real table -- which halves the measured row pitch, halves
-        // the derived page scale, and therefore misplaces every column boundary.
-        // On a 38-row form this produced a 33-row grid whose cells were cut
-        // across two real rows, so every value came from the wrong row and
-        // nothing lined up with the printed labels.  Merge each pair to its
-        // stronger member before the lattice is built.
-        val hRows = mergeCloseRules(rawRows, hCov, gray.h)
+        val hRows = findRuleRows(hCov, minRowCoverage)
+        if (hRows.size < 4) return null
 
         // pick the longest evenly-spaced block = the table body
         val kept = longestEvenBlock(hRows.map { it.first.toDouble() }, gray.h) ?: return null
@@ -241,52 +231,6 @@ class FormGridDetector(
             }
         }
         if (start >= 0) out.add(peakIdx to peak)
-        return out
-    }
-
-    /**
-     * Collapse double rules into one line each.
-     *
-     * The reference scans print each table line as a pair of strokes. Detection
-     * finds both, and because `longestEvenBlock` tolerates a 2x gap it happily
-     * treats the pair as a lattice point plus a bridged hole. The pitch then
-     * averages the real pitch with the sliver between the strokes, so it lands
-     * near half the truth, the page scale halves with it, and every column
-     * boundary is placed in the wrong place.
-     *
-     * Two rules are the same printed line when they are closer than a fixed
-     * fraction of the *median* gap -- not a fixed pixel count, because the row
-     * height depends on how the page was photographed. The stronger of the pair
-     * is kept: it is the stroke that survived, and its position is the better
-     * estimate of where the line really is.
-     */
-    private fun mergeCloseRules(
-        rules: List<Pair<Int, Float>>,
-        cov: FloatArray,
-        pageH: Int
-    ): List<Pair<Int, Float>> {
-        if (rules.size < 3) return rules
-        val ys = rules.map { it.first }
-        val gaps = (1 until ys.size)
-            .map { (ys[it] - ys[it - 1]).toDouble() }
-            .filter { it > 0 }
-            .sorted()
-        if (gaps.isEmpty()) return rules
-        val median = gaps[gaps.size / 2]
-        // A pair separated by less than a third of a row is one printed line.
-        val closeEnough = max(3.0, min(median * 0.34, pageH * 0.02))
-        val out = ArrayList<Pair<Int, Float>>(rules.size)
-        var best = rules.first()
-        for (i in 1 until rules.size) {
-            val r = rules[i]
-            if (r.first - best.first < closeEnough) {
-                if (cov[r.first] > cov[best.first]) best = r
-            } else {
-                out.add(best)
-                best = r
-            }
-        }
-        out.add(best)
         return out
     }
 
