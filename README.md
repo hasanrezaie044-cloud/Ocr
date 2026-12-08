@@ -116,6 +116,9 @@ samples/                the four reference scans
 ## Documentation
 
 * [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — how a photograph becomes a row
+* [docs/CAMERA-AND-DETECTION.md](docs/CAMERA-AND-DETECTION.md) — the capture path,
+  the three detection stages, the scan modes, and an explicit list of what was
+  measured and what was not
 * [docs/ACCURACY.md](docs/ACCURACY.md) — what was measured, on what, and why some
   columns are worse
 * [docs/EVALUATION.md](docs/EVALUATION.md) — reproducing the figures, and the

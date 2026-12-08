@@ -10,6 +10,15 @@ Camera / share intent
    ImageLoader ──────────────► Gray (one-channel, upright, 8-bit)
         │
         ▼
+   DocumentDetector ─────────► Quad?  (the sheet, in photograph coordinates)
+        │
+        ▼
+   Perspective.rectify ──────► upright page, outer border kept, 1 % margin
+        │
+        ▼
+   Deskew.autoRotate ────────► page square to the sensor (|skew| < 12 deg)
+        │
+        ▼
    FormGridDetector ─────────► Grid   (column bounds, row tops, slopes, scale)
         │
         ▼
@@ -24,6 +33,69 @@ Camera / share intent
         ▼
    Room (FormDatabase) ──────► review UI ──► Exporter (XLSX / CSV / PDF)
 ```
+
+## 0.0 Three stages, in this order, and why the order is load-bearing
+
+The specification asks for document detection, table detection and cell
+extraction to be three separate stages.  They are, and each one is a different
+*measurement*, not a different tuning:
+
+| stage | question | method | failure mode it prevents |
+|---|---|---|---|
+| 1 document | where is the sheet? | bright region on a darker background, **or** a closed step edge gated by a brightness step | the desk entering the grid detector |
+| 2 table | where is the ruling? | horizontal open, coverage over the table's own span, evenly-spaced ladder | a page found but no grid, or a grid with the wrong pitch |
+| 3 cells | what is in each cell? | cut through the measured rules, per-row slope correction | values read across a rule |
+
+The reason this had to be built out is visible in one measurement.  Row coverage,
+which is what the grid detector thresholds at 0.25, reads:
+
+| input | coverage | rules found |
+|---|---|---|
+| the page, cropped | 0.88 | 55 |
+| the same page inside its photograph | 0.48 | 9 |
+
+The device report was "only 3 horizontal lines, peak coverage 0.40", which is
+that second row.  It was never a photography problem; the page had not been cut
+out of the frame.
+
+### Stage 1 runs two searches
+
+The old detector had one idea -- a bright region against a darker background --
+and it is right for a sheet lying on a desk.  It has no answer for a camera photo
+where the user filled the frame with the form, because then there is no
+background at all.  So there is a second search:
+
+* **Brightness.** Wide box blur as the local baseline, subtract, Otsu, close,
+  drop specks, trace each region, simplify to four corners.
+* **Edge.** Sobel magnitude, Otsu with a floor at 12 % of the peak, a 9 px close
+  to join an edge the pen has crossed, then the same corner search.
+
+The edge search can stitch a rectangle around the printing *inside* a scan, which
+would rectify a page against its own table and break every gallery import.  The
+gate that stops it is physical rather than geometric: outside a sheet of paper is
+a **desk**, a different surface; outside a printed block is **more paper**.
+Sampling a band just inside and just outside each edge:
+
+| input | brightness step |
+|---|---|
+| gallery scans | 0.01 – 0.12 |
+| photographs | 0.41 – 0.73 |
+
+The threshold is 0.22, in the gap.  A gallery scan therefore reports "no document"
+and the whole image is used, unchanged -- which is also the honest answer, since
+there is nothing to rectify.
+
+Both searches end in the same geometric tests: four corners after
+Douglas-Peucker, convex winding, near-right corner angles, plausible aspect, and
+not more than three corners on the frame.  Geometry alone is never enough to
+accept a detection.
+
+### The rectified page keeps a margin
+
+`Perspective.rectify` maps the quad to a rectangle inset by 1 % of the long edge
+rather than to the full output.  Mapping it flush puts the detected outer border
+on the last pixel column of the output, where the grid detector cannot measure it
+-- a rule has to have neighbours on both sides to survive a morphological open.
 
 ## 0. What the input path has to survive
 
@@ -248,3 +320,9 @@ The manifest has no `INTERNET` permission, there is no HTTP client in the
 dependency graph, and CI unpacks the built APK and fails the build if the
 permission ever appears. The models ship inside `assets/` and are copied to
 `filesDir` on first run.
+
+## Further reading
+
+* [CAMERA-AND-DETECTION.md](CAMERA-AND-DETECTION.md) — the capture path, the
+  detection stages with their measurements, the three scan modes, and the list
+  of what is still unproven.
