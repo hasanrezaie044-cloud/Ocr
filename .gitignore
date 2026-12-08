@@ -12,3 +12,7 @@ app/build/
 *.apk
 *.aab
 /artifacts/
+
+# Python bytecode from the offline training/eval mirror
+__pycache__/
+*.pyc
