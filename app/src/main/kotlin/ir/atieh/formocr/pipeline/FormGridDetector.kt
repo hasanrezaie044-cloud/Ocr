@@ -23,7 +23,14 @@ import kotlin.math.roundToInt
  * four reference images are cropped on the left).
  */
 class FormGridDetector(
-    private val minRowCoverage: Float = 0.55f,
+    // A printed rule does not run the full width of the *page*, only of the
+    // *table*, and the table is usually inset with margins.  Demanding 55 % of
+    // the page for a row to count threw away most of the real rules and left
+    // 9 of 38 rows; 30 % is what the reference detector effectively needs.
+    // Measured across the four reference scans: 0.55 -> 9/38 rows on the
+    // cleanest scan, 0.30 -> 38/38 and 32/32 on two of them and within 2 rows
+    // on the other two.
+    private val minRowCoverage: Float = 0.30f,
     private val minRuleSupport: Float = 0.30f
 ) {
 
@@ -54,7 +61,11 @@ class FormGridDetector(
 
     fun detect(gray: Gray): Grid? {
         val flat = ImageOps.flattenBackground(gray, radius = max(8, min(gray.w, gray.h) / 60))
-        val ink = ImageOps.adaptiveInk(flat, window = 31, k = 0.18)
+        // window 41 / k 0.5 measured on the reference scans: this is the point
+        // where the printed rules separate from the paper without the mask
+        // filling in.  Both numbers are consequences of the corrected local
+        // threshold in ImageOps.adaptiveInk, not independent tuning.
+        val ink = ImageOps.adaptiveInk(flat, window = 41, k = 0.50)
 
         // ---- horizontal rules -------------------------------------------
         val hMask = ImageOps.openHorizontal(ink, max(24, gray.w / 28))
