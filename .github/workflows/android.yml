@@ -104,7 +104,19 @@ jobs:
             echo "::error::Persian traineddata missing"; exit 1; }
 
       - name: Unit tests
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --stacktrace testDebugUnitTest 2>&1 | tee build-test.log
+
+      - name: Upload build log
+        # Uploaded even when the build fails, so a failure can be diagnosed
+        # without depending on the runner's log storage.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build-test.log
+          if-no-files-found: warn
 
       - name: Upload unit test report
         if: always()
