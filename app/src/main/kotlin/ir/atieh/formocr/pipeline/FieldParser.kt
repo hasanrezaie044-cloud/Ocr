@@ -26,7 +26,7 @@ object FieldParser {
             ColumnKind.AMOUNT -> parseAmount(column, row, raw, norm)
             ColumnKind.TEXT -> FieldValue(
                 column = column, row = row, raw = raw, normalized = norm,
-                confidence = Confidence.MEDIUM, uncertain = false, corrected = false
+                confidence = Confidence.MEDIUM.threshold, uncertain = false, corrected = false
             )
         }
     }
@@ -36,7 +36,7 @@ object FieldParser {
         val m = Regex("""(\d{4})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{1,2})""").find(digits)
         if (m == null) {
             return FieldValue(
-                column, row, raw, norm, Confidence.LOW, uncertain = true, corrected = false,
+                column, row, raw, norm, Confidence.LOW.threshold, uncertain = true, corrected = false,
                 note = "not a YYYY/MM/DD date"
             )
         }
@@ -45,13 +45,13 @@ object FieldParser {
         val d = m.groupValues[3].toIntOrNull() ?: return invalid(column, row, raw, norm)
         if (y !in YEAR_RANGE || mo !in 1..12 || d !in 1..31) {
             return FieldValue(
-                column, row, raw, norm, Confidence.LOW, uncertain = true, corrected = false,
+                column, row, raw, norm, Confidence.LOW.threshold, uncertain = true, corrected = false,
                 note = "date out of range: $y/$mo/$d"
             )
         }
         val canonical = "%04d/%02d/%02d".format(y, mo, d)
         return FieldValue(
-            column, row, raw, canonical, Confidence.MEDIUM, uncertain = false, corrected = false
+            column, row, raw, canonical, Confidence.MEDIUM.threshold, uncertain = false, corrected = false
         )
     }
 
@@ -59,16 +59,16 @@ object FieldParser {
         val p = PersianText.parseInt(norm)
         return when (p) {
             is ParseResult.Ok -> FieldValue(
-                column, row, raw, p.value.toString(), Confidence.MEDIUM,
+                column, row, raw, p.value.toString(), Confidence.MEDIUM.threshold,
                 uncertain = false, corrected = false
             )
             is ParseResult.Ambiguous -> FieldValue(
-                column, row, raw, p.value.toString(), Confidence.LOW,
+                column, row, raw, p.value.toString(), Confidence.LOW.threshold,
                 uncertain = true, corrected = false,
                 note = p.reason
             )
             is ParseResult.Failed -> FieldValue(
-                column, row, raw, norm, Confidence.LOW, uncertain = true, corrected = false,
+                column, row, raw, norm, Confidence.LOW.threshold, uncertain = true, corrected = false,
                 note = p.reason
             )
         }
@@ -84,7 +84,7 @@ object FieldParser {
         }
         if (v == null) {
             return FieldValue(
-                column, row, raw, norm, Confidence.LOW, uncertain = true, corrected = false,
+                column, row, raw, norm, Confidence.LOW.threshold, uncertain = true, corrected = false,
                 note = "not a plain amount"
             )
         }
@@ -92,14 +92,14 @@ object FieldParser {
         return FieldValue(
             column, row, raw,
             PersianText.groupThousands(v),
-            if (uncertain) Confidence.LOW else Confidence.MEDIUM,
+            if (uncertain) Confidence.LOW.threshold else Confidence.MEDIUM.threshold,
             uncertain = uncertain, corrected = false,
             note = (p as? ParseResult.Ambiguous)?.reason
         )
     }
 
     private fun invalid(column: Column, row: Int, raw: String, norm: String) = FieldValue(
-        column, row, raw, norm, Confidence.LOW, uncertain = true, corrected = false,
+        column, row, raw, norm, Confidence.LOW.threshold, uncertain = true, corrected = false,
         note = "unparseable date"
     )
 }

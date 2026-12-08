@@ -1,6 +1,9 @@
 package ir.atieh.formocr.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -31,6 +34,12 @@ fun FormOcrNavHost(
     val openCells by vm.openCells.collectAsStateWithLifecycle()
     val openRecord by vm.openRecord.collectAsStateWithLifecycle()
     val openImage by vm.openImage.collectAsStateWithLifecycle()
+    // Exporting writes to a content:// Uri through the ContentResolver, so it
+    // needs a Context -- and it is suspend, because the write is IO.  The
+    // handlers below are click callbacks, which are not coroutines, so they
+    // launch from a remembered scope.
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     NavHost(navController = nav, startDestination = Routes.HOME) {
         composable(Routes.HOME) {
@@ -87,15 +96,21 @@ fun FormOcrNavHost(
                 },
                 onExportCsv = { uri ->
                     val rec = openRecord
-                    if (rec != null) ExportActions.csv(rec, openCells, uri)
+                    if (rec != null) scope.launch {
+                        ExportActions.csv(context, rec, openCells, uri)
+                    }
                 },
                 onExportXlsx = { uri ->
                     val rec = openRecord
-                    if (rec != null) ExportActions.xlsx(rec, openCells, uri)
+                    if (rec != null) scope.launch {
+                        ExportActions.xlsx(context, rec, openCells, uri)
+                    }
                 },
                 onExportPdf = { uri ->
                     val rec = openRecord
-                    if (rec != null) ExportActions.pdf(rec, openCells, uri)
+                    if (rec != null) scope.launch {
+                        ExportActions.pdf(context, rec, openCells, uri)
+                    }
                 }
             )
         }

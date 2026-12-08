@@ -1,7 +1,5 @@
 package ir.atieh.formocr.pipeline
 
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -39,27 +37,34 @@ object CellExtractor {
     fun extract(grid: FormGridDetector.Grid, page: Gray): List<Cell> {
         val out = ArrayList<Cell>(grid.rowTops.size * grid.columns.size)
         for (ri in 0 until grid.rowTops.size - 1) {
-            val top = grid.rowTops[ri]
-            val bot = grid.rowTops[ri + 1]
+            // rowTops/rowSlopes are integers on the grid but every geometric
+            // use below is sub-pixel, so convert once at the top rather than
+            // letting Int and Double leak into Float-only helpers.
+            val top = grid.rowTops[ri].toFloat()
+            val bot = grid.rowTops[ri + 1].toFloat()
             val sTop = grid.rowSlopes.getOrElse(ri) { 0f }
             val sBot = grid.rowSlopes.getOrElse(ri + 1) { 0f }
-            if (bot - top < 6) continue
+            if (bot - top < 6f) continue
             for (ci in 0 until grid.columns.size) {
                 val x0 = grid.columnBounds[ci]
                 val x1 = grid.columnBounds[ci + 1]
                 if (x1 - x0 < 10) continue
-                val xa = x0 + (x1 - x0) * INSET_X.toFloat()
-                val xb = x1 - (x1 - x0) * INSET_X.toFloat()
+                // Kotlin will not mix Int and Float in arithmetic, so the
+                // column geometry is widened once here.
+                val x0f = x0.toFloat()
+                val x1f = x1.toFloat()
+                val xa = x0f + (x1f - x0f) * INSET_X.toFloat()
+                val xb = x1f - (x1f - x0f) * INSET_X.toFloat()
                 val ya0 = lerpAt(top, sTop, xa, grid.centreX) - (bot - top) * INSET_Y * 0.5f
                 val ya1 = lerpAt(bot, sBot, xa, grid.centreX) + (bot - top) * INSET_Y * 0.5f
                 val yb0 = lerpAt(top, sTop, xb, grid.centreX) - (bot - top) * INSET_Y * 0.5f
                 val yb1 = lerpAt(bot, sBot, xb, grid.centreX) + (bot - top) * INSET_Y * 0.5f
-                val w = max(24, (xb - xa).roundToInt())
-                val h = max(16, ((ya1 + yb1) / 2 - (ya0 + yb0) / 2).roundToInt())
+                val w = maxOf(24, (xb - xa).roundToInt())
+                val h = maxOf(16, ((ya1 + yb1) / 2 - (ya0 + yb0) / 2).roundToInt())
                 // keep the cell's own aspect ratio, clamped, so the digit net
                 // sees text at a consistent scale
-                val outW = min(600, w)
-                val outH = min(220, h)
+                val outW = minOf(600, w)
+                val outH = minOf(220, h)
                 val img = ImageOps.warpQuad(
                     page,
                     floatArrayOf(xa, ya0, xb, yb0, xb, yb1, xa, ya1),
@@ -69,7 +74,7 @@ object CellExtractor {
                     Cell(
                         column = grid.columns[ci],
                         row = ri + 1,
-                        rect = CellRect(x0, top.toInt(), x1, bot.toInt()),
+                        rect = CellRect(x0f, top, x1f, bot),
                         image = img
                     )
                 )

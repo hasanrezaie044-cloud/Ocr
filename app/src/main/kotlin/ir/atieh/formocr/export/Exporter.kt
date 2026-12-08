@@ -94,7 +94,10 @@ object Exporter {
         widths.add(16.0)
         w.columnWidths = widths
 
-        w.addRow(listOf("ردیف") + columns.map { it.labelFa } + listOf("وضعیت"))
+        // The writer takes XlsxWriter.Cell values, not Strings; the header row is
+        // plain text, so wrap each label.
+        w.addRow((listOf("ردیف") + columns.map { it.labelFa } + listOf("وضعیت"))
+            .map { XlsxWriter.Cell.Text(it) })
         val byRow = cells.groupBy { it.rowIndex }.toSortedMap()
         for ((rowIdx, rowCells) in byRow) {
             val byCol = rowCells.associateBy { it.columnKey }
@@ -161,7 +164,7 @@ object Exporter {
 
         val baseWeight = widthsOf(columns)
         val totalWeight = baseWeight.sum()
-        val colW = baseWeight.map { (it / totalWeight) * usableW }.toFloatArray()
+        val colW = baseWeight.map { ((it / totalWeight) * usableW).toFloat() }.toFloatArray()
 
         val titlePaint = TextPaint().apply {
             color = Color.BLACK; textSize = 16f; isAntiAlias = true

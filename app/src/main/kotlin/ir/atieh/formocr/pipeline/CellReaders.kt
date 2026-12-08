@@ -43,7 +43,7 @@ class NumericReader(private val recognizer: DigitRecognizer) {
                     row = row,
                     raw = "",
                     normalized = "",
-                    confidence = Confidence.LOW,
+                    confidence = Confidence.LOW.threshold,
                     uncertain = true,
                     corrected = false,
                     note = "digit model unavailable: " + (recognizer.error ?: "not installed")
@@ -58,11 +58,15 @@ class NumericReader(private val recognizer: DigitRecognizer) {
 
         val latin = PersianText.digitsToLatin(reading.text)
         val asInt = latin.toLongOrNull()
+        // `level` feeds FieldValue.confidence, which is a Float posterior, not
+        // the Confidence enum: the enum's threshold is what it is *compared*
+        // against, so passing the enum itself was a type error waiting for a
+        // compiler.  The banding is kept because the UI colours by it.
         val level = when {
             reading.confidence >= Confidence.HIGH.threshold -> Confidence.HIGH
             reading.confidence >= Confidence.MEDIUM.threshold -> Confidence.MEDIUM
             else -> Confidence.LOW
-        }
+        }.threshold
         val uncertain = reading.confidence < uncertainBelow
         if (reading.confidence < rejectBelow) {
             return Result(
@@ -71,7 +75,7 @@ class NumericReader(private val recognizer: DigitRecognizer) {
                     row = row,
                     raw = reading.text,
                     normalized = "",
-                    confidence = Confidence.LOW,
+                    confidence = Confidence.LOW.threshold,
                     uncertain = true,
                     corrected = false,
                     note = "low-confidence reading \"%s\" (p=%.2f); verify against the image"
@@ -132,7 +136,7 @@ class TextReader(private val engine: TextEngine?) {
             return Result(
                 FieldValue(
                     column = column, row = row, raw = "", normalized = "",
-                    confidence = Confidence.LOW, uncertain = true, corrected = false,
+                    confidence = Confidence.LOW.threshold, uncertain = true, corrected = false,
                     note = if (eng == null)
                         "text engine unavailable: " + (TextEngine.error ?: "libtesseract not found")
                     else "no text recognised; verify against the image"
@@ -156,7 +160,7 @@ class TextReader(private val engine: TextEngine?) {
                 row = row,
                 raw = raw,
                 normalized = PersianText.normalize(value),
-                confidence = if (confident) Confidence.MEDIUM else Confidence.LOW,
+                confidence = if (confident) Confidence.MEDIUM.threshold else Confidence.LOW.threshold,
                 uncertain = !confident,
                 corrected = false,
                 note = when {

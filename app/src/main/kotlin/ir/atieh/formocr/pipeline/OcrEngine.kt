@@ -78,7 +78,7 @@ class OcrEngine(context: Context) {
                 }
                 geometryCells.add(cell.rect)
             }
-            rowsOut.add(FormRow(index = rowIndex, values = values))
+            rowsOut.add(FormRow(index = rowIndex, fields = values))
         }
 
         val uncertainCount = rowsOut.sumOf { r -> r.values.values.count { it.uncertain } }
@@ -95,9 +95,9 @@ class OcrEngine(context: Context) {
                 tableRight = grid.tableRight,
                 tableTop = grid.tableTop,
                 tableBottom = grid.tableBottom,
-                columnBounds = grid.columnBounds,
+                columnBounds = grid.columnBounds.toList(),
                 columns = grid.columns,
-                rowTops = grid.rowTops,
+                rowTops = grid.rowTops.toList(),
                 cells = geometryCells
             ),
             meta = OcrMeta(
@@ -137,7 +137,7 @@ class OcrEngine(context: Context) {
 
     private fun blank(col: Column, row: Int, knownBlank: Boolean = true) = FieldValue(
         column = col, row = row, raw = "", normalized = "",
-        confidence = if (knownBlank) Confidence.HIGH else Confidence.LOW,
+        confidence = if (knownBlank) Confidence.HIGH.threshold else Confidence.LOW.threshold,
         uncertain = !knownBlank, corrected = false,
         note = if (knownBlank) "empty" else "not read"
     )

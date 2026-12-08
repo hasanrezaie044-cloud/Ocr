@@ -35,6 +35,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ir.atieh.formocr.FormOcrApp
 import ir.atieh.formocr.ui.theme.ReviewColors
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.launch
 
 /**
  * Settings, backup/restore and the "about the accuracy" disclosure.
