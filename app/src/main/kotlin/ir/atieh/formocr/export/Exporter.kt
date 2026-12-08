@@ -273,6 +273,51 @@ object Exporter {
         out.flush()
     }
 
+    /**
+     * Print a warning banner when the export is not trustworthy.
+     *
+     * The grid confidence is a *geometry* score.  A 0.94 there means the column
+     * boundaries landed on real rules; it says nothing whatever about whether
+     * the digits inside those columns were read correctly, and previously the
+     * document went out looking authoritative because of it.  These checks look
+     * at the data instead: missing columns, no dates, and how much of the sheet
+     * came back uncertain.
+     *
+     * @return the y coordinate the caller should continue from
+     */
+    private fun drawQualityWarning(c: Canvas, cells: List<Cell>, startY: Float): Float {
+        val problems = ArrayList<String>()
+        val expected = ir.atieh.formocr.pipeline.FormTemplate.COLUMNS.map { it.key }.toSet()
+        val present = cells.map { it.columnKey }.toSet()
+        val missing = expected - present
+        if (missing.isNotEmpty()) {
+            val labels = ir.atieh.formocr.pipeline.FormTemplate.COLUMNS
+                .filter { it.key in missing }.joinToString("، ") { it.labelFa }
+            problems.add("ستون‌های غایب: $labels")
+        }
+        val filledRows = cells.filter { it.effectiveText.isNotBlank() }.map { it.rowIndex }.toSet()
+        val dates = cells.count { it.columnKey == "date" && it.effectiveText.isNotBlank() }
+        if (filledRows.isNotEmpty() && dates == 0) {
+            problems.add("هیچ تاریخی خوانده نشد (${filledRows.size} ردیف پر است)")
+        }
+        val total = cells.count { it.effectiveText.isNotBlank() }
+        val uncertain = cells.count { it.uncertain && it.effectiveText.isNotBlank() }
+        if (total > 0) {
+            val pct = 100.0 * uncertain / total
+            if (pct >= 25.0) problems.add("%.0f٪ مقادیر نامطمئن است".format(pct))
+        }
+        if (problems.isEmpty()) return startY
+
+        var yy = startY
+        c.drawText("هشدار: این خروجی تأیید نشده است", pageWidth - margin, yy + 12f, warnPaint)
+        yy += 16f
+        for (pr in problems) {
+            c.drawText("• $pr", pageWidth - margin, yy + 10f, warnPaint)
+            yy += 14f
+        }
+        return yy + 6f
+    }
+
     private fun widthsOf(columns: List<Column>): DoubleArray =
         DoubleArray(columns.size) {
             when (columns[it].kind) {
