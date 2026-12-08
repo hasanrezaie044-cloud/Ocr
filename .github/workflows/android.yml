@@ -92,6 +92,22 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
+      - name: Ensure the debug keystore exists
+        # Android refuses to install an unsigned package, so both installable
+        # variants are signed with the standard debug key.  Creating it up front
+        # makes the signing config valid at configuration time instead of relying
+        # on the Android plugin to have generated it already.
+        run: |
+          set -euo pipefail
+          KS="$HOME/.android/debug.keystore"
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$KS" ]; then
+            keytool -genkeypair -v -keystore "$KS" -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          keytool -list -keystore "$KS" -storepass android | tail -n 1
+
       - name: Check bundled models
         run: |
           set -euo pipefail
@@ -248,6 +264,30 @@ jobs:
             echo "::warning::release APK is UNSIGNED and cannot be installed."
             echo "::warning::download the app-debug-apk artifact instead; it is signed."
           fi
+
+      - name: Commit the build log if the build failed
+        # Run logs and artifact blobs are not always reachable from outside CI,
+        # so a failing build is unreadable unless it lands in the repository.
+        # Only fires on failure, only touches one file, and the push is
+        # non-fatal because a diagnostic must never mask the real failure.
+        if: failure()
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          {
+            echo "# Build log (failure)"
+            echo
+            echo "Commit $GITHUB_SHA, run $GITHUB_RUN_ID."
+            echo
+            echo '```'
+            cat build-test.log 2>/dev/null || echo "no build-test.log"
+            echo '```'
+          } > CI-FAILURE-LOG.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f CI-FAILURE-LOG.md
+          git commit -m "ci: failure log for run $GITHUB_RUN_ID"
+          git push || echo "::warning::could not push the failure log"
 
       - name: Upload build log
         # Uploaded even when the build fails, so a failure can be diagnosed

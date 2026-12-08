@@ -71,7 +71,15 @@ android {
             // third of the debug size) but signed with the debug key, so it
             // installs.  This is the build to download from the Release.
             initWith(getByName("release"))
-            signingConfig = signingConfigs.getByName("sideload")
+            // CI creates ~/.android/debug.keystore before the build.  Falling back
+            // to the plugin's own "debug" config keeps a local `assembleSideload`
+            // working when that file does not exist yet (AGP generates it then).
+            val debugStore = file(System.getProperty("user.home") + "/.android/debug.keystore")
+            signingConfig = if (debugStore.exists()) {
+                signingConfigs.getByName("sideload")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             matchingFallbacks += listOf("release")
             // keep the release id so it can replace a release install and keep
             // its data; a debug build uses a separate id and is a separate app
