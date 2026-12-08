@@ -1,11 +1,13 @@
 package ir.atieh.formocr
 
 import android.app.Application
+import android.net.Uri
 import ir.atieh.formocr.data.FormDatabase
 import ir.atieh.formocr.pipeline.OcrEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -21,6 +23,18 @@ class FormOcrApp : Application() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val database: FormDatabase by lazy { FormDatabase.get(this) }
+
+    /**
+     * A picture handed over by the share sheet, waiting for [MainActivity] to
+     * consume it.
+     *
+     * This exists because [ShareReceiverActivity] has to finish immediately:
+     * decoding a 12 MP JPEG inside it would either freeze the transition or be
+     * cancelled when it stops.  Parking the Uri here lets the long-lived main
+     * activity own the work, and the value is cleared as soon as it is taken so
+     * a configuration change cannot import the same page twice.
+     */
+    val pendingImport = MutableStateFlow<Uri?>(null)
 
     @Volatile
     private var engineRef: OcrEngine? = null

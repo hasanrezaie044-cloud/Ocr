@@ -5,10 +5,21 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import ir.atieh.formocr.pipeline.AppLog
+import ir.atieh.formocr.pipeline.ImageLoader
+import ir.atieh.formocr.ui.AppViewModel
 import ir.atieh.formocr.ui.FormOcrNavHost
 import ir.atieh.formocr.ui.theme.FormOcrTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Single-activity host.
@@ -24,12 +35,46 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Held here, not created in the composable, so the share-sheet import
+        // and the on-screen flow are the same view model instance.
+        val vm: AppViewModel = viewModel()
         setContent {
             FormOcrTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    FormOcrNavHost()
+                    FormOcrNavHost(vm = vm)
+                    SharedImport(vm)
                 }
             }
+        }
+    }
+
+    /**
+     * Consumes a picture handed over by [ShareReceiverActivity].
+     *
+     * The value is cleared before the work starts so a recomposition or a
+     * rotation cannot import the same page twice; the Uri is then decoded with
+     * the same [ImageLoader] the gallery picker uses, so a shared file and a
+     * picked file cannot take different code paths and fail differently.
+     */
+    @androidx.compose.runtime.Composable
+    private fun SharedImport(vm: AppViewModel) {
+        val pending by (application as FormOcrApp).pendingImport
+            .collectAsStateWithLifecycle()
+        val app = application as FormOcrApp
+        LaunchedEffect(pending) {
+            val uri = pending ?: return@LaunchedEffect
+            app.pendingImport.value = null
+            val result = withContext(Dispatchers.IO) { ImageLoader.fromUriDetailed(app, uri) }
+            result.fold(
+                onSuccess = { loaded ->
+                    val name = uri.lastPathSegment?.substringAfterLast('/') ?: "اشتراک‌گذاری"
+                    vm.process(loaded.gray, name) { }
+                },
+                onFailure = { t ->
+                    AppLog.add("اشتراک‌گذاری ناموفق", t)
+                    vm.reportError(t.message ?: "فایل قابل خواندن نبود")
+                }
+            )
         }
     }
 }

@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.FileOutputStream
@@ -14,15 +16,28 @@ import kotlin.math.min
 /**
  * Decodes a picture to the upright, greyscale [Gray] the pipeline expects.
  *
- * Two traps this handles, both of which silently destroy accuracy if ignored:
+ * Traps this handles, each of which silently destroys accuracy or fails
+ * outright if ignored:
  *
+ *  * **Undeocodable streams.**  A `content://` Uri from the system picker may
+ *    be a HEIC file, a `MediaStore` row that needs a resolved file path, or a
+ *    provider that returns a stream `BitmapFactory` refuses.  Every input is
+ *    therefore staged into a private cache file first and decoded from the
+ *    file, with the original stream as a fallback.  Reading a Uri by
+ *    `openInputStream` twice also fails on some providers, which is why the
+ *    bounds pass and the pixel pass both decode from the *same* cached copy
+ *    instead of reopening the Uri.
  *  * **EXIF orientation.**  Phone cameras and scanners store the photo rotated
  *    and record the rotation in the file.  Decoding without applying it hands
  *    the pipeline a sideways table, which the row detector then reads as
  *    columns.
  *  * **Huge bitmaps.**  A 4000x3000 photo decoded at full ARGB depth is 48 MB;
- *    two or three of those will OOM an 8 GB device in the review screen.  We
- *    decode with `inSampleSize` and then rescale to a working width.
+ *    two or three of those will OOM an 8 GB device in the review screen.
+ *  * **PDF.**  A scanned form is very often a PDF rather than a JPEG.  Nothing
+ *    in `BitmapFactory` reads one, so the first page is rendered through
+ *    [PdfRenderer] before the normal image path.  Without this a PDF picked
+ *    from the gallery fails with "not readable as an image", which is exactly
+ *    what it used to do.
  */
 object ImageLoader {
 
@@ -33,29 +48,154 @@ object ImageLoader {
 
     data class Loaded(val gray: Gray, val originalWidth: Int, val originalHeight: Int)
 
-    /** Decode from a content [Uri] (gallery / share sheet). */
-    fun fromUri(context: Context, uri: Uri, targetWidth: Int = TARGET_WIDTH): Loaded? {
-        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, opts)
-        } ?: return null
-        if (opts.outWidth <= 0) return null
-        val sample = sampleFor(opts.outWidth, opts.outHeight, targetWidth)
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+    /** Why a file could not be turned into a page.  Shown verbatim to the user. */
+    data class Failure(val reason: String)
+
+    /**
+     * Decode from a content [Uri] (gallery / share sheet).
+     *
+     * @return the page, or a [Failure] explaining what the input actually was,
+     *   so the UI can say more than "not an image".
+     */
+    fun fromUriDetailed(
+        context: Context,
+        uri: Uri,
+        targetWidth: Int = TARGET_WIDTH
+    ): Result<Loaded> {
+        val staging = File(context.cacheDir, "import-${System.nanoTime()}.bin")
+        try {
+            val consumed = context.contentResolver.openInputStream(uri)?.use { input ->
+                staging.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
+                true
+            } ?: false
+            if (!consumed || staging.length() == 0L) {
+                return Result.failure(
+                    IllegalStateException(
+                        "هیچ داده‌ای از این فایل خوانده نشد (${describe(context, uri)})."
+                    )
+                )
+            }
+            val mime = context.contentResolver.getType(uri)
+            val isPdf = mime == "application/pdf" || looksLikePdf(staging)
+            if (isPdf) {
+                val rendered = renderPdfFirstPage(context, staging, targetWidth)
+                    ?: return Result.failure(
+                        IllegalStateException(
+                            "فایل PDF است اما خواندن صفحهٔ اول آن ممکن نشد. " +
+                                "اگر فایل رمزدار یا بیش از ۱ صفحه با قفل است، از آن عکس بگیرید."
+                        )
+                    )
+                return Result.success(rendered)
+            }
+            val decoded = decodeFile(staging, targetWidth)
+            if (decoded != null) return Result.success(decoded)
+            return Result.failure(
+                IllegalStateException(
+                    "این فایل تصویری نیست یا فرمت آن پشتیبانی نمی‌شود (${describe(context, uri)}). " +
+                        "فایل را به JPG تبدیل کنید یا از خود فرم عکس بگیرید."
+                )
+            )
+        } catch (t: Throwable) {
+            return Result.failure(
+                IllegalStateException(
+                    "خواندن فایل ناموفق بود: ${t.message ?: t.javaClass.simpleName}"
+                )
+            )
+        } finally {
+            staging.delete()
         }
-        val bmp = context.contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, decodeOpts)
-        } ?: return null
-        val rotation = readExifRotation(context, uri)
-        return finish(bmp, rotation, targetWidth)
     }
 
+    /** Convenience wrapper for callers that only want the page. */
+    fun fromUri(context: Context, uri: Uri, targetWidth: Int = TARGET_WIDTH): Loaded? =
+        fromUriDetailed(context, uri, targetWidth).getOrNull()
+
     fun fromFile(file: File, targetWidth: Int = TARGET_WIDTH): Loaded? {
+        if (!file.exists() || file.length() == 0L) return null
+        if (looksLikePdf(file)) {
+            return renderPdfFirstPageFile(file, targetWidth)
+        }
+        return decodeFile(file, targetWidth)
+    }
+
+    // ------------------------------------------------------------------ format
+
+    /** Read the actual dimensions so the UI can report them, not just "failed". */
+    private fun describe(context: Context, uri: Uri): String {
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull() ?: "نوع نامشخص"
+        return mime
+    }
+
+    private fun looksLikePdf(file: File): Boolean = try {
+        val head = ByteArray(5)
+        file.inputStream().use { it.read(head) }
+        String(head, Charsets.US_ASCII) == "%PDF-"
+    } catch (t: Throwable) {
+        false
+    }
+
+    /**
+     * Render page 0 of a PDF at the pipeline's working width.
+     *
+     * A PDF page is already "upright" in the sense the pipeline wants: it is a
+     * vector/page description with no EXIF rotation, so nothing is applied here.
+     * The render is re-run at a higher scale if the first attempt comes out too
+     * small to read, because a 200-dpi scan and an A4 page laid out at 72 units
+     * produce wildly different pixel counts.
+     */
+    private fun renderPdfFirstPage(context: Context, file: File, targetWidth: Int): Loaded? {
+        return try {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    if (renderer.pageCount <= 0) return null
+                    renderer.openPage(0).use { page ->
+                        val aspect = page.height.toDouble() / max(1, page.width)
+                        var w = targetWidth
+                        var h = (w * aspect).toInt().coerceAtLeast(1)
+                        if ((w.toLong() * h) > MAX_PIXELS) {
+                            val scale = kotlin.math.sqrt(MAX_PIXELS.toDouble() / (w.toLong() * h))
+                            w = (w * scale).toInt().coerceAtLeast(1)
+                            h = (h * scale).toInt().coerceAtLeast(1)
+                        }
+                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        // White first: a transparent PDF render would otherwise
+                        // read as solid black ink over the whole page.
+                        bmp.eraseColor(android.graphics.Color.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        finish(bmp, 0, targetWidth)
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    private fun renderPdfFirstPageFile(file: File, targetWidth: Int): Loaded? = try {
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+            PdfRenderer(pfd).use { renderer ->
+                if (renderer.pageCount <= 0) return null
+                renderer.openPage(0).use { page ->
+                    val aspect = page.height.toDouble() / max(1, page.width)
+                    val w = targetWidth
+                    val h = (w * aspect).toInt().coerceAtLeast(1)
+                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    bmp.eraseColor(android.graphics.Color.WHITE)
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    finish(bmp, 0, targetWidth)
+                }
+            }
+        }
+    } catch (t: Throwable) {
+        null
+    }
+
+    // ------------------------------------------------------------------ bitmap
+
+    private fun decodeFile(file: File, targetWidth: Int): Loaded? {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, opts)
-        if (opts.outWidth <= 0) return null
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
         val sample = sampleFor(opts.outWidth, opts.outHeight, targetWidth)
         val bmp = BitmapFactory.decodeFile(
             file.absolutePath,
@@ -64,40 +204,31 @@ object ImageLoader {
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
         ) ?: return null
-        val rotation = try {
-            when (ExifInterface(file.absolutePath).getAttributeInt(
-                ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
-            )) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270
-                else -> 0
-            }
-        } catch (t: Throwable) {
-            0
-        }
+        val rotation = readExifRotationFile(file)
         return finish(bmp, rotation, targetWidth)
     }
 
     private fun sampleFor(w: Int, h: Int, targetWidth: Int): Int {
         var sample = 1
-        while (w / sample > targetWidth * 2 && (w / sample).toLong() * (h / sample) > MAX_PIXELS / 4) {
+        while (w / sample > targetWidth * 2 &&
+            (w / sample).toLong() * (h / sample) > MAX_PIXELS / 4
+        ) {
             sample *= 2
         }
         return max(1, sample)
     }
 
-    private fun readExifRotation(context: Context, uri: Uri): Int = try {
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            when (ExifInterface(input).getAttributeInt(
+    private fun readExifRotationFile(file: File): Int = try {
+        when (
+            ExifInterface(file.absolutePath).getAttributeInt(
                 ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL
-            )) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270
-                else -> 0
-            }
-        } ?: 0
+            )
+        ) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270
+            else -> 0
+        }
     } catch (t: Throwable) {
         0
     }

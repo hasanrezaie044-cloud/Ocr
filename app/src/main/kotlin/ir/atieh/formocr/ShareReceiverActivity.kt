@@ -5,52 +5,57 @@ import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import ir.atieh.formocr.pipeline.ImageLoader
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import ir.atieh.formocr.pipeline.AppLog
 
 /**
- * Receives "share to" intents carrying a picture (scanner apps and gallery
- * apps both use this) and funnels it into the normal import path.
+ * Receives "share to" intents carrying a picture (scanner apps and gallery apps
+ * both use this) and funnels it into the normal import path.
  *
- * Rather than duplicating the whole review flow here, the image is imported and
- * the user is sent to the main list with a confirmation: a share intent is a
- * one-shot and must not leave the app in a half-open editor if the user
- * backgrounds it.
+ * This activity used to hand the Uri to [MainActivity] as a `pending_uri` extra
+ * and finish -- but nothing ever read that extra, so sharing a photo from a
+ * scanner silently did nothing.
+ *
+ * The Uri is now parked on [FormOcrApp.pendingImport] and [MainActivity] picks
+ * it up, which keeps a single implementation of the decode-and-process path:
+ * the share sheet, the gallery picker and the camera all converge on
+ * `AppViewModel.process`.  Nothing is decoded here, because this activity
+ * finishes immediately and a decode that outlives it would be cancelled
+ * halfway.
  */
 class ShareReceiverActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val uri: Uri? = intent?.getParcelableExtra(Intent.EXTRA_STREAM)
+
+        val uri = extractUri()
         if (uri == null) {
+            AppLog.add("اشتراک‌گذاری: تصویری در Intent نبود (action=${intent?.action})")
+            Toast.makeText(this, "تصویری برای خواندن ارسال نشد", Toast.LENGTH_LONG).show()
             finish()
             return
         }
-        CoroutineScope(Dispatchers.Default).launch {
-            val loaded = ImageLoader.fromUri(this@ShareReceiverActivity, uri)
-            withContext(Dispatchers.Main) {
-                if (loaded == null) {
-                    Toast.makeText(
-                        this@ShareReceiverActivity,
-                        "تصویر قابل خواندن نبود", Toast.LENGTH_LONG
-                    ).show()
-                } else {
-                    // Hand off to the main activity; it owns the pipeline and
-                    // the database, so the share path cannot diverge from it.
-                    startActivity(
-                        Intent(this@ShareReceiverActivity, MainActivity::class.java)
-                            .putExtra(EXTRA_PENDING_URI, uri.toString())
-                    )
-                }
-                finish()
-            }
-        }
+
+        AppLog.add("اشتراک‌گذاری: ${uri.scheme}://${uri.authority}")
+        (application as FormOcrApp).pendingImport.value = uri
+
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        )
+        finish()
     }
 
-    companion object {
-        const val EXTRA_PENDING_URI = "pending_uri"
+    private fun extractUri(): Uri? {
+        val i = intent ?: return null
+        return when {
+            i.action == Intent.ACTION_SEND && i.type?.startsWith("image/") == true ->
+                @Suppress("DEPRECATION")
+                i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            // Some scanners send ACTION_SEND_MULTIPLE even for a single page.
+            i.action == Intent.ACTION_SEND_MULTIPLE ->
+                @Suppress("DEPRECATION")
+                i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.firstOrNull()
+            else -> null
+        }
     }
 }

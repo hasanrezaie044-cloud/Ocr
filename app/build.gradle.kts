@@ -18,8 +18,10 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
-            // 64-bit only: the Tesseract/JNI payload is per-ABI and 8 GB phones are
-            // always arm64.  Keeps the APK small.
+            // 64-bit only.  Tesseract4Android ships arm64-v8a, armeabi-v7a, x86
+            // and x86_64; restricting to arm64 plus the emulator's x86_64 drops
+            // two copies of libtesseract.so and libtess.so from the APK.  Every
+            // phone this app targets (Android 8+, 64-bit) is arm64.
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
         resourceConfigurations += listOf("fa", "en")
@@ -150,15 +152,23 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
 
-    // On-device OCR.
+    // On-device OCR (Persian text: مبداء / مقصد).
     //
-    // Tesseract is loaded through JNA against the *system* libtesseract that
-    // Android ships in /system/lib64 (present on every device since API 24).
-    // We do not bundle a Tesseract fork: the popular wrappers are compiled for
-    // arm64 only and pull ~20 MB of duplicated native code, and several of
-    // them need c++_shared.  Driving the platform library keeps the APK small
-    // and keeps the text engine fully offline.
-    implementation("net.java.dev.jna:jna:5.14.0@aar")
+    // This was a JNA binding against a *platform* libtesseract, on the
+    // assumption that Android ships one.  It does not: no Android version
+    // includes libtesseract, so every text cell failed with
+    //   dlopen failed: library "libtesseract.so" not found
+    // and the place columns were unreadable on every device.  The engine has to
+    // be shipped with the app.
+    //
+    // Tesseract4Android is the maintained fork of tess-two: Tesseract 5.5.1 and
+    // Leptonica 1.85.0 compiled per ABI, Apache-2.0, and it builds its own
+    // libtesseract.so into the APK.  The "openmp" variant is deliberately not
+    // used: recognition here is one short single-line cell at a time, so
+    // multi-threading a single instance buys nothing and the standard build is
+    // smaller and single-threaded by contract.
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.8.0")
+
 
     // Digit recogniser: ONNX Runtime is the smallest general-purpose inference
     // runtime that handles our CRNN + CTC graph without a bespoke native build.

@@ -11,11 +11,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -31,11 +34,19 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ir.atieh.formocr.FormOcrApp
 import ir.atieh.formocr.ui.theme.ReviewColors
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import ir.atieh.formocr.pipeline.AppLog
 import kotlinx.coroutines.launch
 
 /**
@@ -186,22 +197,49 @@ private fun BackupButtons(app: FormOcrApp) {
     }
 }
 
-/** Technical diagnostics: exactly why the engine behaves the way it does. */
+/**
+ * Technical diagnostics: exactly why the engine behaves the way it does.
+ *
+ * The whole report -- engine state, model sizes, the build's ABI list, and the
+ * running [AppLog] -- is assembled into one string with a single copy button.
+ * That is the point of the screen.  A user who reports "nothing happens" cannot
+ * be helped by a screenshot of a spinner; a pasted log names the failing stage
+ * in one line.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiagnosticsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val app = ctx.applicationContext as FormOcrApp
-    val engine = remember { runCatching { app.engine() }.getOrNull() }
-    val tessdata = remember {
-        java.io.File(ctx.filesDir, "tessdata/fas.traineddata")
+    val clipboard = LocalClipboardManager.current
+
+    val tessdata = remember { java.io.File(ctx.filesDir, "tessdata/fas.traineddata") }
+    val model = remember { java.io.File(ctx.filesDir, "digits_crnn.onnx") }
+
+    // Rebuilt on demand: the log grows while this screen is open, so a frozen
+    // value at first composition would hide the very failure the user came for.
+    var status by remember { mutableStateOf(engineStatus(app)) }
+    var log by remember { mutableStateOf(AppLog.snapshot()) }
+    var copied by remember { mutableStateOf(false) }
+
+    val report = buildString {
+        appendLine("=== فرم‌خوان آتیه — گزارش تشخیص ===")
+        appendLine("بسته: ${ctx.packageName}")
+        appendLine("نسخه: ${runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"}")
+        appendLine("اندروید: ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
+        appendLine("گوشی: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+        appendLine("معماری: ${android.os.Build.SUPPORTED_ABIS.joinToString(", ")}")
+        appendLine()
+        appendLine("--- وضعیت موتور ---")
+        status.forEach { (k, v) -> appendLine("$k: $v") }
+        appendLine("مدل ارقام: ${model.length()} بایت (${model.absolutePath})")
+        appendLine("دادهٔ آموزش فارسی: ${tessdata.length()} بایت (${tessdata.absolutePath})")
+        appendLine()
+        appendLine("--- گزارش رویدادها ---")
+        if (log.isEmpty()) appendLine("(خالی)")
+        log.forEach { appendLine(it) }
     }
-    val model = remember {
-        java.io.File(ctx.filesDir, "digits_crnn.onnx")
-    }
-    val status = remember {
-        engine?.diagnostics() ?: listOf("موتور بارگذاری نشد" to (app.engineError ?: "?"))
-    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -218,31 +256,94 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
             Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(report))
+                        copied = true
+                    }
+                ) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "کپی گزارش")
+                }
+                IconButton(
+                    onClick = {
+                        status = engineStatus(app)
+                        log = AppLog.snapshot()
+                        copied = false
+                    }
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = "تازه‌سازی")
+                }
+                Text(
+                    if (copied) "گزارش کپی شد — می‌توانید آن را برای پشتیبانی بفرستید"
+                    else "برای گزارش مشکل، گزارش را کپی و ارسال کنید",
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.align(Alignment.CenterVertically)
+                )
+            }
+
             status.forEach { (k, v) ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(k, style = MaterialTheme.typography.bodyMedium)
-                    Text(v, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        v,
+                        style = MaterialTheme.typography.labelMedium,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
                 }
             }
+
             Divider()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    if (model.exists() && model.length() > 1000) Icons.Default.CheckCircle else Icons.Default.Warning,
-                    contentDescription = null,
-                    tint = if (model.exists()) ReviewColors.confident else MaterialTheme.colorScheme.error
+
+            FileRow("مدل ارقام", model, 1000)
+            FileRow("دادهٔ آموزش فارسی", tessdata, 100_000)
+
+            Divider()
+
+            Text("گزارش رویدادها", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "این گزارش فقط در حافظهٔ همین برنامه است و جایی فرستاده نمی‌شود؛ " +
+                    "فقط وقتی خودتان کپی کنید از گوشی خارج می‌شود.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(4.dp))
+            SelectionContainer {
+                Text(
+                    if (log.isEmpty()) "(خالی)" else log.joinToString("\n"),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace
                 )
-                Spacer(Modifier.width(8.dp))
-                Text("مدل ارقام: ${model.length()} بایت")
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    if (tessdata.exists() && tessdata.length() > 100_000) Icons.Default.CheckCircle else Icons.Default.Warning,
-                    contentDescription = null,
-                    tint = if (tessdata.exists()) ReviewColors.confident else MaterialTheme.colorScheme.error
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("دادهٔ آموزش فارسی: ${tessdata.length()} بایت")
             }
         }
+    }
+}
+
+/** Engine state, or the construction error when the engine could not be built. */
+private fun engineStatus(app: FormOcrApp): List<Pair<String, String>> = runCatching {
+    app.engine().diagnostics()
+}.getOrElse { t ->
+    AppLog.add("ساخت موتور ناموفق", t)
+    listOf(
+        "موتور OCR" to "بارگذاری نشد",
+        "خطا" to (t.message ?: t.javaClass.simpleName)
+    )
+}
+
+@Composable
+private fun FileRow(label: String, file: java.io.File, minimum: Long) {
+    val ok = file.exists() && file.length() >= minimum
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            if (ok) Icons.Default.CheckCircle else Icons.Default.Warning,
+            contentDescription = null,
+            tint = if (ok) ReviewColors.confident else MaterialTheme.colorScheme.error
+        )
+        Spacer(Modifier.width(8.dp))
+        Text("$label: ${file.length()} بایت")
     }
 }
