@@ -68,6 +68,7 @@ fun FormOcrNavHost(
                         }
                     }
                 },
+                onError = { message -> vm.reportError(message) },
                 onBack = { nav.popBackStack() }
             )
         }

@@ -1,7 +1,6 @@
 package ir.atieh.formocr.pipeline
 
 import android.content.Context
-import com.googlecode.tesseract.android.TessBaseAPI
 import java.io.File
 
 /**
@@ -171,7 +170,7 @@ class OcrEngine(context: Context) {
             if (textEngine != null) "آماده (Tesseract ${textEngine.languageTag})"
             else "بارگذاری نشد",
         "خطای موتور متن" to (TextEngine.error ?: "—"),
-        "نسخهٔ Tesseract" to runCatching { TessBaseAPI().version() }.getOrElse { "نامشخص" },
+        "نسخهٔ Tesseract" to (textEngine?.version() ?: "نامشخص"),
         "پوشهٔ دادهٔ آموزش" to (tessdataDir ?: "موجود نیست")
     )
 

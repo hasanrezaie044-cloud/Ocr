@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,7 +57,7 @@ class MainActivity : ComponentActivity() {
      * the same [ImageLoader] the gallery picker uses, so a shared file and a
      * picked file cannot take different code paths and fail differently.
      */
-    @androidx.compose.runtime.Composable
+    @Composable
     private fun SharedImport(vm: AppViewModel) {
         val pending by (application as FormOcrApp).pendingImport
             .collectAsStateWithLifecycle()

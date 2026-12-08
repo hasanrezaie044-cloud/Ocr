@@ -39,31 +39,34 @@ class TextEngine private constructor(
         val error: String? get() = failure
 
         /**
-         * @param tessdataDir a directory containing `fas.traineddata`.  Tesseract
-         *   wants the *parent* of `tessdata`, so callers pass the tessdata
-         *   directory and it is trimmed here -- passing the wrong level is the
-         *   most common integration error with this API and it only shows up as
-         *   an init failure at runtime.
-         * @param lang        traineddata language, `fas` (Persian) by default
+         * @param datapath the directory that *contains* `tessdata/`, i.e. the
+         *   parent of the folder holding `fas.traineddata`.  Tesseract appends
+         *   `tessdata/<lang>.traineddata` itself, so passing the inner
+         *   `tessdata/` directory looks for `tessdata/tessdata/...` and fails.
+         *   This is the most common integration error with this API and it only
+         *   surfaces as an init failure at runtime, so the name says `datapath`
+         *   rather than `tessdataDir` to stop it happening again.
+         * @param lang traineddata language, `fas` (Persian) by default
          */
-        fun open(tessdataDir: String, lang: String = "fas"): TextEngine? {
+        fun open(datapath: String, lang: String = "fas"): TextEngine? {
             cached?.let { return it }
             if (failure != null) return null
             synchronized(this) {
                 cached?.let { return it }
                 try {
                     val api = TessBaseAPI()
-                    val ok = api.init(tessdataDir, lang)
+                    val ok = api.init(datapath, lang)
                     if (!ok) {
                         runCatching { api.recycle() }
-                        failure = "Tesseract could not load '$lang' from $tessdataDir " +
-                            "(is $lang.traineddata there, and is the directory the parent of tessdata/?)"
+                        failure = "Tesseract could not load '$lang' from $datapath " +
+                            "(expected $datapath/tessdata/$lang.traineddata)"
                         return null
                     }
-                    api.pageSegMode = PSM_SINGLE_LINE
-                    // The form is printed, not a photo of a screen: telling
-                    // Tesseract the source resolution stops it from guessing.
-                    api.setSourceResolution(300)
+                    api.setPageSegMode(PSM_SINGLE_LINE)
+                    // Note: there is no setSourceResolution() on this wrapper.
+                    // The cells are rendered to a controlled pixel size before
+                    // recognition (TextReader resizes to ~40 px cap height), so
+                    // Tesseract's own resolution guess is not needed.
                     val e = TextEngine(api, lang)
                     cached = e
                     return e
@@ -84,7 +87,7 @@ class TextEngine private constructor(
             // Tesseract needs 8-bit greyscale with one byte per pixel, which is
             // exactly what Gray holds.  Width is the stride.
             api.setImage(gray.data, gray.w, gray.h, 1, gray.w)
-            val text = api.utF8Text
+            val text = api.getUTF8Text()
             api.clear()
             text?.trim()?.ifEmpty { null }
         } catch (t: Throwable) {
@@ -98,4 +101,18 @@ class TextEngine private constructor(
     }
 
     val languageTag: String get() = language
+
+    /**
+     * The linked engine's own version string, e.g. "5.5.1".
+     *
+     * Resolved from the live instance rather than a static call: the wrapper
+     * only exposes `getVersion()` on a handle, so asking an uninitialised
+     * engine is not possible and the diagnostics screen reports "نامشخص"
+     * instead when the engine never started.
+     */
+    fun version(): String = try {
+        api.getVersion()
+    } catch (t: Throwable) {
+        "?"
+    }
 }

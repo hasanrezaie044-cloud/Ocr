@@ -145,10 +145,15 @@ object ImageLoader {
      */
     private fun renderPdfFirstPage(context: Context, file: File, targetWidth: Int): Loaded? {
         return try {
+            // PdfRenderer only became AutoCloseable at API 35 and minSdk is 26,
+            // so `use { }` does not compile here: close() is called explicitly in
+            // finally.  ParcelFileDescriptor *is* AutoCloseable since API 13.
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-                PdfRenderer(pfd).use { renderer ->
+                val renderer = PdfRenderer(pfd)
+                try {
                     if (renderer.pageCount <= 0) return null
-                    renderer.openPage(0).use { page ->
+                    val page = renderer.openPage(0)
+                    try {
                         val aspect = page.height.toDouble() / max(1, page.width)
                         var w = targetWidth
                         var h = (w * aspect).toInt().coerceAtLeast(1)
@@ -163,7 +168,11 @@ object ImageLoader {
                         bmp.eraseColor(android.graphics.Color.WHITE)
                         page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         finish(bmp, 0, targetWidth)
+                    } finally {
+                        runCatching { page.close() }
                     }
+                } finally {
+                    runCatching { renderer.close() }
                 }
             }
         } catch (t: Throwable) {
@@ -173,9 +182,11 @@ object ImageLoader {
 
     private fun renderPdfFirstPageFile(file: File, targetWidth: Int): Loaded? = try {
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-            PdfRenderer(pfd).use { renderer ->
+            val renderer = PdfRenderer(pfd)
+            try {
                 if (renderer.pageCount <= 0) return null
-                renderer.openPage(0).use { page ->
+                val page = renderer.openPage(0)
+                try {
                     val aspect = page.height.toDouble() / max(1, page.width)
                     val w = targetWidth
                     val h = (w * aspect).toInt().coerceAtLeast(1)
@@ -183,7 +194,11 @@ object ImageLoader {
                     bmp.eraseColor(android.graphics.Color.WHITE)
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     finish(bmp, 0, targetWidth)
+                } finally {
+                    runCatching { page.close() }
                 }
+            } finally {
+                runCatching { renderer.close() }
             }
         }
     } catch (t: Throwable) {
@@ -231,6 +246,24 @@ object ImageLoader {
         }
     } catch (t: Throwable) {
         0
+    }
+
+    /**
+     * Scale a decoded bitmap down to the pipeline's working width.
+     *
+     * The camera path needs this too, not just the file path: a 12 MP capture is
+     * 36 MB of ARGB before scaling, and the grid detector runs at
+     * [TARGET_WIDTH] regardless.  Returning a bitmap the caller did not own
+     * would leak the original, so the original is recycled when a copy is made.
+     */
+    fun toWorkingWidth(src: Bitmap, targetWidth: Int = TARGET_WIDTH): Bitmap {
+        if (src.width <= targetWidth) return src
+        val scale = targetWidth.toDouble() / src.width
+        val nw = targetWidth
+        val nh = max(1, (src.height * scale).toInt())
+        val scaled = Bitmap.createScaledBitmap(src, nw, nh, true)
+        if (scaled !== src) src.recycle()
+        return scaled
     }
 
     private fun finish(src: Bitmap, rotationDegrees: Int, targetWidth: Int): Loaded {
