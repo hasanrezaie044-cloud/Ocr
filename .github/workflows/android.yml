@@ -162,8 +162,11 @@ jobs:
             # libtesseract and every text cell failed at runtime with
             # "dlopen failed: library libtesseract.so not found" while the build
             # stayed green.  This assertion is what makes that unshippable.
+            # The names are libtesseract.so and libleptonica.so, not the
+            # libtess.so that old tess-two shipped.  A wrong name here fails the
+            # build for a reason that is not a defect, so the list is explicit.
             for abi in arm64-v8a x86_64; do
-              for lib in libtesseract.so libtess.so; do
+              for lib in libtesseract.so libleptonica.so; do
                 unzip -l "$APK" | grep -q "lib/$abi/$lib" \
                   || { echo "::error::$lib missing for $abi in $APK"; exit 1; }
               done
