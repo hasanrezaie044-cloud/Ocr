@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write   # TEMP: lets the build publish its own log for diagnosis
+  contents: read
 
 concurrency:
   group: android-${{ github.ref }}
@@ -174,23 +174,6 @@ jobs:
           name: build-log
           path: build-test.log
           if-no-files-found: warn
-
-      - name: Publish build log to the branch
-        # TEMPORARY diagnostic: the artifact store is not reachable from the
-        # development environment, so the log is committed instead.  Remove this
-        # step together with the write permission once the build is green.
-        if: always()
-        run: |
-          set -euo pipefail
-          [ -s build-test.log ] || exit 0
-          git config user.name  "ci-log-bot"
-          git config user.email "ci-log-bot@users.noreply.github.com"
-          git fetch origin "${GITHUB_REF_NAME}" || true
-          mkdir -p .ci-logs
-          cp build-test.log ".ci-logs/${GITHUB_RUN_ID}.log"
-          git add -f .ci-logs
-          git commit -m "ci: capture build log [skip ci]" || exit 0
-          git push origin "HEAD:${GITHUB_REF_NAME}" || true
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
