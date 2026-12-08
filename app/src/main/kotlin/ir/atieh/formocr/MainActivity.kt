@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,33 +50,38 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Consumes a picture handed over by [ShareReceiverActivity].
-     *
-     * The value is cleared before the work starts so a recomposition or a
-     * rotation cannot import the same page twice; the Uri is then decoded with
-     * the same [ImageLoader] the gallery picker uses, so a shared file and a
-     * picked file cannot take different code paths and fail differently.
-     */
-    @Composable
-    private fun SharedImport(vm: AppViewModel) {
-        val pending by (application as FormOcrApp).pendingImport
-            .collectAsStateWithLifecycle()
-        val app = application as FormOcrApp
-        LaunchedEffect(pending) {
-            val uri = pending ?: return@LaunchedEffect
-            app.pendingImport.value = null
-            val result = withContext(Dispatchers.IO) { ImageLoader.fromUriDetailed(app, uri) }
-            result.fold(
-                onSuccess = { loaded ->
-                    val name = uri.lastPathSegment?.substringAfterLast('/') ?: "اشتراک‌گذاری"
-                    vm.process(loaded.gray, name) { }
-                },
-                onFailure = { t ->
-                    AppLog.add("اشتراک‌گذاری ناموفق", t)
-                    vm.reportError(t.message ?: "فایل قابل خواندن نبود")
-                }
-            )
-        }
+}
+
+/**
+ * Consumes a picture handed over by [ShareReceiverActivity].
+ *
+ * A private composable rather than a method on the activity: the activity is
+ * not itself a composable scope, and the earlier version failed to compile
+ * because the annotation had been attached to the body instead of the
+ * declaration.
+ *
+ * The value is cleared before the work starts so a recomposition or a rotation
+ * cannot import the same page twice; the Uri is then decoded with the same
+ * [ImageLoader] the gallery picker uses, so a shared file and a picked file
+ * cannot take different code paths and fail differently.
+ */
+@Composable
+private fun SharedImport(vm: AppViewModel) {
+    val app = LocalContext.current.applicationContext as FormOcrApp
+    val pending by app.pendingImport.collectAsStateWithLifecycle()
+    LaunchedEffect(pending) {
+        val uri = pending ?: return@LaunchedEffect
+        app.pendingImport.value = null
+        val result = withContext(Dispatchers.IO) { ImageLoader.fromUriDetailed(app, uri) }
+        result.fold(
+            onSuccess = { loaded ->
+                val name = uri.lastPathSegment?.substringAfterLast('/') ?: "اشتراک‌گذاری"
+                vm.process(loaded.gray, name) { }
+            },
+            onFailure = { t ->
+                AppLog.add("اشتراک‌گذاری ناموفق", t)
+                vm.reportError(t.message ?: "فایل قابل خواندن نبود")
+            }
+        )
     }
 }

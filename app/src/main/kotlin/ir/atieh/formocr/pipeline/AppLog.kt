@@ -45,6 +45,10 @@ object AppLog {
         add("$prefix: ${t.javaClass.simpleName}: ${t.message ?: "(no message)"}")
     }
 
+    fun add(prefix: String, detail: String) {
+        add("$prefix: $detail")
+    }
+
     fun add(prefix: String, message: String?, t: Throwable) {
         add("$prefix: $message -- ${t.javaClass.simpleName}: ${t.message ?: "(no message)"}")
     }
