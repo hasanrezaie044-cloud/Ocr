@@ -157,6 +157,18 @@ jobs:
               unzip -l "$APK" | grep -q "$asset" \
                 || { echo "::error::$asset missing from $APK"; exit 1; }
             done
+            # The Persian text engine is a native library that must be inside
+            # the APK.  A shipped build once assumed Android provided
+            # libtesseract and every text cell failed at runtime with
+            # "dlopen failed: library libtesseract.so not found" while the build
+            # stayed green.  This assertion is what makes that unshippable.
+            for abi in arm64-v8a x86_64; do
+              for lib in libtesseract.so libtess.so; do
+                unzip -l "$APK" | grep -q "lib/$abi/$lib" \
+                  || { echo "::error::$lib missing for $abi in $APK"; exit 1; }
+              done
+            done
+            echo "native OCR libraries present for arm64-v8a and x86_64"
           done
           echo "Sideload APK: $(du -h "$SL" | cut -f1)  Debug APK: $(du -h "$DBG" | cut -f1)"
 
