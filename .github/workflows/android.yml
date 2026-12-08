@@ -52,13 +52,42 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Set up Android SDK
+        # The runner image already ships an Android SDK; the setup action only
+        # has to expose it, and it is tried in a separate step so a failure
+        # there is reported as such instead of looking like a code problem.
+        continue-on-error: true
         uses: android-actions/setup-android@v3
 
       - name: Install platform and build tools
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          # Prefer an SDK that is already on the image -- every GitHub-hosted
+          # ubuntu image includes one -- and only download when there is none.
+          for candidate in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" \
+                           "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
+            if [ -n "$candidate" ] && [ -d "$candidate" ]; then
+              export ANDROID_HOME="$candidate"
+              export ANDROID_SDK_ROOT="$candidate"
+              break
+            fi
+          done
+          if [ -z "${ANDROID_HOME:-}" ]; then
+            echo "::error::no Android SDK found on the runner"
+            exit 1
+          fi
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "Using SDK at $ANDROID_HOME"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          if command -v sdkmanager > /dev/null 2>&1; then
+            yes | sdkmanager --licenses > /dev/null 2>&1 || true
+            sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" || \
+              echo "::warning::sdkmanager could not install packages; trying with what is present"
+          else
+            echo "::warning::sdkmanager not found; trying with what is present"
+          fi
+          ls "$ANDROID_HOME/platforms" || true
+          ls "$ANDROID_HOME/build-tools" || true
 
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
