@@ -21,8 +21,13 @@ import kotlin.math.roundToInt
 object CellExtractor {
 
     /** Fraction of the cell trimmed from each edge before reading. */
-    private const val INSET_X = 0.03
-    private const val INSET_Y = 0.14
+    // These must equal INSET_X / INSET_Y in tools/training/evaluate.py, which is
+    // what the published accuracy figures were measured with.  Narrow columns
+    // (the serial and row-number columns) lose most of their width to a
+    // proportional inset, so a mismatch here changes the apparent stroke weight
+    // and digit spacing the network sees.
+    private const val INSET_X = 0.02
+    private const val INSET_Y = 0.10
 
     data class Cell(val column: Column, val row: Int, val rect: CellRect, val image: Gray)
 

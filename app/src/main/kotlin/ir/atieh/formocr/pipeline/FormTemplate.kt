@@ -1,56 +1,15 @@
 package ir.atieh.formocr.pipeline
 
-/**
- * The printed geometry of the "شرکت آتیه تعاون سپاهان" work-hour / vehicle
- * operation form.
- *
- * Every measurement below was taken from the four supplied reference scans
- * (see `docs/OCR_ARCHITECTURE.md`), which all show the same printed sheet at
- * different camera distances.  The numbers are in **physical template units**,
- * not pixels: one pixel on a scan equals `scale` template units, and `scale` is
- * recovered from the measured row pitch (see [FormGridDetector]).
- */
-object FormTemplate {
-
     /**
-     * Printed widths of the 11 columns, page order left -> right:
-     * سری، عوارض، غذا، هتل، عوارض بزرگراه، ساعات در اختیار، کیلومتر،
-     * مقصد، مبداء، تاریخ، ردیف.
-     *
-     * Measured on form D where every rule is visible.  The last entry
-     * (ردیف, 81 units) is included so that the whole table has a physical width
-     * of 1929 units, which is what the `pitch` formula in [FormGridDetector]
-     * needs.
+     * Table width expressed in row pitches: the sheet is this many row-heights
+     * wide.  Measured directly from the two reference scans whose table spans
+     * the whole page -- form D gives 1919 px / 60.7 px = 31.61 and form A gives
+     * 2284 px / 72.0 px = 31.72.  The earlier value of 31.8 sits outside both
+     * measurements and scales every predicted column outward by about 0.6 %,
+     * which is enough to drift a boundary off a faint rule near the right edge.
+     * Keep this equal to ASPECT_K in tools/training/grid_geometry.py.
      */
-    val COLUMN_UNITS = intArrayOf(
-        104,   // سری            serial
-        164,   // عوارض          toll
-        185,   // غذا            food
-        205,   // هتل            hotel
-        164,   // عوارض بزرگراه  highway
-        101,   // ساعات در اختیار hours
-        100,   // کیلومتر        km
-        342,   // مقصد           dest
-        262,   // مبداء          origin
-        221,   // تاریخ          date
-        81     // ردیف           rownum
-    )
-
-    /** Cumulative column boundaries, size = 12. */
-    val CUMULATIVE: IntArray = IntArray(COLUMN_UNITS.size + 1).also { c ->
-        for (i in COLUMN_UNITS.indices) c[i + 1] = c[i] + COLUMN_UNITS[i]
-    }
-
-    /** Total printed width of the table in template units (1929). */
-    val TOTAL_UNITS = CUMULATIVE.last()
-
-    /**
-     * Table width divided by row pitch, measured independently on all four
-     * reference scans: 31.61 (D), 32.02 (A), 31.83 (B), 31.79 (C).
-     * The tight spread shows the sheet is printed at a fixed size and confirms
-     * that the row pitch is a reliable scale reference.
-     */
-    const val WIDTH_PER_PITCH = 31.8
+    const val WIDTH_PER_PITCH = 31.6
 
     /** Number of printed row bands on one page (the form is fixed at 33 rows). */
     const val ROWS_PER_PAGE = 33

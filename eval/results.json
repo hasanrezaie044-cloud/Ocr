@@ -2,8 +2,8 @@
  "model": "app/src/main/assets/models/digits_crnn.onnx",
  "dataset": "four supplied reference scans (C and D are the same page)",
  "numeric_cells": 332,
- "numeric_exact": 0.7681,
- "digit_exact": 0.8657,
+ "numeric_exact": 0.7741,
+ "digit_exact": 0.8704,
  "per_column": {
   "serial": {
    "n": 71,
@@ -13,27 +13,27 @@
   },
   "km": {
    "n": 104,
-   "correct": 100,
-   "exact": 0.9615,
-   "digit_accuracy": 0.9846
+   "correct": 101,
+   "exact": 0.9712,
+   "digit_accuracy": 0.9884
   },
   "rownum": {
    "n": 104,
-   "correct": 56,
-   "exact": 0.5385,
-   "digit_accuracy": 0.6354
+   "correct": 57,
+   "exact": 0.5481,
+   "digit_accuracy": 0.6464
   },
   "highway": {
    "n": 7,
-   "correct": 3,
-   "exact": 0.4286,
-   "digit_accuracy": 0.8571
+   "correct": 2,
+   "exact": 0.2857,
+   "digit_accuracy": 0.8393
   },
   "hours": {
    "n": 46,
-   "correct": 45,
-   "exact": 0.9783,
-   "digit_accuracy": 0.9783
+   "correct": 46,
+   "exact": 1.0,
+   "digit_accuracy": 1.0
   }
  },
  "per_form": {

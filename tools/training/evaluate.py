@@ -142,17 +142,31 @@ def ctc_decode(logits):
 INSET_X = 0.02
 INSET_Y = 0.10
 CELL_OUT_H = 56
+CELL_MAX_H = 220        # CellExtractor.kt: outH = min(220, h)
+CELL_MAX_W = 600        # CellExtractor.kt: outW = min(600, w)
 
 
 def warp_fixed(gray, sl0, sl1, x0, x1, out_h=CELL_OUT_H):
-    """Cut one cell through the printed rules, with the training-time inset."""
+    """Cut one cell through the printed rules.
+
+    The cell is warped at its *native pixel height* (capped), not squashed to a
+    fixed 56 px.  That is what CellExtractor.kt does, and measuring it here keeps
+    the published figures describing the shipped path; the digit network only
+    ever sees the ink bounding box rescaled into its 32x128 canvas, so the
+    intermediate height barely matters -- but measuring the wrong one would make
+    the numbers describe a pipeline that never runs.
+
+    The inset and the cap must equal CellExtractor.INSET_X / INSET_Y and its
+    height clamp.
+    """
     dx = (x1 - x0) * INSET_X
     xa, xb = x0 + dx, x1 - dx
     hgt = (sl1[0] * xa + sl1[1]) - (sl0[0] * xa + sl0[1])
     ya0 = sl0[0] * xa + sl0[1] + hgt * INSET_Y * 0.5
     ya1 = sl1[0] * xa + sl1[1] - hgt * INSET_Y * 0.5
-    # width of the warped cell proportional to its true aspect, capped
-    out_w = max(24, min(600, int(round(out_h * (xb - xa) / max(1.0, ya1 - ya0)))))
+    out_h = max(16, min(CELL_MAX_H, int(round(ya1 - ya0))))
+    # width proportional to the true aspect, capped like the app
+    out_w = max(24, min(CELL_MAX_W, int(round(out_h * (xb - xa) / max(1.0, ya1 - ya0)))))
     poly = np.array([[xa, ya0], [xb, ya0], [xb, ya1], [xa, ya1]], np.float32)
     dst = np.array([[0, 0], [out_w - 1, 0], [out_w - 1, out_h - 1], [0, out_h - 1]],
                    np.float32)
