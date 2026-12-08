@@ -25,6 +25,55 @@ Camera / share intent
    Room (FormDatabase) ──────► review UI ──► Exporter (XLSX / CSV / PDF)
 ```
 
+## 0. What the input path has to survive
+
+`ImageLoader` is the only way a page can enter the pipeline, and it is
+deliberately one function for every source: a gallery pick, a share-sheet hand-off
+and a camera capture all end in the same `Gray`.
+
+* **Provider URIs.** A `content://` Uri is staged into a private cache file and
+  decoded from that file. `BitmapFactory` cannot read some provider streams
+  directly, and several providers refuse a second `openInputStream` on the same
+  Uri — which broke the old bounds-then-pixels decode.
+* **PDF.** A scanned form is often a PDF. Page 0 is rendered through
+  `PdfRenderer` at the working width. (Note: `PdfRenderer` only became
+  `AutoCloseable` in API 35, so it is closed explicitly; minSdk is 26.)
+* **EXIF rotation.** Applied before the grid sees the image. A sideways page has
+  its rows running vertically, and the row detector would happily "find" a table
+  with the wrong number of columns.
+* **Scale.** Everything is scaled to `TARGET_WIDTH = 1700` px. The camera path
+  used to skip this and hand over a 12 MP image; it now goes through the same
+  helper.
+
+## 0.1 The text engine is shipped, not borrowed
+
+`TextEngine` drives **Tesseract4Android** (`cz.adaptech.tesseract4android`,
+Tesseract 5.5.1 + Leptonica 1.85.0, Apache-2.0), which compiles
+`libtesseract.so` and `libleptonica.so` into the APK per ABI.
+
+This replaced a JNA binding against a "platform" libtesseract, on the assumption
+that Android ships one. It does not. On every device the binding failed with
+`dlopen failed: library "libtesseract.so" not found`, every مبداء/مقصد cell came
+back empty, and nothing in the build noticed — the digit model kept working, so
+the app looked healthy. The lesson is enforced now: CI fails if
+`libtesseract.so`, `libleptonica.so` or `libonnxruntime.so` are missing from the
+APK for arm64-v8a.
+
+Tesseract resolves a language as `<datapath>/tessdata/<lang>.traineddata`, so
+`init()` is given the *parent* of `tessdata/`, and `fas.traineddata` is written
+one level down on first run.
+
+## 0.2 Diagnostics are part of the product
+
+`AppLog` is a bounded, in-memory ring of what each stage did — engine load
+results, grid row/column counts, rule hits, per-stage failures, camera and import
+errors. The diagnostics screen renders it with one copy button, alongside the
+package name, Android version, device model, ABI list and both model-file sizes.
+
+It exists because "it doesn't work" is not actionable: the first report of the
+fault above was a screenshot of a healthy-looking screen, and the one line that
+named it was buried in a log the user had no way to read.
+
 ## 1. Finding the grid
 
 The sheet is a *fixed printed form*, and that is the fact the whole detector is
