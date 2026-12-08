@@ -16,3 +16,6 @@ app/build/
 # Python bytecode from the offline training/eval mirror
 __pycache__/
 *.pyc
+
+# Temporary CI diagnostic output (removed once the build is green)
+.ci-logs/
