@@ -173,3 +173,107 @@ class TextReader(private val engine: TextEngine?) {
         )
     }
 }
+
+/**
+ * Reads a printed date cell such as `1405/07/01`.
+ *
+ * The digit network cannot do this job: it emits one of ten Persian digits and
+ * has no way to produce a separator, so an all-digit reading can never satisfy
+ * the `YYYY/MM/DD` shape the rest of the pipeline expects.  Every date on every
+ * page was therefore empty.
+ *
+ * Tesseract reads the printed slashes, but it is not reliable about them on a
+ * small cell -- it drops them, reads them as `1`, or as `/` vs `|` depending on
+ * the render.  Rather than trust the separators, the eight digits are extracted
+ * and regrouped: a Persian date on this form is always 4-2-2, so the digits are
+ * what matter and the punctuation is discarded.
+ *
+ * The reading is only accepted when it has exactly the eight digits and forms a
+ * plausible date; anything else is left uncertain for the reviewer instead of
+ * being guessed at.
+ */
+class DateReader(private val engine: TextEngine?) {
+
+    data class Result(val value: FieldValue?, val note: String? = null)
+
+    fun read(cell: Gray, column: Column, row: Int): Result {
+        if (CellPreparer.inkFraction(cell) < 0.004) {
+            return Result(null, "empty cell")
+        }
+        val eng = engine ?: return Result(
+            FieldValue(
+                column = column, row = row, raw = "", normalized = "",
+                confidence = Confidence.LOW.threshold, uncertain = true, corrected = false,
+                note = "text engine unavailable: " + (TextEngine.error ?: "libtesseract not found")
+            ),
+            "no text engine"
+        )
+
+        // Same upscale as the text reader: Tesseract wants roughly 30 px cap
+        // height, and a date cell is small on a 1700 px page.
+        val factor = (40.0 / maxOf(8, cell.h)).coerceIn(1.0, 4.0)
+        val big = ImageOps.resizeIfNeeded(cell, factor)
+        val padded = ImageOps.padWhite(big, 24)
+        val raw = eng.readLine(padded)?.trim().orEmpty()
+        if (raw.isEmpty()) {
+            return Result(
+                FieldValue(
+                    column = column, row = row, raw = "", normalized = "",
+                    confidence = Confidence.LOW.threshold, uncertain = true, corrected = false,
+                    note = "no text recognised in the date cell"
+                ),
+                "empty reading"
+            )
+        }
+
+        // Digits only, in one script.  Persian/Arabic digits are folded to Latin
+        // so the arithmetic below is over 0-9 regardless of what Tesseract chose.
+        val latin = PersianText.digitsToLatin(PersianText.normalize(raw))
+        val digits = latin.filter { it in '0'..'9' }
+        if (digits.length != 8) {
+            return Result(
+                FieldValue(
+                    column = column, row = row, raw = raw, normalized = "",
+                    confidence = Confidence.LOW.threshold, uncertain = true, corrected = false,
+                    note = "date reading \"%s\" did not yield 8 digits".format(raw)
+                ),
+                "wrong digit count ${digits.length}"
+            )
+        }
+        val y = digits.substring(0, 4).toInt()
+        val mo = digits.substring(4, 6).toInt()
+        val d = digits.substring(6, 8).toInt()
+        // A Jalali year on these forms is 14xx; the check is deliberately wide
+        // enough to survive a misread decade but narrow enough to reject a
+        // total misread (e.g. a kilometre value landing in this column).
+        if (y !in 1400..1410 || mo !in 1..12 || d !in 1..31) {
+            return Result(
+                FieldValue(
+                    column = column, row = row, raw = raw, normalized = "",
+                    confidence = Confidence.LOW.threshold, uncertain = true, corrected = false,
+                    note = "date out of range: %d/%02d/%02d".format(y, mo, d)
+                ),
+                "out of range"
+            )
+        }
+        val canonical = "%04d/%02d/%02d".format(y, mo, d)
+        // The separators were discarded, so confidence describes the digits
+        // only.  A reading is flagged for review when the raw text held anything
+        // that is not a digit or a common date separator: that is the signature
+        // of Tesseract misreading a stroke, and the reviewer should see it even
+        // though the eight digits happened to come out right.
+        val messy = raw.any { ch ->
+            ch !in '\u06F0'..'\u06F9' && ch !in '0'..'9' &&
+                ch != '/' && ch != '-' && ch != '.' && ch != ' '
+        }
+        return Result(
+            FieldValue(
+                column = column, row = row, raw = raw, normalized = canonical,
+                confidence = if (messy) Confidence.MEDIUM.threshold else Confidence.HIGH.threshold,
+                uncertain = messy, corrected = false,
+                note = if (messy) "separators were dropped from \"%s\"".format(raw) else null
+            ),
+            null
+        )
+    }
+}

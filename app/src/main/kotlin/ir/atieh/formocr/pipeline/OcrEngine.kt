@@ -29,6 +29,7 @@ class OcrEngine(context: Context) {
     private val tessdataDir: String? = installTraineddata(context)
     private val textEngine: TextEngine? = tessdataDir?.let { TextEngine.open(it, "fas") }
     private val textReader = TextReader(textEngine)
+    private val dateReader = DateReader(textEngine)
 
     init {
         // Recorded once, at construction: these are the two failures that make
@@ -83,6 +84,20 @@ class OcrEngine(context: Context) {
             "جدول: ${grid.rows} ردیف x ${grid.columns.size} ستون، " +
                 "خطوط=${grid.ruleHits}، اعتماد=${"%.2f".format(grid.confidence)}"
         )
+        // Geometry on its own line: when the grid is wrong, the *shape* of the
+        // wrongness (pitch too small, table too narrow, first column wrong)
+        // says immediately which stage failed.  Without it a bad result is
+        // indistinguishable from a bad model.
+        AppLog.add(
+            "هندسه: x=[${grid.tableLeft}..${grid.tableRight}] " +
+                "y=[${grid.tableTop}..${grid.tableBottom}] " +
+                "scale=${"%.3f".format(grid.scale)} pitch=${"%.1f".format(grid.pitch)} " +
+                "اولین‌ستون=${grid.firstVisibleColumn} " +
+                "مرزها=${grid.columnBounds.joinToString(",")}"
+        )
+        if (grid.rows !in 28..42) {
+            AppLog.add("هشدار: تعداد ردیف ${grid.rows} بیرون از محدودهٔ فرم (۲۸..۴۲)")
+        }
 
         val cells = CellExtractor.extract(grid, upright)
         val byRow = cells.groupBy { it.row }
@@ -98,6 +113,15 @@ class OcrEngine(context: Context) {
                     col.kind == ColumnKind.TEXT ->
                         textReader.read(cell.image, col, rowIndex, placeVocabulary).value
                             ?: blank(col, rowIndex)
+                    // A date is "1405/07/01" -- digits *and* separators.  The
+                    // digit CRNN emits only ۰-۹, so it can never produce a
+                    // slash, and parseDate then rejects every reading.  That is
+                    // exactly what happened: no date in the whole document was
+                    // ever filled in.  Dates go to Tesseract, which can read the
+                    // printed separators, and are canonicalised afterwards.
+                    col.kind == ColumnKind.DATE ->
+                        dateReader.read(cell.image, col, rowIndex).value
+                            ?: blank(col, rowIndex)
                     else -> {
                         val r = numericReader.read(cell.image, col, rowIndex)
                         r.value ?: blank(col, rowIndex, r.blank)
@@ -111,9 +135,14 @@ class OcrEngine(context: Context) {
         val textCellsRead = rowsOut.sumOf { r ->
             r.values.values.count { it.column.kind == ColumnKind.TEXT && it.normalized.isNotBlank() }
         }
+        val datesRead = rowsOut.sumOf { r ->
+            r.values.values.count {
+                it.column.kind == ColumnKind.DATE && it.normalized.length >= 8
+            }
+        }
         AppLog.add(
             "خوانده شد: ${rowsOut.size} ردیف، " +
-                "$textCellsRead سلول متنی، " +
+                "$textCellsRead سلول متنی، $datesRead تاریخ، " +
                 "موتور متن=${if (textEngine != null) "فعال" else "خاموش"}"
         )
 
@@ -226,37 +255,67 @@ class OcrEngine(context: Context) {
     }
 }
 
-/** Rotation normalisation for pages that are upside-down or rotated. */
+/**
+ * Rotation normalisation for pages that are upside-down or rotated.
+ *
+ * `autoRotate` used to be `fun autoRotate(g: Gray): Gray = g` -- a no-op with a
+ * doc comment describing work it did not do.  The reference detector always
+ * deskews before it looks for rules (`ocrlib.prepare`), so every accuracy figure
+ * was measured on straightened pages while the shipped app fed the detector
+ * whatever the camera produced.  A handheld photo is tilted by a degree or two;
+ * the reference scans happen to be almost perfectly straight, which is why the
+ * tests never caught it.
+ *
+ * The skew search below is the same one `evaluate.py` uses, applied here rather
+ * than skipped, and it is bounded to a couple of degrees because anything
+ * larger is a page photographed at an angle, which a rotation cannot fix.
+ */
 object Deskew {
 
-    fun autoRotate(g: Gray): Gray = g
+    /** Do not rotate for less than this: resampling costs accuracy for nothing. */
+    private const val MIN_CORRECTION = 0.30
+
+    fun autoRotate(g: Gray): Gray {
+        val deg = estimateSkew(g)
+        if (abs(deg) < MIN_CORRECTION) return g
+        AppLog.add("صاف‌کردن صفحه: %.2f°".format(deg))
+        return ImageOps.rotate(g, deg)
+    }
 
     /**
-     * Estimate residual skew from the printed horizontal rules by testing a
-     * fan of angles and keeping the one whose projection profile is sharpest.
-     * A sharp peak means many rows of ink line up, i.e. the rules are level.
+     * Estimate residual skew from the printed horizontal rules.
+     *
+     * The score is the **sum of the squared horizontal projection**, not its
+     * variance.  When the printed rules are level each rule collapses into one
+     * very tall bin, so squaring the profile rewards that concentration.  A
+     * variance score cannot work here: a rotation is not area preserving at the
+     * image border, so variance grows with any rotation at all and the search
+     * always returns the last angle it tried.  That is the bug this replaces --
+     * the previous implementation used variance and `autoRotate` ignored the
+     * result entirely, so the page was never straightened.
+     *
+     * The search runs on the ink mask at 900 px wide: enough to resolve a
+     * quarter degree, cheap enough to try ~50 angles on a phone.
      */
     fun estimateSkew(g: Gray, maxDeg: Double = 6.0, step: Double = 0.25): Double {
         val small = ImageOps.downscale(g, 900)
+        val ink = ImageOps.adaptiveInk(small, window = 25, k = 0.18)
         var best = 0.0
         var bestScore = -1.0
         var a = -maxDeg
         while (a <= maxDeg) {
-            val r = ImageOps.rotate(small, a)
-            val ink = ImageOps.adaptiveInk(r, window = 25, k = 0.18)
-            val cov = ImageOps.rowCoverage(ink, 0, r.h, dilate = false)
-            // score = variance of the profile; level rules give tall spikes
-            var mean = 0.0
-            for (v in cov) mean += v
-            mean /= cov.size
-            var varv = 0.0
-            for (v in cov) {
-                val d = v - mean
-                varv += d * d
+            val r = ImageOps.rotate(ink, a)
+            // Project the mask onto the vertical axis and sum the squares.
+            val prof = DoubleArray(r.h)
+            for (y in 0 until r.h) {
+                var c = 0.0
+                for (x in 0 until r.w) if (r[x, y] != 0) c += 1.0
+                prof[y] = c
             }
-            varv /= cov.size
-            if (varv > bestScore) {
-                bestScore = varv
+            var score = 0.0
+            for (v in prof) score += v * v
+            if (score > bestScore) {
+                bestScore = score
                 best = a
             }
             a += step
@@ -266,6 +325,6 @@ object Deskew {
 
     fun applySkew(g: Gray): Gray {
         val s = estimateSkew(g)
-        return if (kotlin.math.abs(s) < 0.3) g else ImageOps.rotate(g, s)
+        return if (abs(s) < MIN_CORRECTION) g else ImageOps.rotate(g, s)
     }
 }
