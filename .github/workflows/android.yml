@@ -169,37 +169,62 @@ jobs:
             app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
-      - name: Publish the installable APK on a Release
+      - name: Publish the installable APKs on a Release
         # A build artifact is not a practical way to install an app: it is a zip
         # and downloading it needs a GitHub login.  A Release asset is a plain
         # .apk over a public URL, which is what a phone can actually open.
+        #
+        # Two are published on purpose.  The sideload build is minified and small
+        # but is the *only* one that has had R8 applied, so if the shrinker ever
+        # breaks something at runtime the unminified debug build is the known
+        # good fallback and must not require a new release to exist.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          APK=$(find app/build/outputs/apk/sideload -name '*.apk' | head -n 1)
-          test -n "$APK" || APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
-          test -n "$APK" || { echo "::error::no installable APK to publish"; exit 1; }
-          ASSET="formocr-$(git rev-parse --short HEAD).apk"
-          cp "$APK" "$ASSET"
+          SHA=$(git rev-parse --short HEAD)
+          SL=$(find app/build/outputs/apk/sideload -name '*.apk' | head -n 1)
+          DBG=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
+          test -n "$SL" || { echo "::error::no sideload APK to publish"; exit 1; }
+          test -n "$DBG" || { echo "::error::no debug APK to publish"; exit 1; }
+          SIDELOAD="formocr-$SHA.apk"
+          DEBUG_APK="formocr-$SHA-debug.apk"
+          cp "$SL" "$SIDELOAD"
+          cp "$DBG" "$DEBUG_APK"
+          SL_SIZE=$(stat -c %s "$SIDELOAD")
+          DBG_SIZE=$(stat -c %s "$DEBUG_APK")
           {
-            echo "## Installable APK"
+            echo "## Installable APKs"
             echo
-            echo "$ASSET is signed with the standard Android debug key and"
-            echo "installs directly. The release APK is unsigned unless this"
-            echo "repository has signing secrets, and Android refuses those."
+            echo "Both are signed with the standard Android debug key, so Android"
+            echo "will install them.  No secrets are involved."
             echo
-            echo "    adb install -r $ASSET"
+            echo "| File | Size | Notes |"
+            echo "| --- | --- | --- |"
+            printf '| \`%s\` | %s MB | Minified (R8). **Download this one.** |\n' \
+              "$SIDELOAD" "$((SL_SIZE / 1048576))"
+            printf '| \`%s\` | %s MB | Not minified. Fallback if the small one misbehaves. |\n' \
+              "$DEBUG_APK" "$((DBG_SIZE / 1048576))"
+            echo
+            echo "The two use different application ids, so they install side by side:"
+            echo "the minified build is \`ir.atieh.formocr\`, the fallback is"
+            echo "\`ir.atieh.formocr.debug\`.  Installing over an older build of the same"
+            echo "id keeps its data; a build signed with a different key does not, and"
+            echo "Android will ask you to uninstall first."
+            echo
+            echo "    adb install -r $SIDELOAD"
+            echo
+            echo "Then open the app and allow camera access.  Everything runs offline."
             echo
             echo "Built from commit ${GITHUB_SHA} on ${GITHUB_REF_NAME}."
           } > /tmp/notes.md
           if ! gh release view latest > /dev/null 2>&1; then
-            gh release create latest --title "Latest installable APK" \
+            gh release create latest --title "Installable APK" \
               --notes-file /tmp/notes.md --latest
           fi
-          gh release upload latest "$ASSET" --clobber
+          gh release upload latest "$SIDELOAD" "$DEBUG_APK" --clobber
           gh release edit latest --notes-file /tmp/notes.md
-          echo "published $ASSET"
+          echo "published $SIDELOAD ($SL_SIZE B) and $DEBUG_APK ($DBG_SIZE B)"
 
       - name: Upload unit test report
         if: always()
