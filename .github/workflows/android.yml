@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # to publish the installable APK on a Release
 
 concurrency:
   group: android-${{ github.ref }}
@@ -146,6 +146,37 @@ jobs:
           name: app-debug-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Publish the installable APK on a Release
+        # A build artifact is not a practical way to install an app: it is a zip
+        # and downloading it needs a GitHub login.  A Release asset is a plain
+        # .apk over a public URL, which is what a phone can actually open.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
+          test -n "$APK" || { echo "::error::no debug APK to publish"; exit 1; }
+          ASSET="formocr-$(git rev-parse --short HEAD).apk"
+          cp "$APK" "$ASSET"
+          {
+            echo "## Installable APK"
+            echo
+            echo "$ASSET is signed with the standard Android debug key and"
+            echo "installs directly. The release APK is unsigned unless this"
+            echo "repository has signing secrets, and Android refuses those."
+            echo
+            echo "    adb install -r $ASSET"
+            echo
+            echo "Built from commit ${GITHUB_SHA} on ${GITHUB_REF_NAME}."
+          } > /tmp/notes.md
+          if ! gh release view latest > /dev/null 2>&1; then
+            gh release create latest --title "Latest installable APK" \
+              --notes-file /tmp/notes.md --latest
+          fi
+          gh release upload latest "$ASSET" --clobber
+          gh release edit latest --notes-file /tmp/notes.md
+          echo "published $ASSET"
 
       - name: Upload unit test report
         if: always()
