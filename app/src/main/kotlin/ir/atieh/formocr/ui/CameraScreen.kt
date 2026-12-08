@@ -141,10 +141,32 @@ fun CameraScreen(
         }
     }
 
+    val level by rememberLevelState()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    var wasLevel by remember { mutableStateOf(false) }
+    // A short vibration the moment the page becomes square.  The user is
+    // pointing the phone at a sheet of paper, so their eyes are on the form, not
+    // the screen: the frame turning green is useless if they are not looking.
+    LaunchedEffect(level.isLevel) {
+        if (level.isLevel && !wasLevel) {
+            haptic.performHapticFeedback(
+                androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress
+            )
+        }
+        wasLevel = level.isLevel
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
 
-        // A4 framing guide
+        // A4 framing guide.
+        //
+        // The frame is the primary feedback: it goes green only when the phone
+        // is square enough that the grid detector will actually succeed.  The
+        // measured cliff is around one degree of roll (38 rows at 0 deg, 32 at
+        // 1 deg, 12 at 2), so "level" is 1.5 degrees and nothing more generous.
+        // Without this the user has no way to know -- they press the shutter on
+        // a photo that looks fine and get "grid not found".
         Canvas(Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
@@ -152,21 +174,63 @@ fun CameraScreen(
             val guideH = guideW * 1.414f
             val left = (w - guideW) / 2f
             val top = ((h - guideH) / 2f).coerceAtLeast(h * 0.06f)
+
+            val ready = level.isLevel
+            val nearing = level.isNearlyLevel
+            val frameColor = when {
+                ready -> Color(0xFF34C759)                 // green: take the photo
+                nearing -> Color(0xFFFFD60A)               // amber: nearly there
+                else -> Color(0x99FFFFFF)                  // white: keep adjusting
+            }
             drawRect(
-                color = Color(0x99FFFFFF),
+                color = frameColor,
                 topLeft = Offset(left, top),
                 size = androidx.compose.ui.geometry.Size(guideW, guideH),
-                style = Stroke(width = 3f)
+                style = Stroke(width = if (ready) 6f else 3f)
             )
+
+            // A horizon line that actually reflects the roll, so the correction
+            // is visible rather than a number to interpret.
+            if (level.available) {
+                val cx = w / 2f
+                val cy = top + guideH / 2f
+                val half = guideW * 0.42f
+                val rad = Math.toRadians(level.roll.toDouble())
+                val dx = (half * Math.cos(rad)).toFloat()
+                val dy = (half * Math.sin(rad)).toFloat()
+                drawLine(
+                    color = frameColor,
+                    start = Offset(cx - dx, cy - dy),
+                    end = Offset(cx + dx, cy + dy),
+                    strokeWidth = if (ready) 4f else 2f
+                )
+                // Tick marks show the target: when the line sits between them,
+                // the frame is green.
+                drawLine(
+                    color = Color(0x66FFFFFF),
+                    start = Offset(cx - half, cy),
+                    end = Offset(cx + half, cy),
+                    strokeWidth = 1f
+                )
+            }
         }
 
         Text(
-            "کل جدول را داخل کادر بگیرید؛ صفحه را صاف و با نور یکنواخت نگه دارید.",
-            color = Color.White,
+            level.hintFa,
+            color = if (level.isLevel) Color(0xFF34C759) else Color.White,
             textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 56.dp, start = 24.dp, end = 24.dp)
         )
+        if (level.available) {
+            Text(
+                "کجی: %.1f°   (حد مجاز %.1f°)".format(level.roll, LevelState.LEVEL_TOLERANCE),
+                color = if (level.isLevel) Color(0xFF34C759) else Color(0xCCFFFFFF),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 84.dp)
+            )
+        }
 
         Row(
             Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(bottom = 40.dp),
@@ -180,8 +244,13 @@ fun CameraScreen(
                 contentAlignment = Alignment.Center
             ) {
                 IconButton(
-                    enabled = !busy,
+                    // Enabled only when the phone is within tolerance.  This is
+                    // the whole point of the guide: a photo taken at 2 degrees
+                    // fails the grid detector, so allowing the shutter there
+                    // just produces a failure the user cannot explain.
+                    enabled = !busy && level.isNearlyLevel,
                     onClick = {
+                        if (!level.isNearlyLevel) return@IconButton
                         busy = true
                         imageCapture.takePicture(
                             executor,

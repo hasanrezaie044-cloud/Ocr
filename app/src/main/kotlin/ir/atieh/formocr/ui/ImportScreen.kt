@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import ir.atieh.formocr.pipeline.AppLog
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageLoader
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +76,7 @@ fun ImportScreen(
     var error by remember { mutableStateOf<String?>(null) }
 
     fun handle(uri: Uri) {
+        AppLog.add("گالری: فایل انتخاب شد ${uri.scheme}://${uri.authority}")
         scope.launch {
             loading = true
             error = null
@@ -102,6 +104,12 @@ fun ImportScreen(
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
+        // A null here means the picker was cancelled, but it is also what some
+        // Samsung pickers return when the *filter* excludes everything on the
+        // device.  Logging it distinguishes "user backed out" from "the picker
+        // refused to show any file", which look identical in the UI.
+        AppLog.add(if (uri == null) "گالری: انتخاب لغو شد یا فایلی قابل نمایش نبود"
+                   else "گالری: Uri دریافت شد")
         if (uri != null) {
             // Keep the grant across a restart: the pipeline reads the file on a
             // worker thread and the review screen may re-read it later.
@@ -119,7 +127,10 @@ fun ImportScreen(
     // file is a photo never has to wade through documents.
     val imagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
-    ) { uri -> uri?.let { handle(it) } }
+    ) { uri ->
+        AppLog.add(if (uri == null) "گالری تصاویر: انتخاب لغو شد" else "گالری تصاویر: Uri دریافت شد")
+        uri?.let { handle(it) }
+    }
 
     Scaffold(
         topBar = {
@@ -162,6 +173,7 @@ fun ImportScreen(
                     Button(onClick = {
                         // "image/*" plus PDF: a scanned form is very often a PDF,
                         // and the picker must not hide that case.
+                        AppLog.add("گالری: باز کردن انتخاب‌گر فایل")
                         picker.launch(
                             arrayOf("image/*", "application/pdf")
                         )

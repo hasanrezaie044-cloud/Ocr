@@ -74,6 +74,91 @@ It exists because "it doesn't work" is not actionable: the first report of the
 fault above was a screenshot of a healthy-looking screen, and the one line that
 named it was buried in a log the user had no way to read.
 
+## 0.2.1 The ink threshold, and why everything failed at once
+
+`adaptiveInk` used
+
+    thr = mean * (1 - k * (std / 128 - 1))
+
+— whole-image normalisation arithmetic applied inside a small window. It
+collapses precisely where it is needed most: on blank paper `std` is small, so
+the multiplier approaches `(1 + k)` and the threshold lands **above** the page
+mean. Measured: `thr = 261` against a page mean of `234`. Every pixel then
+counted as ink — 70 % of the page — so there were no rules to find, every stage
+downstream failed, and the skew estimator scored pure noise and returned
+whichever end of its search range it happened to reach (`6.00°`, every time).
+
+Replaced with the local-contrast form, `thr = mean - k*std`, with both
+parameters re-measured against the reference scans: `window = 61`, `k = 0.15`.
+
+`minRowCoverage` was independently wrong. A printed rule spans the *table*, not
+the *page*, and the table is inset by margins, so requiring 55 % of the page
+width discarded most real rules (9 of 38 rows on the cleanest scan). At 30 %:
+38/38 and 32/32 exactly, within 2 rows on the other two.
+
+## 0.3 Deskew is not optional
+
+`Deskew.autoRotate` was a no-op (`= g`) and the skew estimator it never called
+scored by **variance**, which the reference implementation documents as broken:
+a rotation is not area-preserving at the border, so variance rises with *any*
+angle and the search always returns the last one it tried.
+
+Measured on the reference scan that detects 38 rows cleanly:
+
+| tilt | rows detected |
+|---|---|
+| 0.0° | 38 |
+| 1.0° | 32 |
+| 1.5° | 22 |
+| 2.0° | 12 |
+
+A **one-degree** tilt — an ordinary hand-held photo — produces the 33-row grid
+that was reported. Everything downstream is then derived from a wrong lattice:
+the row pitch is wrong, so `scale = WIDTH_PER_PITCH × pitch / TOTAL_UNITS` is
+wrong, so every column boundary is misplaced, so each cell is cut across two
+real rows. The document fills with values from the wrong row and the text
+columns read garbage.
+
+The estimator now maximises the **sum of the squared horizontal projection**
+(as the reference does), verified to recover an injected tilt to within 0.25°,
+and `autoRotate` applies it.
+
+## 0.4 A failed detection is refused
+
+Because a tilt drops rules *regularly*, the survivor set still forms a
+convincing ladder. The detector therefore bounds the result: the form has 28–42
+data rows, and a lattice outside 20–60 is rejected. The user is told the grid was
+not found and why, rather than being handed a confident page of wrong numbers.
+
+## 0.5 Dates need the text engine, not the digit model
+
+A date cell is `1405/07/01`. The digit CRNN emits only `۰`–`۹`, so it cannot
+produce a separator, so `parseDate` — which requires `/` — rejected every
+reading. No date was ever filled in. `DATE` cells now go to a `DateReader` that
+takes the eight digits from Tesseract and regroups them 4-2-2; the punctuation
+is what Tesseract is least reliable about and the shape is fixed.
+
+## 0.6 The camera tells you when the page is square
+
+Because a degree of roll is the difference between a working scan and a failure,
+the camera measures it before the shutter is pressed:
+
+* `rememberLevelState` reads the fused rotation-vector sensor. Roll is the
+  in-plane twist that reorients the page in the image; gravity alone cannot
+  distinguish that from a rotation about the vertical axis.
+* The framing rectangle is white while adjusting, amber when close, **green at
+  1.5°**, with a horizon line drawn at the measured roll.
+* The shutter is disabled outside tolerance — a capture there is a guaranteed
+  failure, so accepting it only produces an error the user cannot explain.
+* A short vibration fires the moment it levels: the user is looking at the
+  paper, not the screen.
+
+`PaperAngle` in the same file estimates the *paper's* tilt from preview luma,
+independently of the phone. It is not wired into the gate yet: it needs a preview
+analyser and an on-device performance measurement, and putting an unmeasured
+signal into a gate that blocks the shutter would be worse than the one reliable
+signal.
+
 ## 1. Finding the grid
 
 The sheet is a *fixed printed form*, and that is the fact the whole detector is

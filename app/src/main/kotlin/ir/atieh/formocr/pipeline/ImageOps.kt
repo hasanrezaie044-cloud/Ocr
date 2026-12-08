@@ -139,7 +139,7 @@ object ImageOps {
      * one is essential: the reference photos have a strong shadow gradient and
      * a global Otsu threshold erases whole columns.
      */
-    fun adaptiveInk(gray: Gray, window: Int = 31, k: Double = 0.20): Gray {
+    fun adaptiveInk(gray: Gray, window: Int = 41, k: Double = 0.50): Gray {
         val integral = LongArray((gray.w + 1) * (gray.h + 1))
         val integral2 = DoubleArray((gray.w + 1) * (gray.h + 1))
         for (y in 0 until gray.h) {
@@ -172,7 +172,23 @@ object ImageOps {
                 val mean = sum / n
                 val varv = max(0.0, sum2 / n - mean * mean)
                 val std = sqrt(varv)
-                val thr = mean * (1.0 - k * (std / 128.0 - 1.0))
+                // Local contrast threshold: a pixel is ink when it is darker
+                // than its neighbourhood by more than `k` local standard
+                // deviations.
+                //
+                // The previous formula was
+                //     thr = mean * (1 - k * (std / 128 - 1))
+                // which is arithmetic taken from the whole-image normalisation
+                // applied per-window, and it is wrong in the one case that
+                // matters: on blank paper std is small, so the multiplier
+                // becomes (1 + k) and the threshold lands *above* the page mean
+                // -- measured at 261 against a page mean of 234.  Every pixel
+                // then passes as ink (70 % of the page, measured), there are no
+                // rules left to find, and every downstream stage fails.  It also
+                // explains an endless skew of "6.00 degrees": with a saturated
+                // mask the projection score is noise, so the argmax lands on the
+                // search limit.
+                val thr = mean - k * std
                 out[x, y] = if (gray[x, y] < thr) 255 else 0
             }
         }

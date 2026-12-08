@@ -300,7 +300,7 @@ object Deskew {
      */
     fun estimateSkew(g: Gray, maxDeg: Double = 6.0, step: Double = 0.25): Double {
         val small = ImageOps.downscale(g, 900)
-        val ink = ImageOps.adaptiveInk(small, window = 25, k = 0.18)
+        val ink = ImageOps.adaptiveInk(small, window = 41, k = 0.50)
         var best = 0.0
         var bestScore = -1.0
         var a = -maxDeg
