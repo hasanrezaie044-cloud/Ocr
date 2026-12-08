@@ -1,5 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android auto-backup policy.
+
+  Only the database is backed up: it holds the operator's own records, which
+  would be painful to lose.  The OCR payloads in files/ (the ONNX digit model
+  and the Tesseract traineddata) are deliberately left out.  They are several
+  megabytes of read-only shipped data that the app re-installs from assets, so
+  backing them up would waste the user's quota and slow every backup.
+
+  There is no exclude entry for them on purpose: once an include is present the
+  backup is already limited to the listed paths, and naming a file that is not
+  under an included path as excluded is a lint error ("tessdata is not in an
+  included path"), which fails the release build.
+-->
 <full-backup-content>
     <include domain="database" path="formocr.db" />
-    <exclude domain="file" path="tessdata" />
 </full-backup-content>
