@@ -63,8 +63,8 @@ class FormGridDetector(
         if (hRows.size < 4) return null
 
         // pick the longest evenly-spaced block = the table body
-        val block = longestEvenBlock(hRows.map { it.first.toDouble() }, gray.h) ?: return null
-        val bodyTops = hRows.subList(block.first, block.second + 1)
+        val kept = longestEvenBlock(hRows.map { it.first.toDouble() }, gray.h) ?: return null
+        val bodyTops = kept.map { hRows[it] }
         val rows = bodyTops.size - 1
         if (rows < 5) return null
         val yTop = bodyTops.first().first
@@ -251,10 +251,6 @@ class FormGridDetector(
     }
 
     /**
-     * Pick the longest run of rows whose consecutive gaps are nearly constant;
-     * that run is the printed table body.
-     */
-    /**
      * Find the table's row lattice among the detected horizontal rules.
      *
      * The rows of a printed form are evenly pitched, but the detected rules are
@@ -272,8 +268,13 @@ class FormGridDetector(
      *
      * Finally prune points that *split* a real row: if the rules either side of
      * a point are one pitch apart, the point between them is an artefact.
+     *
+     * The retained indices are returned rather than only the endpoints, because
+     * the caller needs to slice by them: pruning keeps the ends of the block
+     * unchanged, so slicing the *original* list by first..last would quietly put
+     * every artefact back.
      */
-    private fun longestEvenBlock(ys: List<Double>, pageH: Int): Pair<Int, Int>? {
+    private fun longestEvenBlock(ys: List<Double>, pageH: Int): List<Int>? {
         val n = ys.size
         if (n < 3) return null
         val floor = max(4.0, pageH * 0.004)
@@ -341,7 +342,7 @@ class FormGridDetector(
                 }
             }
         }
-        return seq.first() to seq.last()
+        return seq.toList()
     }
 
     private fun compareScores(a: List<Comparable<*>>, b: List<Comparable<*>>): Int {
