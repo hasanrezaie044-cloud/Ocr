@@ -8,6 +8,7 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.CameraState
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -44,10 +45,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.core.content.ContextCompat
 import ir.atieh.formocr.pipeline.AppLog
 import ir.atieh.formocr.pipeline.Gray
@@ -57,6 +62,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
+import ir.atieh.formocr.pipeline.PersianText
 
 /**
  * Camera capture screen.
@@ -115,11 +121,65 @@ fun CameraScreen(
             .build()
     }
     var busy by remember { mutableStateOf(false) }
+
+    /**
+     * The stage the shutter is at, shown under the button.
+     *
+     * `busy` alone only greys the button out.  If a capture takes a second or
+     * two -- which it does on a mid-range phone while a 12 MP frame is decoded
+     * and scaled -- a greyed-out circle with no text reads as "the tap did not
+     * register", and the user taps again.  This says what is happening.
+     */
+    var captureStage by remember { mutableStateOf<String?>(null) }
+
+    /**
+     * Current CameraX state.
+     *
+     * `CLOSED` is not an error: on this activity the camera is closed whenever
+     * the screen is not resumed, and a shutter press during that window is the
+     * one case where `takePicture` throws synchronously with no hardware fault
+     * at all.  Recording the state with every capture is what lets that be
+     * distinguished from a real camera failure in the log.
+     */
+    var cameraState by remember { mutableStateOf(CameraState.Type.CLOSED) }
     // Live detection result.  Held in Compose state and written from the
     // analysis executor; it is only ever read for drawing.
     var overlay by remember { mutableStateOf(ScanOverlay.EMPTY) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val analyzer = remember { DocumentAnalyzer { overlay = it } }
+
+    /**
+     * Re-check the permission when the screen comes back to the foreground.
+     *
+     * `hasPermission` was read once at first composition and never again.  If
+     * the user granted camera access in Settings while the app was in the
+     * background -- or revoked it -- this screen kept the stale answer and
+     * either stayed on the permission prompt with the permission already given,
+     * or tried to bind a camera it no longer had.  Neither recovers without
+     * leaving the screen, which is the "camera stops working until restart"
+     * symptom.
+     */
+    DisposableEffect(Unit) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val now = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (now != hasPermission) {
+                    AppLog.add(
+                        "دوربین: مجوز پس از بازگشت به برنامه عوض شد — " +
+                            "${if (now) "داده شد" else "گرفته شد"}"
+                    )
+                    hasPermission = now
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(Unit) {
+        AppLog.add("دوربین: صفحهٔ عکس‌برداری باز شد (مجوز=${if (hasPermission) "دارد" else "ندارد"})")
+    }
 
     DisposableEffect(Unit) {
         val providerFuture = ProcessCameraProvider.getInstance(ctx)
@@ -140,8 +200,30 @@ fun CameraScreen(
                         it.setAnalyzer(analysisExecutor, analyzer)
                     }
                 provider.unbindAll()
-                provider.bindToLifecycle(
+                val camera = provider.bindToLifecycle(
                     lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture, analysis
+                )
+                // Binding succeeded but the sensor may still fail to open, which
+                // CameraX reports as a state transition rather than an
+                // exception.  Without this the preview is simply black.
+                camera.cameraInfo.cameraState.observe(lifecycleOwner) { state ->
+                    cameraState = state.type
+                    if (state.type == CameraState.Type.CLOSED) {
+                        val cause = state.error
+                        if (cause != null) {
+                            AppLog.add(
+                                "دوربین: بسته شد — ${cause.code} " +
+                                    (cause.cause?.message ?: "")
+                            )
+                        }
+                    } else {
+                        AppLog.add("دوربین: حالت ${state.type}")
+                    }
+                }
+                AppLog.add(
+                    "دوربین: بایند شد — " +
+                        "تحلیل=${analysis.resolutionInfo?.resolution} " +
+                        "عکس=${imageCapture.resolutionInfo?.resolution}"
                 )
             } catch (t: Throwable) {
                 // Binding fails when the camera is in use by another app or the
@@ -168,7 +250,11 @@ fun CameraScreen(
             delay(12_000)
             if (busy) {
                 busy = false
-                AppLog.add("گرفتن عکس: پاسخ دوربین نرسید؛ دکمه دوباره فعال شد")
+                captureStage = null
+                AppLog.add(
+                    "عکس: پاسخ دوربین در ۱۲ ثانیه نرسید؛ دکمه دوباره فعال شد " +
+                        "(حالت=${cameraState.name})"
+                )
                 onError("دوربین پاسخ نداد. یک‌بار دیگر تلاش کنید.")
             }
         }
@@ -343,8 +429,19 @@ fun CameraScreen(
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 52.dp, start = 24.dp, end = 24.dp)
         )
         if (overlay.stage == ScanStage.READY && overlay.tableRows > 0) {
+            // The column count is only shown when the preview could actually
+            // establish it.  Printing a number that came from counting every
+            // vertical run -- text included -- is worse than printing none: the
+            // user reads "26 ستون" on a form that has eleven and concludes the
+            // app is guessing, which it would be.
+            val counts = if (overlay.tableCols > 0) {
+                "${PersianText.toPersianDigits(overlay.tableRows.toString())} ردیف × " +
+                    "${PersianText.toPersianDigits(overlay.tableCols.toString())} ستون"
+            } else {
+                "${PersianText.toPersianDigits(overlay.tableRows.toString())} ردیف"
+            }
             Text(
-                "${overlay.tableRows} ردیف × ${overlay.tableCols} ستون",
+                counts,
                 color = Color(0xFF30D5C8),
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodySmall,
@@ -361,6 +458,33 @@ fun CameraScreen(
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 100.dp, start = 24.dp, end = 24.dp)
         )
+
+        // What the shutter is doing, or why it is unavailable.  Placed under
+        // the button because that is where the user is looking when they press
+        // it, and shown even when idle so a failure is never a silent no-op.
+        val shutterHint = when {
+            busy -> captureStage ?: "در حال گرفتن عکس…"
+            cameraState == CameraState.Type.CLOSED -> "دوربین آماده نیست؛ یک لحظه صبر کنید"
+            else -> null
+        }
+        Column(
+            Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(bottom = 130.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (shutterHint != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (busy) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.size(8.dp))
+                    }
+                    Text(
+                        shutterHint,
+                        color = Color(0xFF30D5C8),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
 
         Row(
             Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(bottom = 40.dp),
@@ -388,14 +512,32 @@ fun CameraScreen(
                     enabled = !busy,
                     onClick = {
                         busy = true
-                        // Immediate tactile confirmation.  The previous version
-                        // gave none: the button looked identical before and
-                        // after a tap, and if the capture then produced no
-                        // result there was no evidence anything had happened.
+                        val started = AppLog.mark()
+                        // Immediate visual and tactile confirmation.  The
+                        // previous version gave neither: the button looked
+                        // identical before and after a tap, and if the capture
+                        // then produced no result there was no evidence
+                        // anything had happened at all.  A disabled button plus
+                        // a spinner is now the state change, so "nothing
+                        // happened" is impossible to confuse with "not
+                        // registered".
                         haptic.performHapticFeedback(
                             androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress
                         )
+                        captureStage = "عکس گرفته شد، در حال آماده‌سازی…"
+                        // The state of the things that make a capture fail, at
+                        // the moment it is attempted.  Every one of these has
+                        // caused a silent failure at some point: a use case that
+                        // is not bound, a camera closed by another app, a
+                        // resolution the sensor refused, a stream that is fine
+                        // for preview but not for capture.
+                        AppLog.add(
+                            "عکس: درخواست ثبت — حالت دوربین=${cameraState.name} " +
+                                "برگه=${overlay.stage.name} " +
+                                "کادر=${analyzer.widgetWidth}x${analyzer.widgetHeight}"
+                        )
                         try {
+                        AppLog.add("عکس: takePicture صدا زده شد")
                         imageCapture.takePicture(
                             executor,
                             object : ImageCapture.OnImageCapturedCallback() {
@@ -405,6 +547,7 @@ fun CameraScreen(
                                         // ImageProxy rejects access afterwards.
                                         val rotation = image.imageInfo.rotationDegrees
                                         val bitmap = image.toBitmap()
+                                        val bitmapWH = "${bitmap.width}x${bitmap.height}"
                                         image.close()
                                         // A phone held upright but mounted
                                         // landscape would otherwise arrive
@@ -432,17 +575,24 @@ fun CameraScreen(
                                             recycle()
                                             g
                                         }
-                                        AppLog.add("عکس دوربین: ${gray.w}x${gray.h}")
+                                        AppLog.add(
+                                            "عکس: موفق در ${AppLog.since(started)} — " +
+                                                "خام=${bitmapWH} چرخش=${rotation}° " +
+                                                "پردازش=${gray.w}x${gray.h}"
+                                        )
                                         busy = false
+                                        captureStage = null
                                         onCaptured(gray)
                                     } catch (t: Throwable) {
                                         busy = false
-                                        AppLog.add("پردازش عکس دوربین ناموفق", t)
+                                        captureStage = null
+                                        AppLog.add("عکس: پردازش تصویر ناموفق", t)
                                         onError(t.message ?: "پردازش عکس ناموفق بود")
                                     }
                                 }
 
                                 override fun onError(exception: ImageCaptureException) {
+                                    captureStage = null
                                     // This used to be `busy = false` and nothing
                                     // else: the shutter simply stopped working
                                     // with no message anywhere, which is exactly
@@ -450,8 +600,9 @@ fun CameraScreen(
                                     // recorded and shown.
                                     busy = false
                                     AppLog.add(
-                                        "گرفتن عکس ناموفق",
-                                        "${exception.message} (${exception.imageCaptureError})"
+                                        "عکس: خطای دوربین پس از ${AppLog.since(started)} — " +
+                                            "${exception.message} " +
+                                            "(${exception.imageCaptureError}) حالت=${cameraState.name}"
                                     )
                                     onError(exception.message ?: "گرفتن عکس ناموفق بود")
                                 }
@@ -465,13 +616,28 @@ fun CameraScreen(
                             // which disables the shutter permanently: the exact
                             // "tapping does nothing, forever" symptom.
                             busy = false
-                            AppLog.add("شروع گرفتن عکس ناموفق", t)
+                            captureStage = null
+                            AppLog.add(
+                                "عکس: takePicture به‌صورت همگام شکست خورد — " +
+                                    "حالت=${cameraState.name}", t
+                            )
                             onError("دوربین آماده نیست: ${t.message ?: t.javaClass.simpleName}")
                         }
                     }
                 ) {
+                    // The disc shrinks and greys while a capture is in
+                    // flight.  This is the difference between "the tap did
+                    // nothing" and "the tap is being processed": without it a
+                    // 1.5 s decode on a mid-range phone looks like a dead
+                    // button, and the user presses again.
                     Box(
-                        Modifier.size(52.dp).background(MaterialTheme.colorScheme.primary, CircleShape)
+                        Modifier
+                            .size(if (busy) 34.dp else 52.dp)
+                            .background(
+                                if (busy) MaterialTheme.colorScheme.outline
+                                else MaterialTheme.colorScheme.primary,
+                                CircleShape
+                            )
                     )
                 }
             }

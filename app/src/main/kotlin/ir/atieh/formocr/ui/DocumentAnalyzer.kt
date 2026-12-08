@@ -112,6 +112,18 @@ class DocumentAnalyzer(
 
     private var smoothedTable: FloatArray? = null
     private var lastStage = ScanStage.SEARCHING_DOCUMENT
+
+    /**
+     * Why the last frame produced the outline it did.
+     *
+     * The camera tells the user one short sentence; this is the sentence that
+     * goes to the event log.  "No outline" used to be the whole story, which is
+     * unfixable from a screenshot, and the three causes (no paper, paper filling
+     * the frame, outline failed the geometry tests) have different fixes.
+     */
+    @Volatile
+    var lastReason: String = ""
+        private set
     private var lastTableRows = 0
     private var lastTableCols = 0
 
@@ -144,7 +156,11 @@ class DocumentAnalyzer(
     }
 
     private fun analyzeGray(gray: Gray) {
-        val docRaw = DocumentDetector.find(gray)
+        // Same two-stage cascade the still-image pipeline runs, so what the
+        // outline promises and what the capture delivers cannot diverge.
+        val docResult = DocumentDetector.locate(gray)
+        val docRaw = docResult.quad
+        lastReason = docResult.reason
         val doc = smoothDocument(docRaw)
 
         if (doc == null) {
@@ -153,6 +169,7 @@ class DocumentAnalyzer(
             smoothedTable = null
             agreement = 0
             lastStage = ScanStage.SEARCHING_DOCUMENT
+            logReasonThrottled(docResult.reason)
             listener(ScanOverlay(null, null, lastStage))
             return
         }
@@ -166,6 +183,7 @@ class DocumentAnalyzer(
         val table = findTable(gray, doc)
         smoothedTable = if (table == null) null else smoothQuad(table, smoothedTable)
 
+        logReasonThrottled(docResult.reason)
         val stage = when {
             smoothedTable != null && agreement >= STABLE_FRAMES -> ScanStage.READY
             smoothedTable != null -> ScanStage.TABLE_FOUND
@@ -275,74 +293,28 @@ class DocumentAnalyzer(
         }
         if (flatPage.w < 120 || flatPage.h < 160) return null
 
-        val ink = ImageOps.adaptiveInk(
-            ImageOps.flattenBackground(flatPage, max(8, min(flatPage.w, flatPage.h) / 60)),
-            window = 41, k = 0.50
-        )
-        val span = ImageOps.inkColumnSpan(ink)
-        val tableW = span[1] - span[0]
-        if (tableW < 80) return null
+        // The offline detector's own logic, not a second implementation of it.
+        // See FormGridDetector.hint for why that matters: the previous
+        // hand-rolled version reported 52 rows and 1-2 columns on test photos.
+        val hint = try {
+            ir.atieh.formocr.pipeline.FormGridDetector().hint(flatPage)
+        } catch (t: Throwable) {
+            AppLog.add("جدول زنده: تحلیل جدول ناموفق", t)
+            return null
+        } ?: return null
 
-        val hMask = ImageOps.openHorizontal(ink, max(20, tableW / 28))
-        val cov = ImageOps.rowCoverage(hMask, span[0], span[1], dilate = false)
-        // Same 0.30 the offline detector uses; measured on reference scans.
-        val peaks = ArrayList<Int>()
-        for (y in 1 until cov.size - 1) {
-            if (cov[y] < 0.30f) continue
-            if (cov[y] >= cov[y - 1] && cov[y] >= cov[y + 1]) peaks.add(y)
-        }
-        if (peaks.size < 8) return null
+        if (hint.rows < 8) return null
+        lastTableRows = hint.rows
+        // `columns` is one less than the number of rules (rules bound columns);
+        // the detector's own rule count already excludes the outer edges when
+        // the page is cropped, so clamp rather than guessing.
+        lastTableCols = hint.columns.coerceAtLeast(1)
 
-        // Longest run whose consecutive gaps are consistent.  Nine rows is one
-        // data row plus its borders: below that it is not this form's table.
-        var bestStart = 0
-        var bestLen = 0
-        for (s in 0 until peaks.size - 4) {
-            var pitch = 0f
-            var end = s
-            for (j in s + 1 until peaks.size) {
-                val d = (peaks[j] - peaks[end]).toFloat()
-                if (pitch == 0f) {
-                    if (d < 6f) continue
-                    pitch = d
-                    end = j
-                    continue
-                }
-                val k = Math.round(d / pitch).toFloat()
-                if (k < 1f || k > 2f) continue
-                if (abs(d - k * pitch) > 0.18f * pitch) continue
-                end = j
-                pitch = 0.75f * pitch + 0.25f * (d / k)
-            }
-            if (end - s > bestLen) { bestLen = end - s; bestStart = s }
-        }
-        val rows = bestLen
-        if (rows < 8) return null
-        lastTableRows = rows
-        lastTableCols = estimateColumns(ink, span[0], span[1], flatPage, peaks[bestStart], peaks[bestStart + bestLen])
-
-        // Express the table back in *source* coordinates so the overlay can draw
-        // it.  Only the vertical extent is meaningful here -- the horizontal
-        // extent is the ink span -- and it is mapped through the same quad, so a
-        // tilted sheet still gets a correctly slanted outline.
-        val topFlat = peaks[bestStart].toFloat() / flatPage.h
-        val botFlat = peaks[bestStart + bestLen].toFloat() / flatPage.h
-        return lerpQuad(doc, quad, topFlat, botFlat, span[0].toFloat() / flatPage.w, span[1].toFloat() / flatPage.w)
-    }
-
-    /** Count vertical rules inside the table band, as a column estimate. */
-    private fun estimateColumns(
-        ink: Gray, x0: Int, x1: Int, page: Gray, yTop: Int, yBot: Int
-    ): Int {
-        val band = max(10, (yBot - yTop) / 2)
-        val mask = ImageOps.openVertical(ink, band)
-        val cov = ImageOps.columnCoverage(mask, yTop, yBot, dilate = false)
-        var count = 0
-        for (x in x0 + 1 until min(x1, cov.size - 1)) {
-            if (cov[x] < 0.30f) continue
-            if (cov[x] >= cov[x - 1] && cov[x] >= cov[x + 1]) count++
-        }
-        return count
+        val topFlat = hint.top.toFloat() / flatPage.h
+        val botFlat = hint.bottom.toFloat() / flatPage.h
+        val leftFlat = hint.left.toFloat() / flatPage.w
+        val rightFlat = hint.right.toFloat() / flatPage.w
+        return lerpQuad(doc, quad, topFlat, botFlat, leftFlat, rightFlat)
     }
 
     /**
@@ -449,6 +421,29 @@ class DocumentAnalyzer(
             if (it % 2 == 0) quad[it] * s + dx else quad[it] * s + dy
         }
     }
+
+    /**
+     * Write the current reason to the log, at most once every few seconds and
+     * only when it changes.
+     *
+     * The analyser runs about six times a second.  Logging every frame would
+     * push everything else out of the 400-entry buffer within a minute, and the
+     * point of the log is that the user can copy a readable trace out of the
+     * app.
+     */
+    private fun logReasonThrottled(reason: String) {
+        val now = System.currentTimeMillis()
+        if (reason == loggedReason && now - loggedAt < 5000) return
+        loggedReason = reason
+        loggedAt = now
+        AppLog.add("دوربین: $reason")
+    }
+
+    @Volatile
+    private var loggedReason: String = ""
+
+    @Volatile
+    private var loggedAt: Long = 0L
 
     private fun maxCornerDistance(a: FloatArray, b: FloatArray): Float {
         var m = 0f

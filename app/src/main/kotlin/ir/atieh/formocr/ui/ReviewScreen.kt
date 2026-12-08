@@ -76,6 +76,7 @@ import ir.atieh.formocr.pipeline.Column
 import ir.atieh.formocr.pipeline.Confidence
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.PersianText
+import ir.atieh.formocr.pipeline.ScanMode
 import ir.atieh.formocr.ui.theme.ReviewColors
 import kotlinx.coroutines.launch
 
@@ -100,6 +101,9 @@ fun ReviewScreen(
     record: Record?,
     cells: List<Cell>,
     image: Gray?,
+    display: Gray? = null,
+    mode: ScanMode = ScanMode.ORIGINAL,
+    onMode: (ScanMode) -> Unit = {},
     onCorrect: (Cell, String?) -> Unit,
     onBack: () -> Unit,
     onExportCsv: (Uri) -> Unit,
@@ -199,7 +203,9 @@ fun ReviewScreen(
                     onToggleFilter = { filterUncertain = !filterUncertain },
                     onEdit = { editing = it }
                 )
-                1 -> ImageCompare(image = image, cells = cells)
+                1 -> ImageCompare(
+                    image = image, display = display, mode = mode, onMode = onMode, cells = cells
+                )
                 else -> ConfidenceReport(cells = cells, record = record)
             }
         }
@@ -357,7 +363,13 @@ private fun CellBox(cell: Cell?, width: androidx.compose.ui.unit.Dp, onClick: ()
 // ------------------------------------------------------- image comparison
 
 @Composable
-private fun ImageCompare(image: Gray?, cells: List<Cell>) {
+private fun ImageCompare(
+    image: Gray?,
+    display: Gray?,
+    mode: ScanMode,
+    onMode: (ScanMode) -> Unit,
+    cells: List<Cell>
+) {
     if (image == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("تصویر اصلی ذخیره نشده است.")
@@ -367,7 +379,34 @@ private fun ImageCompare(image: Gray?, cells: List<Cell>) {
     var highlight by remember { mutableStateOf<Cell?>(null) }
     // building an ImageBitmap is expensive; do it once per image
     val bitmap = remember(image) { image.previewBitmap(1500) }
+    // The shown page is whichever mode is selected.  While the enhancement is
+    // still being computed (a second or so on a mid-range phone) the original is
+    // shown rather than a blank -- a blank looks like the import failed.
+    val shown = display ?: image
+    val shownBitmap = remember(shown) { shown.previewBitmap(1500) }
     Column(Modifier.fillMaxSize()) {
+        // ---- mode selector -------------------------------------------------
+        //
+        // Three modes, and ORIGINAL is one of them on purpose: the user can
+        // always see exactly what the camera took.  OCR is never run on the
+        // advanced modes, so switching here cannot change a single reading --
+        // the tabs are a view, not a re-scan.
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ScanMode.entries.forEach { m ->
+                val selected = m == mode
+                AssistChip(
+                    onClick = { onMode(m) },
+                    label = { Text(m.labelFa, style = MaterialTheme.typography.labelMedium) },
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceVariant
+                    )
+                )
+            }
+        }
         Box(
             Modifier
                 .fillMaxWidth()
@@ -384,9 +423,9 @@ private fun ImageCompare(image: Gray?, cells: List<Cell>) {
                 val ox = (w - dw) / 2f
                 val oy = (h - dh) / 2f
                 drawImage(
-                    image = bitmap,
+                    image = shownBitmap,
                     srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
-                    srcSize = androidx.compose.ui.unit.IntSize(bitmap.width, bitmap.height),
+                    srcSize = androidx.compose.ui.unit.IntSize(shownBitmap.width, shownBitmap.height),
                     dstOffset = androidx.compose.ui.unit.IntOffset(ox.toInt(), oy.toInt()),
                     dstSize = androidx.compose.ui.unit.IntSize(dw.toInt(), dh.toInt()),
                     filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
@@ -396,9 +435,13 @@ private fun ImageCompare(image: Gray?, cells: List<Cell>) {
             }
         }
         Text(
-            "برای دیدن خانهٔ مشخص روی یک ردیف در جدول بزنید؛ این تب تصویر اصلی را نشان می‌دهد.",
+            when (mode) {
+                ScanMode.ORIGINAL -> "تصویر اصلی، بدون هیچ پردازش. خواندن ارقام همیشه از همین تصویر انجام شده است."
+                ScanMode.SMART -> "اسکن هوشمند: سایه و تاریکی پس‌زمینه برداشته شده، حس نوشته‌ها دست‌نخورده است."
+                ScanMode.MAGIC -> "اسکن جادویی: افزون بر اسکن هوشمند، لبه‌ها برای دیدن روی صفحه کمی تیز شده‌اند."
+            },
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         LazyRow(contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

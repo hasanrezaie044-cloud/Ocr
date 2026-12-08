@@ -9,7 +9,9 @@ import ir.atieh.formocr.data.Record
 import ir.atieh.formocr.pipeline.FormDocument
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageLoader
+import ir.atieh.formocr.pipeline.Enhancer
 import ir.atieh.formocr.pipeline.OcrEngine
+import ir.atieh.formocr.pipeline.ScanMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -68,6 +70,58 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val openImage: StateFlow<Gray?> = _openImage.asStateFlow()
 
     /**
+     * The mode the review screen is showing.
+     *
+     * Presentation only.  Changing it re-renders the page and never re-runs OCR,
+     * because the reading was taken from the original -- see [ScanMode] and
+     * [Enhancer].  Switching modes therefore cannot change a single number in
+     * the document, which is the property that makes the feature safe to offer.
+     */
+    private val _scanMode = MutableStateFlow(ScanMode.SMART)
+    val scanMode: StateFlow<ScanMode> = _scanMode.asStateFlow()
+
+    /** Presentation image for [scanMode]; computed off the main thread. */
+    private val _displayImage = MutableStateFlow<Gray?>(null)
+    val displayImage: StateFlow<Gray?> = _displayImage.asStateFlow()
+
+    private var displayMode: ScanMode? = null
+
+    fun setScanMode(mode: ScanMode) {
+        if (_scanMode.value == mode) return
+        _scanMode.value = mode
+        // Launched, not called: the enhancement runs on Dispatchers.Default and
+        // takes a second on a full page, so it cannot occupy the click handler.
+        viewModelScope.launch { renderDisplay() }
+    }
+
+    /**
+     * Recompute the presentation image if the mode changed.
+     *
+     * Result is cached against [displayMode] so that tapping between tabs does
+     * not re-run the background division over a 1700 px page each time.
+     */
+    private suspend fun renderDisplay() {
+        val src = _openImage.value ?: return
+        val mode = _scanMode.value
+        if (displayMode == mode) return
+        val rendered = withContext(Dispatchers.Default) {
+            val t0 = System.currentTimeMillis()
+            val out = Enhancer.present(src, mode)
+            // The enhancement is checked against the original before it is ever
+            // trusted, and the verdict is logged rather than swallowed: if a
+            // future change makes MAGIC destructive, the log will say so.
+            val verdict = Enhancer.checkForOcr(src, out)
+            ir.atieh.formocr.pipeline.AppLog.add(
+                "نمایش: ${mode.labelFa} در ${System.currentTimeMillis() - t0}ms " +
+                    "(ایمن برای OCR=${if (verdict.safe) "بله" else "خیر"}، ${verdict.reason})"
+            )
+            out
+        }
+        displayMode = mode
+        _displayImage.value = rendered
+    }
+
+    /**
      * Runs OCR on a picture and stores the result.
      *
      * The engine is invoked on [Dispatchers.Default] and the UI only ever sees
@@ -82,12 +136,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     appCtx.engine().process(gray)
                 }
                 if (outcome == null) {
+                    // Before telling the user what to do about their photo,
+                    // check that the *engines* work at all.  "Grid not found" and
+                    // "Tesseract never loaded" look identical from the outside
+                    // (empty document) but only one of them is the user's fault,
+                    // and asking someone to re-shoot a perfectly good form
+                    // because a library is missing is the worst possible answer.
+                    val engineOk = withContext(Dispatchers.Default) {
+                        runCatching {
+                            ir.atieh.formocr.pipeline.SelfTest.run(appCtx.engine())
+                        }.getOrElse { t ->
+                            ir.atieh.formocr.pipeline.AppLog.add("آزمون خودکار موتور ناموفق", t)
+                            emptyList()
+                        }
+                    }
+                    val broken = engineOk.filter { !it.ok }
+                    val engineBlock = if (broken.isEmpty()) "" else
+                        "\n\n⚠ موتور OCR روی این گوشی کار نمی‌کند:\n" +
+                            broken.joinToString("\n") { "• ${it.name}: ${it.detail}" }
+                    engineOk.forEach {
+                        ir.atieh.formocr.pipeline.AppLog.add(
+                            "آزمون موتور: ${it.name}=${if (it.ok) "سالم" else "خراب"} (${it.detail})"
+                        )
+                    }
                     _progress.value = Progress(
                         stage = "تشخیص جدول", finished = true,
-                        error = "جدول فرم در تصویر پیدا نشد.\n" +
+                        error = ("جدول فرم در تصویر پیدا نشد.\n" +
                             "• صفحه را صاف و موازی دوربین بگیرید (کجی بیش از ۲ درجه جدول را خراب می‌کند)\n" +
                             "• کل جدول، با حاشیه، داخل کادر باشد\n" +
-                            "• نور یکنواخت باشد و سایه روی جدول نیفتد"
+                            "• نور یکنواخت باشد و سایه روی جدول نیفتد" + engineBlock)
                     )
                     onDone(null)
                     return@launch
@@ -167,6 +244,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     java.io.File(java.io.File(appCtx.filesDir, "pages"), path)
                 )?.gray
             }
+            displayMode = null
+            _displayImage.value = _openImage.value
+            renderDisplay()
         }
     }
 
@@ -175,6 +255,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _openRecord.value = null
         _openCells.value = emptyList()
         _openImage.value = null
+        _displayImage.value = null
+        displayMode = null
     }
 
     /** Persist a human correction.  The OCR [Cell.rawText] is untouched. */

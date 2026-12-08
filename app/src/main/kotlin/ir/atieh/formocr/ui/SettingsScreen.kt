@@ -48,6 +48,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import ir.atieh.formocr.pipeline.AppLog
 import kotlinx.coroutines.launch
+import androidx.compose.material3.Button
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import ir.atieh.formocr.pipeline.SelfTest
+import androidx.compose.ui.graphics.Color
 
 /**
  * Settings, backup/restore and the "about the accuracy" disclosure.
@@ -222,6 +228,20 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     var log by remember { mutableStateOf(AppLog.snapshot()) }
     var copied by remember { mutableStateOf(false) }
 
+    // ---- live engine self-test -------------------------------------------
+    //
+    // Reading the file sizes on disk answers "are the assets there"; it cannot
+    // answer "does recognition work on this phone".  Those were the same thing
+    // until a build shipped whose native library had not loaded: both assets
+    // showed green and every date came back empty.  The test below actually runs
+    // each engine on a picture generated in memory, so a green line means the
+    // device really read something just now.
+    //
+    // Null means "not run yet" so the screen stays honest about what it knows.
+    var selfTest by remember { mutableStateOf<List<SelfTest.Line>?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
     val report = buildString {
         appendLine("=== فرم‌خوان آتیه — گزارش تشخیص ===")
         appendLine("بسته: ${ctx.packageName}")
@@ -294,6 +314,61 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                         textAlign = TextAlign.End,
                         modifier = Modifier.weight(1f, fill = false)
                     )
+                }
+            }
+
+            Divider()
+
+            // ---- self-test block ------------------------------------------
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    enabled = !testing,
+                    onClick = {
+                        testing = true
+                        scope.launch {
+                            selfTest = withContext(Dispatchers.Default) {
+                                runCatching { SelfTest.run(app.engine()) }
+                                    .getOrElse { t ->
+                                        AppLog.add("آزمون خودکار موتور شکست خورد", t)
+                                        listOf(
+                                            SelfTest.Line(
+                                                "آزمون موتور", false,
+                                                "${t.javaClass.simpleName}: ${t.message ?: ""}"
+                                            )
+                                        )
+                                    }
+                            }
+                            testing = false
+                            log = AppLog.snapshot()
+                        }
+                    }
+                ) { Text(if (testing) "در حال آزمون…" else "آزمون موتور OCR") }
+                Text(
+                    "هر موتور یک‌بار روی تصویر آزمایشی اجرا می‌شود",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            selfTest?.forEach { line ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        if (line.ok) Icons.Default.CheckCircle else Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = if (line.ok) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(line.name, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            line.detail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 

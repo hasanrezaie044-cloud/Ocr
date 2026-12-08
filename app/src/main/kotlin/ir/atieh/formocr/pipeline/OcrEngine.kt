@@ -89,7 +89,14 @@ class OcrEngine(context: Context) {
         // for an already-cropped scan: the page fills the frame and there is no
         // background to find an edge against.  In that case the whole image is
         // the document and nothing is warped.
-        val sheet = DocumentDetector.find(page)
+        val sheetResult = DocumentDetector.locate(page)
+        val sheet = sheetResult.quad
+        // The *reason* is logged, not just the outcome.  "No quad" has three
+        // very different causes -- no paper in view, a paper that fills the
+        // frame, and a paper whose outline failed the geometric tests -- and
+        // they need different fixes from the user.  Without this line the log
+        // could only ever say "not found".
+        AppLog.add("برگه: ${sheetResult.reason}")
         val upright: Gray = if (sheet != null) {
             val rectified = Perspective.rectify(page, sheet)
             if (rectified != null && rectified.w >= 200 && rectified.h >= 200) {
@@ -250,6 +257,41 @@ class OcrEngine(context: Context) {
                 millis = doc.meta.durationMillis
             )
         )
+    }
+
+    /**
+     * Recognise a synthetic digit and return whatever came back.
+     *
+     * Returns null when the network is unavailable.  The returned string is not
+     * asserted against an expected value: the model was trained on real cells
+     * from this form and a drawn glyph is out of distribution, so a wrong digit
+     * here is not a fault.  An *empty* result is, because it means the graph
+     * produced no output at all.
+     */
+    fun selfTestDigit(): String? {
+        if (!recognizer.available) return null
+        val cell = Synthetic.glyph('۳', 64, 96)
+        val r = numericReader.selfTestRead(cell)
+        return r
+    }
+
+    /**
+     * Read Persian text from a synthetic image.
+     *
+     * The picture is "۱۴۰۵" drawn by the same generator as the digit test, so
+     * this exercises the native library, the traineddata, and the image handover
+     * to Tesseract -- the three things whose absence produced an empty date
+     * column on every device.
+     */
+    fun selfTestText(): String? {
+        val engine = textEngine ?: return null
+        val img = Synthetic.text("۱۴۰۵/۰۷/۰۱", 60, 460)
+        return try {
+            engine.readLine(img)
+        } catch (t: Throwable) {
+            AppLog.add("آزمون متن شکست خورد", t)
+            throw t
+        }
     }
 
     /** Human-readable engine state, for the diagnostics screen. */

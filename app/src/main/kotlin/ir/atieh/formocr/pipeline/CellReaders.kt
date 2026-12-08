@@ -31,6 +31,20 @@ class NumericReader(private val recognizer: DigitRecognizer) {
         val note: String? = null
     )
 
+    /**
+     * Read a synthetic cell and return whatever the network produced.
+     *
+     * Used only by the diagnostics self-test.  Returns null when the network is
+     * unavailable or produced nothing, which is the condition the test exists to
+     * distinguish from "read something wrong".
+     */
+    fun selfTestRead(cell: Gray): String? {
+        if (!recognizer.available) return null
+        val input = CellPreparer.toModelInput(cell) ?: return null
+        val reading = recognizer.recognize(input) ?: return null
+        return reading.text
+    }
+
     fun read(cell: Gray, column: Column, row: Int): Result {
         val ink = CellPreparer.inkFraction(cell)
         if (ink < blankInkFraction) {

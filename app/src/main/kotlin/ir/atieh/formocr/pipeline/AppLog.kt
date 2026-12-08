@@ -24,7 +24,15 @@ import java.util.Locale
  */
 object AppLog {
 
-    private const val CAPACITY = 400
+    /**
+     * Entries kept.  Raised from 400 after the capture path started logging
+     * properly: a single press now records the camera state, the resolution,
+     * the rotation, the timings and then the whole OCR chain, so a few captures
+     * plus a live-preview trace filled 400 lines before the interesting part.
+     * A trace the user has to trim by hand before sending it is a trace that
+     * does not get sent.
+     */
+    private const val CAPACITY = 1200
 
     private val entries = ArrayDeque<String>(CAPACITY)
     private val stamp = SimpleDateFormat("HH:mm:ss", Locale.US)
@@ -52,6 +60,18 @@ object AppLog {
     fun add(prefix: String, message: String?, t: Throwable) {
         add("$prefix: $message -- ${t.javaClass.simpleName}: ${t.message ?: "(no message)"}")
     }
+
+    /**
+     * Timing marker.
+     *
+     * Every capture logs where its time went, because "the button does nothing"
+     * and "the button works but the phone takes nine seconds" are the same
+     * complaint from the outside and completely different to fix.  Returns the
+     * timestamp so a caller can bracket a region and log the delta.
+     */
+    fun mark(): Long = android.os.SystemClock.elapsedRealtime()
+
+    fun since(start: Long): String = "${android.os.SystemClock.elapsedRealtime() - start}ms"
 
     fun snapshot(): List<String> = synchronized(lock) { entries.toList() }
 
