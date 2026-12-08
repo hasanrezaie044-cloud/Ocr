@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
@@ -38,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -52,6 +54,7 @@ import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageLoader
 import ir.atieh.formocr.pipeline.ImageOps
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 
@@ -112,6 +115,11 @@ fun CameraScreen(
             .build()
     }
     var busy by remember { mutableStateOf(false) }
+    // Live detection result.  Held in Compose state and written from the
+    // analysis executor; it is only ever read for drawing.
+    var overlay by remember { mutableStateOf(ScanOverlay.EMPTY) }
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val analyzer = remember { DocumentAnalyzer { overlay = it } }
 
     DisposableEffect(Unit) {
         val providerFuture = ProcessCameraProvider.getInstance(ctx)
@@ -121,9 +129,19 @@ fun CameraScreen(
                 val preview = Preview.Builder().build().also {
                     it.setSurfaceProvider(previewView.surfaceProvider)
                 }
+                // 640x480 is deliberate.  The analyser only ever needs edge
+                // geometry at a few hundred pixels wide, and asking the sensor
+                // for a full-resolution analysis stream makes the preview stutter
+                // on exactly the mid-range phones this has to run on.
+                val analysis = ImageAnalysis.Builder()
+                    .setTargetResolution(android.util.Size(640, 480))
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build().also {
+                        it.setAnalyzer(analysisExecutor, analyzer)
+                    }
                 provider.unbindAll()
                 provider.bindToLifecycle(
-                    lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture
+                    lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture, analysis
                 )
             } catch (t: Throwable) {
                 // Binding fails when the camera is in use by another app or the
@@ -138,6 +156,21 @@ fun CameraScreen(
             } catch (_: Throwable) {
             }
             executor.shutdown()
+            analysisExecutor.shutdown()
+        }
+    }
+
+    // A capture that never calls back would leave `busy` true forever and the
+    // shutter dead for the rest of the session.  No callback is expected to take
+    // this long, so treat exceeding it as a failure and re-arm the button.
+    LaunchedEffect(busy) {
+        if (busy) {
+            delay(12_000)
+            if (busy) {
+                busy = false
+                AppLog.add("گرفتن عکس: پاسخ دوربین نرسید؛ دکمه دوباره فعال شد")
+                onError("دوربین پاسخ نداد. یک‌بار دیگر تلاش کنید.")
+            }
         }
     }
 
@@ -157,7 +190,22 @@ fun CameraScreen(
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+        AndroidView(
+            factory = { previewView },
+            modifier = Modifier
+                .fillMaxSize()
+                // The analyser needs the widget's pixel size to scale frame
+                // coordinates into it; without this the outlines are drawn at
+                // the wrong scale entirely.
+                .then(
+                    Modifier.layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        analyzer.widgetWidth = placeable.width
+                        analyzer.widgetHeight = placeable.height
+                        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                    }
+                )
+        )
 
         // A4 framing guide.
         //
@@ -182,12 +230,68 @@ fun CameraScreen(
                 nearing -> Color(0xFFFFD60A)               // amber: nearly there
                 else -> Color(0x99FFFFFF)                  // white: keep adjusting
             }
-            drawRect(
-                color = frameColor,
-                topLeft = Offset(left, top),
-                size = androidx.compose.ui.geometry.Size(guideW, guideH),
-                style = Stroke(width = if (ready) 6f else 3f)
-            )
+
+            // The fixed A4 guide is drawn *faintly* once real detection is
+            // working.  It is a hint for framing, not a measurement: leaving it
+            // bold next to a detected outline would suggest the app is marking
+            // where the paper is, when it is marking where the paper should be.
+            if (overlay.documentQuad == null) {
+                drawRect(
+                    color = frameColor,
+                    topLeft = Offset(left, top),
+                    size = androidx.compose.ui.geometry.Size(guideW, guideH),
+                    style = Stroke(width = if (ready) 4f else 2f)
+                )
+            }
+
+            // ---- detected document outline ---------------------------------
+            //
+            // Drawn from measured corners, never from the level sensor.  The
+            // coordinates arrive already scaled into this Canvas by the
+            // analyser's `toWidget` mapping.
+            overlay.documentQuad?.let { quad ->
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(quad[0], quad[1])
+                    lineTo(quad[2], quad[3])
+                    lineTo(quad[4], quad[5])
+                    lineTo(quad[6], quad[7])
+                    close()
+                }
+                drawPath(
+                    path = path,
+                    color = Color(0xFF34C759),
+                    style = Stroke(width = 4f)
+                )
+                // Corner ticks: a bare quad reads as a rectangle someone drew;
+                // marked corners read as a measurement.
+                for (i in 0 until 4) {
+                    drawCircle(
+                        color = Color(0xFF34C759),
+                        radius = 7f,
+                        center = Offset(quad[i * 2], quad[i * 2 + 1])
+                    )
+                }
+            }
+
+            // ---- detected table outline ------------------------------------
+            //
+            // A visibly different colour and a lighter stroke so the two can be
+            // told apart at a glance; the table sits inside the page, so it must
+            // not compete with it.
+            overlay.tableQuad?.let { quad ->
+                val path = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(quad[0], quad[1])
+                    lineTo(quad[2], quad[3])
+                    lineTo(quad[4], quad[5])
+                    lineTo(quad[6], quad[7])
+                    close()
+                }
+                drawPath(
+                    path = path,
+                    color = Color(0xFF30D5C8),
+                    style = Stroke(width = 3f)
+                )
+            }
 
             // A horizon line that actually reflects the roll, so the correction
             // is visible rather than a number to interpret.
@@ -215,22 +319,48 @@ fun CameraScreen(
             }
         }
 
+        // Status line.  Driven by what was actually detected, not by the level
+        // sensor: "table found" is shown only when a table outline exists, and
+        // the level hint is a separate, secondary line.  Conflating the two is
+        // the mistake this whole screen exists to avoid.
+        val status = when (overlay.stage) {
+            ScanStage.SEARCHING_DOCUMENT -> "در حال جستجوی برگه"
+            ScanStage.DOCUMENT_FOUND -> "برگه شناسایی شد"
+            ScanStage.SEARCHING_TABLE -> "در حال تشخیص جدول"
+            ScanStage.TABLE_FOUND -> "جدول شناسایی شد"
+            ScanStage.READY -> "برگه آماده ثبت است"
+        }
+        val statusColor = when (overlay.stage) {
+            ScanStage.READY -> Color(0xFF34C759)
+            ScanStage.TABLE_FOUND, ScanStage.DOCUMENT_FOUND -> Color(0xFF30D5C8)
+            else -> Color.White
+        }
         Text(
-            level.hintFa,
-            color = if (level.isLevel) Color(0xFF34C759) else Color.White,
+            status,
+            color = statusColor,
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 56.dp, start = 24.dp, end = 24.dp)
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 52.dp, start = 24.dp, end = 24.dp)
         )
-        if (level.available) {
+        if (overlay.stage == ScanStage.READY && overlay.tableRows > 0) {
             Text(
-                "کجی: %.1f°   (حد مجاز %.1f°)".format(level.roll, LevelState.LEVEL_TOLERANCE),
-                color = if (level.isLevel) Color(0xFF34C759) else Color(0xCCFFFFFF),
+                "${overlay.tableRows} ردیف × ${overlay.tableCols} ستون",
+                color = Color(0xFF30D5C8),
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 84.dp)
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 78.dp)
             )
         }
+        // Level guidance, secondary and always available: the outline coming
+        // from detection is the primary signal, and the phone can still be
+        // crooked inside a perfectly detected sheet.
+        Text(
+            level.hintFa,
+            color = if (level.isLevel) Color(0xFF34C759) else Color(0xCCFFFFFF),
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 100.dp, start = 24.dp, end = 24.dp)
+        )
 
         Row(
             Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(bottom = 40.dp),
@@ -244,14 +374,28 @@ fun CameraScreen(
                 contentAlignment = Alignment.Center
             ) {
                 IconButton(
-                    // Enabled only when the phone is within tolerance.  This is
-                    // the whole point of the guide: a photo taken at 2 degrees
-                    // fails the grid detector, so allowing the shutter there
-                    // just produces a failure the user cannot explain.
-                    enabled = !busy && level.isNearlyLevel,
+                    // DISABLED ONLY WHILE A CAPTURE IS IN FLIGHT.
+                    //
+                    // This used to be `!busy && level.isNearlyLevel`, and that
+                    // is why tapping the shutter did nothing at all: when the
+                    // rotation-vector sensor is missing, or the phone reads as
+                    // flat on a table, `available` is false and `isNearlyLevel`
+                    // is false forever -- so the button was permanently dead
+                    // with no explanation.  A guide must never be able to make
+                    // the app unusable.  The level state is now advisory: it
+                    // colours the frame and shows a warning, but the shutter
+                    // always fires.
+                    enabled = !busy,
                     onClick = {
-                        if (!level.isNearlyLevel) return@IconButton
                         busy = true
+                        // Immediate tactile confirmation.  The previous version
+                        // gave none: the button looked identical before and
+                        // after a tap, and if the capture then produced no
+                        // result there was no evidence anything had happened.
+                        haptic.performHapticFeedback(
+                            androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress
+                        )
+                        try {
                         imageCapture.takePicture(
                             executor,
                             object : ImageCapture.OnImageCapturedCallback() {
@@ -313,6 +457,17 @@ fun CameraScreen(
                                 }
                             }
                         )
+                        } catch (t: Throwable) {
+                            // takePicture can throw synchronously -- camera closed
+                            // by another app, use case unbound by a lifecycle
+                            // transition, no surface.  Without this the exception
+                            // escaped the click handler and `busy` stayed true,
+                            // which disables the shutter permanently: the exact
+                            // "tapping does nothing, forever" symptom.
+                            busy = false
+                            AppLog.add("شروع گرفتن عکس ناموفق", t)
+                            onError("دوربین آماده نیست: ${t.message ?: t.javaClass.simpleName}")
+                        }
                     }
                 ) {
                     Box(

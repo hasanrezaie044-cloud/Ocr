@@ -68,8 +68,25 @@ class FormGridDetector(
         val ink = ImageOps.adaptiveInk(flat, window = 41, k = 0.50)
 
         // ---- horizontal rules -------------------------------------------
-        val hMask = ImageOps.openHorizontal(ink, max(24, gray.w / 28))
-        val hCov = ImageOps.rowCoverage(hMask, 0, gray.w, dilate = false)
+        //
+        // Coverage is measured against the *table's* width, not the page's.
+        //
+        // A printed rule spans the table.  On a scan cropped tightly to the
+        // paper those are nearly the same, which is why the page width worked
+        // there.  On a rectified photograph the page is 1308 px wide while the
+        // table inside it is about 1250 -- and more importantly the rectified
+        // page keeps the *photograph's* aspect, so there are wide white margins
+        // where the desk was.  Measured on a rectified reference photo: the
+        // longest rule reaches only 25 % of the page width, so no row could ever
+        // clear a 30 % bar and detection returned zero rows on an image where
+        // the table was perfectly readable.
+        //
+        // The denominator is the span of the ink mask's occupied columns, which
+        // is the table's own extent and costs one extra pass.
+        val hSpan = ImageOps.inkColumnSpan(ink)
+        val hWidth = max(1, hSpan[1] - hSpan[0])
+        val hMask = ImageOps.openHorizontal(ink, max(24, hWidth / 28))
+        val hCov = ImageOps.rowCoverage(hMask, hSpan[0], hSpan[1], dilate = false)
         val hRows = findRuleRows(hCov, minRowCoverage)
         if (hRows.size < 4) return null
 

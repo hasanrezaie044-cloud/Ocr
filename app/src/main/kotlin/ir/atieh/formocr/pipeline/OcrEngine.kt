@@ -72,11 +72,51 @@ class OcrEngine(context: Context) {
     fun process(page: Gray): Outcome? {
         val t0 = System.currentTimeMillis()
         AppLog.add("دریافت صفحه: ${page.w}x${page.h}")
-        val upright = Deskew.autoRotate(page)
-        val grid = FormGridDetector().detect(upright)
+
+        // ---- stage 0: find the sheet and flatten it ----------------------
+        //
+        // There was no such stage.  The raw camera frame -- desk, shadows, the
+        // page occupying some unknown fraction of the picture and keystoned by
+        // whatever angle the phone was held at -- went straight into the grid
+        // detector, which fits a template whose pitch is measured in pixels of
+        // a rectified reference scan.  A gallery file is nearly always already
+        // cropped to the paper by the app that produced it, which is exactly why
+        // gallery imports succeeded while every camera photo failed.  The
+        // difference was never the image quality; it was that one path was
+        // rectified and the other was not.
+        //
+        // A null means "no distinct sheet in view", which is the normal answer
+        // for an already-cropped scan: the page fills the frame and there is no
+        // background to find an edge against.  In that case the whole image is
+        // the document and nothing is warped.
+        val sheet = DocumentDetector.find(page)
+        val upright: Gray = if (sheet != null) {
+            val rectified = Perspective.rectify(page, sheet)
+            if (rectified != null && rectified.w >= 200 && rectified.h >= 200) {
+                AppLog.add(
+                    "برگه: چهارگوشه پیدا شد، اصلاح پرسپکتیو ${page.w}x${page.h} -> " +
+                        "${rectified.w}x${rectified.h}"
+                )
+                // Rectification rescales the page, so the lighting is re-flattened
+                // at the new size; doing it before the warp would leave the
+                // correction sampled at the wrong radius.
+                Perspective.flattenLighting(rectified)
+            } else {
+                AppLog.add("برگه: چهارگوشه پیدا شد ولی اصلاح پرسپکتیو ممکن نشد")
+                page
+            }
+        } else {
+            // Not a failure.  Logged because "no quad" versus "quad but bad
+            // warp" are different problems and only the log distinguishes them.
+            AppLog.add("برگه: کادر برگه تشخیص داده نشد؛ کل تصویر به‌عنوان برگه")
+            page
+        }
+
+        val deskewed = Deskew.autoRotate(upright)
+        val grid = FormGridDetector().detect(deskewed)
         if (grid == null) {
             AppLog.add(
-                "جدول پیدا نشد (${upright.w}x${upright.h}); " +
+                "جدول پیدا نشد (${deskewed.w}x${deskewed.h}); " +
                     "خطوط افقی/عمودی کافی تشخیص داده نشد"
             )
             return null
@@ -100,7 +140,7 @@ class OcrEngine(context: Context) {
             AppLog.add("هشدار: تعداد ردیف ${grid.rows} بیرون از محدودهٔ فرم (۲۸..۴۲)")
         }
 
-        val cells = CellExtractor.extract(grid, upright)
+        val cells = CellExtractor.extract(grid, deskewed)
         val byRow = cells.groupBy { it.row }
 
         val rowsOut = ArrayList<FormRow>()
@@ -278,6 +318,10 @@ object Deskew {
 
     fun autoRotate(g: Gray): Gray {
         val deg = estimateSkew(g)
+        if (deg.isNaN()) {
+            AppLog.add("صاف‌کردن صفحه: رد شد (ساختار کافی نبود)")
+            return g
+        }
         if (abs(deg) < MIN_CORRECTION) return g
         AppLog.add("صاف‌کردن صفحه: %.2f°".format(deg))
         return ImageOps.rotate(g, deg)
@@ -298,7 +342,31 @@ object Deskew {
      * The search runs on the ink mask at 900 px wide: enough to resolve a
      * quarter degree, cheap enough to try ~50 angles on a phone.
      */
-    fun estimateSkew(g: Gray, maxDeg: Double = 6.0, step: Double = 0.25): Double {
+    /**
+     * Widest rotation the search considers.
+     *
+     * Six degrees was too tight.  A hand-held photo of a form routinely lands
+     * four to eight degrees off: measured with a Hough transform on the printed
+     * rules of one real capture, 120 near-horizontal lines had a median tilt of
+     * 4.01 degrees, and a page at 7 degrees is entirely normal for someone
+     * holding a phone over a desk.  With a 6-degree limit those pages hit the
+     * end of the search, and the previous code then applied that end value as a
+     * *correction* -- rotating a 7-degree page by 6 degrees the wrong way.
+     *
+     * Twelve degrees covers any photo a person would actually take while still
+     * leaving the search cheap: 97 angles at a quarter degree.
+     */
+    private const val MAX_SKEW_DEG = 12.0
+
+    /**
+     * If the best angle is this close to the limit, the search is not finding a
+     * real peak -- it is running downhill off the edge of its range, which means
+     * the frame has no usable horizontal structure.  Reported as NaN so the
+     * caller can decline to rotate instead of applying a wrong correction.
+     */
+    private const val LIMIT_MARGIN_DEG = 0.5
+
+    fun estimateSkew(g: Gray, maxDeg: Double = MAX_SKEW_DEG, step: Double = 0.25): Double {
         val small = ImageOps.downscale(g, 900)
         val ink = ImageOps.adaptiveInk(small, window = 41, k = 0.50)
         var best = 0.0
@@ -321,6 +389,8 @@ object Deskew {
             }
             a += step
         }
+        // A peak pinned to either end of the range is not a peak.
+        if (abs(best) >= maxDeg - LIMIT_MARGIN_DEG) return Double.NaN
         return best
     }
 
