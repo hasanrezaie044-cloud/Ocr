@@ -159,7 +159,17 @@ object Exporter {
         val margin = 28f
         val columns = columnsOf(cells)
         val headerH = 26f
-        val rowH = 22f
+        // Row height is adapted to the page instead of fixed.
+        //
+        // A fixed 22 dp row on A4 holds 34 rows; the form can have 38.  Those
+        // last four rows were silently carried onto a second page with its own
+        // header, which made the export look like two different forms and made
+        // a re-import read only the first one.  Shrinking to fit keeps the whole
+        // table on one page whenever it can; 14 pt is the floor where an 11 pt
+        // digit still fits between the rules.
+        val rowCount = cells.map { it.rowIndex }.distinct().size.coerceAtLeast(1)
+        val available = pageHeight - 2 * margin - 18f - headerH - 40f
+        val rowH = (available / rowCount).coerceIn(14f, 22f)
         val usableW = pageWidth - 2 * margin
 
         val baseWeight = widthsOf(columns)

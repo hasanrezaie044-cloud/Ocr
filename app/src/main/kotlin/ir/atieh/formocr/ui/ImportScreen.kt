@@ -46,6 +46,9 @@ import ir.atieh.formocr.pipeline.ImageLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.layout.Arrangement
+import ir.atieh.formocr.pipeline.PersianText
+import androidx.compose.foundation.layout.fillMaxWidth
 
 /**
  * Gallery / file import.
@@ -75,18 +78,48 @@ fun ImportScreen(
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    fun handle(uri: Uri) {
-        AppLog.add("گالری: فایل انتخاب شد ${uri.scheme}://${uri.authority}")
+    /**
+     * A PDF can have more than one page, and this app's own export does.
+     *
+     * Reading only page 0 used to be invisible: the import "worked", and the
+     * rows that lived on page 2 were simply absent from the document with no
+     * indication that anything had been left out.  After picking a multi-page
+     * PDF the user is now told the page count and shown a button per page.
+     */
+    var pdfPages by remember { mutableStateOf(0) }
+    var pdfUri by remember { mutableStateOf<Uri?>(null) }
+    var pageIndex by remember { mutableStateOf(0) }
+
+    fun handle(uri: Uri, page: Int = 0) {
+        AppLog.add(
+            "گالری: فایل انتخاب شد ${uri.scheme}://${uri.authority}" +
+                if (page > 0) " (صفحهٔ ${page + 1})" else ""
+        )
         scope.launch {
             loading = true
             error = null
             try {
+                // Count the pages before decoding, so a two-page PDF can be
+                // announced rather than halved.
+                val pages = withContext(Dispatchers.IO) {
+                    ImageLoader.pdfPageCount(ctx, uri)
+                }
+                if (pages > 1) {
+                    pdfPages = pages
+                    pdfUri = uri
+                    AppLog.add("گالری: فایل PDF با $pages صفحه")
+                } else {
+                    pdfPages = 0
+                    pdfUri = null
+                }
+                pageIndex = page
                 val result = withContext(Dispatchers.IO) {
-                    ImageLoader.fromUriDetailed(ctx, uri)
+                    ImageLoader.fromUriDetailed(ctx, uri, pageIndex = page)
                 }
                 result.fold(
                     onSuccess = { loaded ->
-                        val name = uri.lastPathSegment?.substringAfterLast('/') ?: "گالری"
+                        val base = uri.lastPathSegment?.substringAfterLast('/') ?: "گالری"
+                        val name = if (pages > 1) "$base ص${page + 1}" else base
                         onPicked(loaded.gray, name)
                     },
                     onFailure = { t ->
@@ -183,6 +216,32 @@ fun ImportScreen(
                     Spacer(Modifier.height(10.dp))
                     OutlinedButton(onClick = { imagePicker.launch("image/*") }) {
                         Text("فقط از گالری تصاویر")
+                    }
+                }
+                if (pdfPages > 1) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "این PDF $pdfPages صفحه دارد. صفحه‌ای را که فرم روی آن است انتخاب کنید:",
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        for (p in 0 until minOf(pdfPages, 8)) {
+                            OutlinedButton(
+                                onClick = { pdfUri?.let { handle(it, p) } },
+                                enabled = !loading,
+                                modifier = Modifier.padding(horizontal = 3.dp)
+                            ) {
+                                Text(
+                                    "صفحهٔ ${PersianText.toPersianDigits((p + 1).toString())}",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
                     }
                 }
                 error?.let { message ->

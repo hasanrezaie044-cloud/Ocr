@@ -60,7 +60,8 @@ object ImageLoader {
     fun fromUriDetailed(
         context: Context,
         uri: Uri,
-        targetWidth: Int = TARGET_WIDTH
+        targetWidth: Int = TARGET_WIDTH,
+        pageIndex: Int = 0
     ): Result<Loaded> {
         val staging = File(context.cacheDir, "import-${System.nanoTime()}.bin")
         try {
@@ -78,7 +79,7 @@ object ImageLoader {
             val mime = context.contentResolver.getType(uri)
             val isPdf = mime == "application/pdf" || looksLikePdf(staging)
             if (isPdf) {
-                val rendered = renderPdfFirstPage(context, staging, targetWidth)
+                val rendered = renderPdfPage(context, staging, targetWidth, pageIndex)
                     ?: return Result.failure(
                         IllegalStateException(
                             "فایل PDF است اما خواندن صفحهٔ اول آن ممکن نشد. " +
@@ -104,6 +105,33 @@ object ImageLoader {
         } finally {
             staging.delete()
         }
+    }
+
+    /**
+     * How many pages a PDF has, or 0 when the file is not a readable PDF.
+     *
+     * Needed because the app's *own* export paginates: a 38-row form on A4
+     * overflows to a second page, and reading only page 0 on re-import therefore
+     * lost the last rows of the very file the app had just written.  The caller
+     * uses this to offer "read page 1 / page 2" instead of guessing.
+     */
+    fun pdfPageCount(context: Context, uri: Uri): Int = try {
+        val staging = File(context.cacheDir, "count-${System.nanoTime()}.bin")
+        try {
+            val copied = context.contentResolver.openInputStream(uri)?.use { input ->
+                staging.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
+                true
+            } ?: false
+            if (!copied || !looksLikePdf(staging)) 0
+            else ParcelFileDescriptor.open(staging, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                val r = PdfRenderer(pfd)
+                try { r.pageCount } finally { runCatching { r.close() } }
+            }
+        } finally {
+            staging.delete()
+        }
+    } catch (t: Throwable) {
+        0
     }
 
     /** Convenience wrapper for callers that only want the page. */
@@ -143,7 +171,12 @@ object ImageLoader {
      * small to read, because a 200-dpi scan and an A4 page laid out at 72 units
      * produce wildly different pixel counts.
      */
-    private fun renderPdfFirstPage(context: Context, file: File, targetWidth: Int): Loaded? {
+    private fun renderPdfPage(
+        context: Context,
+        file: File,
+        targetWidth: Int,
+        pageIndex: Int
+    ): Loaded? {
         return try {
             // PdfRenderer only became AutoCloseable at API 35 and minSdk is 26,
             // so `use { }` does not compile here: close() is called explicitly in
@@ -152,7 +185,8 @@ object ImageLoader {
                 val renderer = PdfRenderer(pfd)
                 try {
                     if (renderer.pageCount <= 0) return null
-                    val page = renderer.openPage(0)
+                    if (pageIndex >= renderer.pageCount) return null
+                    val page = renderer.openPage(pageIndex)
                     try {
                         val aspect = page.height.toDouble() / max(1, page.width)
                         var w = targetWidth
