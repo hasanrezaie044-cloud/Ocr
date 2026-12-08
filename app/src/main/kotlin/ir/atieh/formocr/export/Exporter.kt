@@ -193,6 +193,7 @@ object Exporter {
             )
         }
         drawPageHeader(canvas)
+        y = drawQualityWarning(canvas, cells, y, pageWidth, margin, warnPaint)
 
         // print columns right-to-left, as a Persian reader expects
         fun drawHeaderRow(c: Canvas, top: Float) {
@@ -203,6 +204,20 @@ object Exporter {
                 c.drawText(columns[i].labelFa, x + colW[i] - 4f, top + 15f, bodyPaint)
             }
             c.drawLine(margin, top + headerH - 6f, pageWidth - margin, top + headerH - 6f, linePaint)
+            // Vertical rules.
+            //
+            // The exported PDF contained 34 horizontal lines and *zero*
+            // vertical ones, so the table was printed as a stack of ruled rows
+            // with no column separators -- which is exactly the "PDF that
+            // merely looks like a table" this work is supposed to stop
+            // producing.  `fit()` also silently truncates into a column whose
+            // edges are not drawn, so a value that overflowed looked like it
+            // belonged to the neighbour.
+            var vx = pageWidth - margin
+            for (i in 0..columns.size) {
+                c.drawLine(vx, top, vx, top + headerH, linePaint)
+                if (i < columns.size) vx -= colW[i]
+            }
         }
         drawHeaderRow(canvas, y)
         y += headerH
@@ -217,6 +232,9 @@ object Exporter {
                 )
                 canvas = pageInfo.canvas
                 drawPageHeader(canvas)
+                // The warning is printed once, on page 1.  Repeating it on every
+                // continuation page would push the table down unpredictably and
+                // could push the first row off the bottom of a page.
                 y = margin + 38f
                 drawHeaderRow(canvas, y)
                 y += headerH
@@ -233,6 +251,11 @@ object Exporter {
                 canvas.drawText(shown, x + colW[i] - 4f, y + 15f, paint)
             }
             canvas.drawLine(margin, y + rowH - 5f, pageWidth - margin, y + rowH - 5f, linePaint)
+            var vxRow = pageWidth - margin
+            for (i in 0..columns.size) {
+                canvas.drawLine(vxRow, y, vxRow, y + rowH, linePaint)
+                if (i < columns.size) vxRow -= colW[i]
+            }
             y += rowH
         }
 
@@ -248,6 +271,58 @@ object Exporter {
         doc.writeTo(out)
         doc.close()
         out.flush()
+    }
+
+    /**
+     * Print a warning banner when the export is not trustworthy.
+     *
+     * The grid confidence is a *geometry* score.  A 0.94 there means the column
+     * boundaries landed on real rules; it says nothing whatever about whether
+     * the digits inside those columns were read correctly, and previously the
+     * document went out looking authoritative because of it.  These checks look
+     * at the data instead: missing columns, no dates, and how much of the sheet
+     * came back uncertain.
+     *
+     * @return the y coordinate the caller should continue from
+     */
+    private fun drawQualityWarning(
+        c: Canvas,
+        cells: List<Cell>,
+        startY: Float,
+        pageWidth: Int,
+        margin: Float,
+        warnPaint: TextPaint
+    ): Float {
+        val problems = ArrayList<String>()
+        val expected = ir.atieh.formocr.pipeline.FormTemplate.COLUMNS.map { it.key }.toSet()
+        val present = cells.map { it.columnKey }.toSet()
+        val missing = expected - present
+        if (missing.isNotEmpty()) {
+            val labels = ir.atieh.formocr.pipeline.FormTemplate.COLUMNS
+                .filter { it.key in missing }.joinToString("، ") { it.labelFa }
+            problems.add("ستون‌های غایب: $labels")
+        }
+        val filledRows = cells.filter { it.effectiveText.isNotBlank() }.map { it.rowIndex }.toSet()
+        val dates = cells.count { it.columnKey == "date" && it.effectiveText.isNotBlank() }
+        if (filledRows.isNotEmpty() && dates == 0) {
+            problems.add("هیچ تاریخی خوانده نشد (${filledRows.size} ردیف پر است)")
+        }
+        val total = cells.count { it.effectiveText.isNotBlank() }
+        val uncertain = cells.count { it.uncertain && it.effectiveText.isNotBlank() }
+        if (total > 0) {
+            val pct = 100.0 * uncertain / total
+            if (pct >= 25.0) problems.add("%.0f٪ مقادیر نامطمئن است".format(pct))
+        }
+        if (problems.isEmpty()) return startY
+
+        var yy = startY
+        c.drawText("هشدار: این خروجی تأیید نشده است", pageWidth - margin, yy + 12f, warnPaint)
+        yy += 16f
+        for (pr in problems) {
+            c.drawText("• $pr", pageWidth - margin, yy + 10f, warnPaint)
+            yy += 14f
+        }
+        return yy + 6f
     }
 
     private fun widthsOf(columns: List<Column>): DoubleArray =

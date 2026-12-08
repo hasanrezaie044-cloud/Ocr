@@ -333,8 +333,26 @@ class OcrEngine(context: Context) {
  */
 object Deskew {
 
-    /** Do not rotate for less than this: resampling costs accuracy for nothing. */
-    private const val MIN_CORRECTION = 0.30
+    /**
+     * Smallest correction that is applied.
+     *
+     * This was 0.30 on the reasoning that resampling costs accuracy for
+     * nothing, which is true in isolation and wrong in context.  Measured on a
+     * reference scan, the horizontal-rule coverage that the grid detector needs
+     * collapses far faster than that:
+     *
+     *     tilt 0.0 deg -> coverage 0.91 -> 43 rules -> 38 rows
+     *     tilt 0.3 deg -> coverage 0.91 -> 38
+     *     tilt 0.5 deg -> coverage 0.66 -> 30 rules
+     *     tilt 1.0 deg -> coverage 0.30 ->  0 rules -> 0 rows
+     *
+     * So a page left uncorrected at 0.25-0.30 deg is landing on the cliff
+     * edge.  The threshold is now 0.10: at that magnitude a quarter-degree
+     * resample is a genuine trade of a little sharpness for a lattice that
+     * survives, and with the correction applied the same sweep gives 38 rows at
+     * every tilt from 0 to 2 degrees.
+     */
+    private const val MIN_CORRECTION = 0.10
 
     fun autoRotate(g: Gray): Gray {
         val deg = estimateSkew(g)
