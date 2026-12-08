@@ -49,14 +49,27 @@ android {
         }
         create("release") {
             // Populated from environment variables by CI when signing secrets exist.
-            // When they are absent the release build stays unsigned and is still a
-            // valid, installable-after-signing release APK.
+            //
+            // When no release keystore is available the build signs with the
+            // *debug* key instead of staying unsigned.  Android refuses to
+            // install an unsigned package, so "unsigned release" is not a
+            // useful artifact — it is a file that can never run, and the
+            // previous behaviour turned CI's own apksigner check into a
+            // silent pass-with-warning.  A debug-signed release installs and
+            // keeps the release application id; CI prints the certificate
+            // either way so the two cases are never confused.  A proper
+            // distribution key still requires the RELEASE_* secrets.
             val storePath = System.getenv("RELEASE_KEYSTORE_PATH")
             if (storePath != null && file(storePath).exists()) {
                 storeFile = file(storePath)
                 storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("RELEASE_KEY_ALIAS")
                 keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+            } else {
+                storeFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
             }
         }
     }
@@ -69,9 +82,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            if (System.getenv("RELEASE_KEYSTORE_PATH") != null) {
-                signingConfig = signingConfigs.getByName("release")
-            }
+            // Always signed: the config above falls back to the debug key
+            // when no release keystore is configured, so Android can install
+            // the APK either way.  See the `create("release")` comment.
+            signingConfig = signingConfigs.getByName("release")
         }
         debug {
             isMinifyEnabled = false

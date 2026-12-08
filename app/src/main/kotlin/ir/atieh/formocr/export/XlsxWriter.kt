@@ -29,13 +29,25 @@ class XlsxWriter(private val sheetName: String = "Form") {
         data class Date(val text: String) : Cell()
     }
 
+    private enum class RowStyle { NORMAL, HEADER }
+
     fun addRow(vararg cells: Cell) {
         rows.add(cells.toList())
+        rowStyles.add(RowStyle.NORMAL)
     }
 
     fun addRow(cells: List<Cell>) {
         rows.add(cells)
+        rowStyles.add(RowStyle.NORMAL)
     }
+
+    /** Bold row for the column names; uses style id 2 (the bold header xf). */
+    fun addHeaderRow(cells: List<Cell>) {
+        rows.add(cells)
+        rowStyles.add(RowStyle.HEADER)
+    }
+
+    private val rowStyles = ArrayList<RowStyle>()
 
     fun writeTo(out: OutputStream) {
         ZipOutputStream(out).use { zip ->
@@ -128,26 +140,28 @@ class XlsxWriter(private val sheetName: String = "Form") {
         sb.append("<sheetData>")
         rows.forEachIndexed { r, cells ->
             val rowNo = r + 1
+            val header = rowStyles.getOrNull(r) == RowStyle.HEADER
+            val style = if (header) "2" else "1"
             sb.append("""<row r="$rowNo">""")
             cells.forEachIndexed { c, cell ->
                 val ref = colName(c) + rowNo
                 when (cell) {
                     is Cell.Number -> {
-                        sb.append("""<c r="$ref" s="1"><v>${formatNumber(cell.value)}</v></c>""")
+                        sb.append("""<c r="$ref" s="$style"><v>${formatNumber(cell.value)}</v></c>""")
                     }
                     is Cell.Text -> {
                         if (cell.value.isEmpty()) {
-                            sb.append("""<c r="$ref" s="1"/>""")
+                            sb.append("""<c r="$ref" s="$style"/>""")
                         } else {
                             sb.append(
-                                """<c r="$ref" s="1" t="inlineStr"><is><t xml:space="preserve">""" +
+                                """<c r="$ref" s="$style" t="inlineStr"><is><t xml:space="preserve">""" +
                                     escape(cell.value) + "</t></is></c>"
                             )
                         }
                     }
                     is Cell.Date -> {
                         sb.append(
-                            """<c r="$ref" s="1" t="inlineStr"><is><t>""" +
+                            """<c r="$ref" s="$style" t="inlineStr"><is><t>""" +
                                 escape(cell.text) + "</t></is></c>"
                         )
                     }

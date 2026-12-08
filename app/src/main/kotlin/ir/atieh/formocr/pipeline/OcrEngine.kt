@@ -66,7 +66,13 @@ class OcrEngine(context: Context) {
         val millis: Long
     )
 
-    data class Outcome(val document: FormDocument, val diagnostics: Diagnostics)
+    /**
+     * @param page the deskewed, rectified page the cells were cut from.  This
+     *   is what the record stores as its photograph, so the review overlay's
+     *   coordinates and the PDF's embedded image are in the same frame as the
+     *   cell rectangles — no mapping back to the raw capture needed.
+     */
+    data class Outcome(val document: FormDocument, val diagnostics: Diagnostics, val page: Gray)
 
     /** Runs the full pipeline. */
     fun process(page: Gray): Outcome? {
@@ -167,15 +173,20 @@ class OcrEngine(context: Context) {
             AppLog.add("هشدار: تعداد ردیف ${grid.rows} بیرون از محدودهٔ فرم (۲۸..۴۲)")
         }
 
+        // Rectangles are in the *deskewed, rectified* frame.  The stored page
+        // image for this record is the raw capture, so geometry is also kept
+        // relative to this frame and the review UI maps it back through the
+        // same frame when it draws.  (The app stores the rectified page as the
+        // record photograph — see AppState.process.)
         val cells = CellExtractor.extract(grid, deskewed)
         val byRow = cells.groupBy { it.row }
 
         val rowsOut = ArrayList<FormRow>()
-        val geometryCells = ArrayList<CellRect>()
+        val geometryCells = LinkedHashMap<String, CellRect>()
 
         for ((rowIndex, rowCells) in byRow.toSortedMap()) {
-            val values = LinkedHashMap<Column, FieldValue>()
-            for (cell in rowCells.sortedBy { it.column.ordinal }) {
+            val values = LinkedHashMap<TableColumn, FieldValue>()
+            for (cell in rowCells) {
                 val col = cell.column
                 values[col] = when {
                     col.kind == ColumnKind.TEXT ->
@@ -195,7 +206,7 @@ class OcrEngine(context: Context) {
                         r.value ?: blank(col, rowIndex, r.blank)
                     }
                 }
-                geometryCells.add(cell.rect)
+                geometryCells["$rowIndex:${col.key}"] = cell.rect
             }
             rowsOut.add(FormRow(index = rowIndex, fields = values))
         }
@@ -255,7 +266,8 @@ class OcrEngine(context: Context) {
                 columnsSeen = grid.columns.size,
                 rowsSeen = grid.rows,
                 millis = doc.meta.durationMillis
-            )
+            ),
+            page = deskewed
         )
     }
 
@@ -306,7 +318,7 @@ class OcrEngine(context: Context) {
         "پوشهٔ دادهٔ آموزش" to (tessdataDir ?: "موجود نیست")
     )
 
-    private fun blank(col: Column, row: Int, knownBlank: Boolean = true) = FieldValue(
+    private fun blank(col: TableColumn, row: Int, knownBlank: Boolean = true) = FieldValue(
         column = col, row = row, raw = "", normalized = "",
         confidence = if (knownBlank) Confidence.HIGH.threshold else Confidence.LOW.threshold,
         uncertain = !knownBlank, corrected = false,

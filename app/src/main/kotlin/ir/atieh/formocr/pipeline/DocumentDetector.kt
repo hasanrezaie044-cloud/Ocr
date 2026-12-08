@@ -68,18 +68,15 @@ object DocumentDetector {
      * the honest answer is "no document found" and the caller uses the whole
      * image.  A real photographed sheet on a desk covers perhaps 30-50 %.
      *
-     * Set to 0.70 by measurement, in both directions:
-     *  * Every reference image where the page already fills the frame measures
-     *    83-99 % area, so 0.70 rejects all of them and the whole-image path is
-     *    used -- preserving the 38/32/34 rows those images already produced.
-     *  * A sheet pasted onto a dark desk at 3 degrees measures 42 %, so 0.70
-     *    accepts it.  On that synthetic photo the grid detector finds 0 rows
-     *    without this stage and 13 with it, which is the case this stage exists
-     *    for.
-     * A threshold of 0.85 would have kept rectifying the 83.7 % image and, as
-     * measured, rotated a readable page and turned 38 rows into 0.
+     * Set to 0.96.  The whole-frame case -- the page already fills the picture,
+     * which is what gallery scans are -- is rejected in [quadsOf] by the
+     * border-corner rule (three or more corners on the frame means there is no
+     * background to rectify against), not by this cap.  0.96 still refuses a
+     * "bright region" that is literally the sensor's full bleed while
+     * accepting a close-up page that nearly fills the frame with a margin of
+     * background still visible on every side.
      */
-    private const val MAX_AREA_FRACTION = 0.70f
+    private const val MAX_AREA_FRACTION = 0.96f
 
     /**
      * A four-point approximation has to be within this fraction of the perfect
@@ -184,22 +181,31 @@ object DocumentDetector {
      */
     fun locate(gray: Gray): Result {
         if (gray.w < 80 || gray.h < 80) return Result(null, "فریم کوچک‌تر از حد")
-        // resizeIfNeeded takes a growth factor, not a target width, and returns
-        // the source unchanged when the factor is <= 1.
-        val factor = WORK_WIDTH.toDouble() / gray.w
-        val small = if (factor < 1.0) ImageOps.resizeIfNeeded(gray, factor) else gray
+        // Always work at a bounded width, whatever the megapixels.
+        val small = ImageOps.resizeToWidth(gray, WORK_WIDTH)
         if (small.w < 60 || small.h < 60) return Result(null, "فریم کوچک‌تر از حد")
 
         val inv = gray.w.toFloat() / small.w.toFloat()
 
         // ---- stage 1: bright region on a darker background ----------------
-        val mask = paperMask(small)
-        if (mask != null) {
-            val quad = largestQuad(mask)
-            if (quad != null) {
-                return Result(quad.scaled(inv), "برگه: روشنایی (تباین با پس‌زمینه)")
+        //
+        // A global Otsu split on the working frame finds the page when it is
+        // brighter than what it lies on.  Each surviving candidate must also
+        // pass the same brightness-step test stage 2 applies: on a uniformly
+        // lit white page on white paint the Otsu split is meaningless and the
+        // step test is what refuses to rectify anything.
+        val bright = brightMask(small)
+        if (bright != null) {
+            val candidates = quadsOf(bright, small.w, small.h, 0.10f, MAX_AREA_FRACTION)
+            for (q in candidates) {
+                if (hasBrightnessStep(small, q)) {
+                    return Result(q.scaled(inv), "برگه: روشنایی (تباین با پس‌زمینه)")
+                }
             }
-            return Result(null, "برگه: ناحیهٔ روشن پیدا شد ولی چهارگوشهٔ معتبر نبود")
+            // Fall through to stage 2 rather than giving up: a bright region
+            // whose outline failed does not prove there is no page with a
+            // visible seam somewhere else.
+            AppLog.add("برگه: ناحیهٔ روشن چهارگوشهٔ معتبر نداد؛ رفتن به لبهٔ گام")
         }
 
         // ---- stage 2: closed step edge ------------------------------------
@@ -367,14 +373,16 @@ object DocumentDetector {
         for (r in regions.sortedByDescending { it.area }.take(6)) {
             val q = approximateQuad(r, w, h, maxArea) ?: continue
             val a = ImageOps.quadArea(q.x, q.y)
-            // Three sides on the frame means the outline *is* the frame.
-            var edgesOnBorder = 0
+            // Three corners on the frame means the outline *is* the frame: a
+            // page that bleeds off the picture on every side has no
+            // background to cut against, so there is nothing to rectify.
+            var cornersOnBorder = 0
             for (i in 0 until 4) {
-                val on = (kotlin.math.abs(q.x[i]) < 3f && kotlin.math.abs(q.y[i]) < 3f) ||
-                    (kotlin.math.abs(q.x[i] - (w - 1)) < 3f && kotlin.math.abs(q.y[i] - (h - 1)) < 3f)
-                if (on) edgesOnBorder++
+                if (q.x[i] < 3f || q.y[i] < 3f ||
+                    q.x[i] > (w - 4).toFloat() || q.y[i] > (h - 4).toFloat()
+                ) cornersOnBorder++
             }
-            if (edgesOnBorder >= 3) continue
+            if (cornersOnBorder >= 3) continue
             // Corner angles: a photographed sheet has four near-right angles.
             val angles = ImageOps.quadCornerAngles(q.x, q.y)
             if (angles.min() < 45.0 || angles.max() > 135.0) continue
@@ -435,52 +443,33 @@ object DocumentDetector {
     }
 
     /**
-     * Binary mask of "brighter than its surroundings".
+     * Binary mask of "the bright class of the frame".
      *
-     * A wide box blur is used as the local baseline because it is separable and
-     * therefore cheap, and because paper is far larger than the blur radius so
-     * the baseline tracks the desk rather than the paper.  Subtracting it makes
-     * the threshold independent of exposure -- a grey photo on a grey desk works
-     * as well as white on black.
+     * A *global* Otsu split, closed with a small kernel.  The previous version
+     * subtracted a local baseline, which made the paper hollow: the interior of
+     * a uniformly lit sheet is locally flat, so it fell to zero and the mask
+     * kept only the rim noise -- after which a real page could never validate.
+     *
+     * Global Otsu is only meaningful when the frame is actually bimodal (bright
+     * sheet on a darker surface).  When it is not, the split is arbitrary and
+     * the candidates are rejected downstream either by the quad geometry tests
+     * or by the brightness-step test, and the already-cropped whole-image path
+     * is the answer.  Returns null when the bright class is empty.
      */
-    private fun paperMask(g: Gray): Gray? {
-        val radius = max(9, g.w / 12)
-        val baseline = ImageOps.boxBlur(g, radius)
-        val diff = Gray.of(g.w, g.h, 0)
-        var maxDiff = 0
-        for (i in 0 until g.w * g.h) {
-            val d = (g.data[i].toInt() and 0xFF) - (baseline.data[i].toInt() and 0xFF)
-            val v = if (d > 0) d else 0
-            diff.data[i] = v.toByte()
-            if (v > maxDiff) maxDiff = v
-        }
-        // Nothing stands out from its surroundings: no sheet in view.
-        if (maxDiff < 18) return null
-
-        val t = min(ImageOps.otsu(diff), maxDiff - 1)
-        if (t < 6) return null
+    private fun brightMask(g: Gray): Gray? {
+        val t = ImageOps.otsu(g)
+        // A frame that is uniformly bright has an Otsu threshold in the noise;
+        // without a floor there is no "paper class" to find.
+        if (t < 90) return null
         val bin = Gray.of(g.w, g.h, 0)
         for (i in 0 until g.w * g.h) {
-            bin.data[i] = if ((diff.data[i].toInt() and 0xFF) > t) 255.toByte() else 0
+            bin.data[i] = if ((g.data[i].toInt() and 0xFF) > t) 255.toByte() else 0
         }
         // Close gaps left by print and handwriting, then remove specks.  Both
         // kernels are small: a large close would bridge the gap between the
         // paper and a bright object behind it.
         val closed = ImageOps.close(bin, 7)
         return ImageOps.openSquare(closed, 5)
-    }
-
-    /** Pick the largest plausible four-cornered region. */
-    private fun largestQuad(mask: Gray): Quad? {
-        val regions = Components.labelled(mask, minArea = (mask.w * mask.h * MIN_AREA_FRACTION).toInt())
-        if (regions.isEmpty()) return null
-        // Biggest first: the page dominates the frame in every photo that can be
-        // read, and a smaller bright object is never the answer.
-        for (r in regions.sortedByDescending { it.area }.take(6)) {
-            val q = approximateQuad(r, mask.w, mask.h, MAX_AREA_FRACTION) ?: continue
-            return q
-        }
-        return null
     }
 
     /**

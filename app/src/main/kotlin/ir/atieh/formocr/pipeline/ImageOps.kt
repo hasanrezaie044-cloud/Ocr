@@ -51,6 +51,53 @@ object ImageOps {
         return Gray(w, h, out)
     }
 
+    /**
+     * Resize so the width becomes [targetWidth], preserving aspect ratio.
+     *
+     * Unlike [resizeIfNeeded] (which only *grows* an image by a factor), this
+     * always produces a frame of exactly [targetWidth]: the document detector
+     * wants a fixed working width regardless of the megapixel count of the
+     * source, and it cannot express that with a growth factor.
+     */
+    fun resizeToWidth(src: Gray, targetWidth: Int): Gray {
+        val w = targetWidth.coerceAtLeast(8)
+        if (src.w == w) return src
+        val h = max(1, (src.h * (w.toDouble() / src.w)).roundToInt())
+        return cropResize(src, 0, 0, src.w, src.h, w, h)
+    }
+
+    /**
+     * Variance of the discrete Laplacian — the standard cheap focus score.
+     *
+     * A sharp page has strong second derivatives at the glyph strokes; a blurry
+     * one is flat except for the lighting gradient.  Normalised to the 0..255
+     * range of the input so the same threshold means the same thing on every
+     * capture.
+     */
+    fun laplacianVariance(gray: Gray): Double {
+        if (gray.w < 3 || gray.h < 3) return 0.0
+        var sum = 0.0
+        var sum2 = 0.0
+        var n = 0L
+        for (y in 1 until gray.h - 1) {
+            val row = y * gray.w
+            for (x in 1 until gray.w - 1) {
+                val c = gray.data[row + x].toInt() and 0xFF
+                val lap = (gray.data[row - gray.w + x].toInt() and 0xFF) +
+                    (gray.data[row + gray.w + x].toInt() and 0xFF) +
+                    (gray.data[row + x - 1].toInt() and 0xFF) +
+                    (gray.data[row + x + 1].toInt() and 0xFF) - 4 * c
+                sum += lap
+                sum2 += (lap.toLong() * lap).toDouble()
+                n++
+            }
+        }
+        if (n < 4) return 0.0
+        val mean = sum / n
+        val v = sum2 / n - mean * mean
+        return if (v > 0.0) v else 0.0
+    }
+
     /** Fast box downscale (area average), used before the grid detector runs. */
     fun downscale(src: Gray, maxDim: Int): Gray {
         val s = max(src.w, src.h)

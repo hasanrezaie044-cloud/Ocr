@@ -7,12 +7,13 @@ import android.graphics.pdf.PdfDocument
 import android.text.TextPaint
 import ir.atieh.formocr.data.Cell
 import ir.atieh.formocr.data.Record
-import ir.atieh.formocr.pipeline.Column
+import ir.atieh.formocr.pipeline.TableColumn
 import ir.atieh.formocr.pipeline.PersianText
 import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.min
 
 /**
  * Export of a scanned form to CSV, XLSX and PDF.
@@ -25,13 +26,11 @@ import java.util.Locale
  */
 object Exporter {
 
-    private fun columnsOf(cells: List<Cell>): List<Column> =
-        cells.mapNotNull { Column.fromKey(it.columnKey) }
-            .distinct()
-            .sortedBy { it.ordinal }
+    private fun columnsOf(cells: List<Cell>): List<TableColumn> =
+        TableColumn.order(cells.map { it.columnKey })
 
-    private fun headerRow(columns: List<Column>): List<String> =
-        columns.map { it.labelFa } + listOf("وضعیت", "اعتماد")
+    private fun headerRow(columns: List<TableColumn>): List<String> =
+        columns.map { it.labelFa } + listOf("وضعیت")
 
     private fun statusOf(cell: Cell): String = when {
         cell.wasCorrected -> "اصلاح‌شده"
@@ -49,15 +48,17 @@ object Exporter {
         val columns = columnsOf(cells)
         val sb = StringBuilder()
         sb.append('\uFEFF')
-        sb.append(headerRow(columns).joinToString(",") { csv(it) }).append("\r\n")
+        // leading row-number column, then the data columns, then the status
+        sb.append((listOf("ردیف") + headerRow(columns)).joinToString(",") { csv(it) }).append("\r\n")
         val byRow = cells.groupBy { it.rowIndex }.toSortedMap()
         for ((rowIdx, rowCells) in byRow) {
             val byCol = rowCells.associateBy { it.columnKey }
-            val vals = ArrayList<String>(columns.size)
+            val vals = ArrayList<String>(columns.size + 2)
             vals.add(rowIdx.toString())
             for (c in columns) vals.add(csv(byCol[c.key]?.effectiveText ?: ""))
-            val anyCell = rowCells.firstOrNull()
-            vals.add(csv(statusOf(rowCells.firstOrNull { it.uncertain } ?: anyCell!!)))
+            val flagged = rowCells.firstOrNull { it.uncertain }
+            vals.add(csv(flagged?.let { statusOf(it) }
+                ?: if (rowCells.any { it.wasCorrected }) "اصلاح‌شده" else "خودکار"))
             sb.append(vals.joinToString(",")).append("\r\n")
         }
         // metadata trailer, so the file is self-describing
@@ -85,18 +86,18 @@ object Exporter {
         columns.forEach { c ->
             widths.add(
                 when (c.kind) {
-                    ir.atieh.formocr.pipeline.ColumnKind.TEXT -> 26.0
+                    ir.atieh.formocr.pipeline.ColumnKind.TEXT -> 30.0
                     ir.atieh.formocr.pipeline.ColumnKind.DATE -> 14.0
                     else -> 13.0
                 }
             )
         }
-        widths.add(16.0)
+        widths.add(18.0)
         w.columnWidths = widths
 
         // The writer takes XlsxWriter.Cell values, not Strings; the header row is
         // plain text, so wrap each label.
-        w.addRow((listOf("ردیف") + columns.map { it.labelFa } + listOf("وضعیت"))
+        w.addHeaderRow((listOf("ردیف") + columns.map { it.labelFa } + listOf("وضعیت"))
             .map { XlsxWriter.Cell.Text(it) })
         val byRow = cells.groupBy { it.rowIndex }.toSortedMap()
         for ((rowIdx, rowCells) in byRow) {
@@ -192,18 +193,40 @@ object Exporter {
         var pageNo = 1
         var pageInfo = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNo).create())
         var canvas = pageInfo.canvas
-        var y = margin + 18f
+        var y = margin + 34f
 
         fun drawPageHeader(c: Canvas) {
-            c.drawText("فرم صورت‌حساب راننده — ${record.pageLabel ?: ""}", pageWidth - margin, margin, titlePaint)
+            // Title on one line, right-aligned; metadata on the next line.
+            // They used to overlap on horizontal 228 mm.
+            c.drawText("فرم صورت‌حساب راننده — ${record.pageLabel ?: ""}", pageWidth - margin, margin + 12f, titlePaint)
+            val meta = TextPaint(bodyPaint).apply { textSize = 9f; alpha = 200 }
             c.drawText(
                 "اسکن: ${fmt(record.capturedAt)}   مدل: ${record.modelTag ?: "-"}   " +
                     "اعتماد شبکه: ${"%.2f".format(record.gridConfidence)}",
-                pageWidth - margin, margin + 14f, bodyPaint
+                pageWidth - margin, margin + 26f, meta
             )
         }
         drawPageHeader(canvas)
         y = drawQualityWarning(canvas, cells, y, pageWidth, margin, warnPaint)
+
+        // The scanned page itself, scaled to fit under the header.  The export
+        // used to ship the numbers with no image at all; a person receiving it
+        // could not tell a mis-scanned page from a misread one.
+        val scanBitmap = record.imagePath?.let { path ->
+            try { android.graphics.BitmapFactory.decodeFile(path) } catch (e: Exception) { null }
+        }
+        if (scanBitmap != null) {
+            val maxW = (pageWidth - 2 * margin).toInt()
+            val maxH = (pageHeight * 0.22f).toInt()
+            val scale = min(maxW.toFloat() / scanBitmap.width, maxH.toFloat() / scanBitmap.height)
+            val dw = (scanBitmap.width * scale).toInt().coerceAtLeast(1)
+            val dh = (scanBitmap.height * scale).toInt().coerceAtLeast(1)
+            val scaled = android.graphics.Bitmap.createScaledBitmap(scanBitmap, dw, dh, true)
+            canvas.drawBitmap(scaled, (pageWidth - margin - dw).toFloat(), y, null)
+            y += dh + 10f
+            if (scaled !== scanBitmap) scaled.recycle()
+            scanBitmap.recycle()
+        }
 
         // print columns right-to-left, as a Persian reader expects
         fun drawHeaderRow(c: Canvas, top: Float) {
@@ -245,7 +268,7 @@ object Exporter {
                 // The warning is printed once, on page 1.  Repeating it on every
                 // continuation page would push the table down unpredictably and
                 // could push the first row off the bottom of a page.
-                y = margin + 38f
+                y = margin + 40f
                 drawHeaderRow(canvas, y)
                 y += headerH
             }
@@ -257,7 +280,9 @@ object Exporter {
                 val cell = byCol[columns[i].key]
                 val text = cell?.effectiveText ?: ""
                 val paint = if (cell?.uncertain == true && cell.wasCorrected.not()) warnPaint else bodyPaint
-                val shown = fit(text, colW[i] - 6f, paint)
+                // Latin digits in the PDF so a consuming system (or Ctrl-F) can
+                // read the numbers; Persian rendering is for the XLSX/review UI.
+                val shown = fit(PersianText.digitsToLatin(text), colW[i] - 6f, paint)
                 canvas.drawText(shown, x + colW[i] - 4f, y + 15f, paint)
             }
             canvas.drawLine(margin, y + rowH - 5f, pageWidth - margin, y + rowH - 5f, linePaint)
@@ -304,13 +329,16 @@ object Exporter {
         warnPaint: TextPaint
     ): Float {
         val problems = ArrayList<String>()
-        val expected = ir.atieh.formocr.pipeline.FormTemplate.COLUMNS.map { it.key }.toSet()
-        val present = cells.map { it.columnKey }.toSet()
-        val missing = expected - present
-        if (missing.isNotEmpty()) {
-            val labels = ir.atieh.formocr.pipeline.FormTemplate.COLUMNS
-                .filter { it.key in missing }.joinToString("، ") { it.labelFa }
-            problems.add("ستون‌های غایب: $labels")
+        val generic = cells.any { TableColumn.order(listOf(it.columnKey)).first().key.matches(Regex("c\\d+")) }
+        if (!generic) {
+            val expected = ir.atieh.formocr.pipeline.FormTemplate.COLUMNS.map { it.key }.toSet()
+            val present = cells.map { it.columnKey }.toSet()
+            val missing = expected - present
+            if (missing.isNotEmpty()) {
+                val labels = ir.atieh.formocr.pipeline.FormTemplate.COLUMNS
+                    .filter { it.key in missing }.joinToString("، ") { it.labelFa }
+                problems.add("ستون‌های غایب: $labels")
+            }
         }
         val filledRows = cells.filter { it.effectiveText.isNotBlank() }.map { it.rowIndex }.toSet()
         val dates = cells.count { it.columnKey == "date" && it.effectiveText.isNotBlank() }
@@ -335,7 +363,7 @@ object Exporter {
         return yy + 6f
     }
 
-    private fun widthsOf(columns: List<Column>): DoubleArray =
+    private fun widthsOf(columns: List<TableColumn>): DoubleArray =
         DoubleArray(columns.size) {
             when (columns[it].kind) {
                 ir.atieh.formocr.pipeline.ColumnKind.TEXT -> 3.0

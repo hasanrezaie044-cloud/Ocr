@@ -172,8 +172,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _progress.value = Progress(stage = "ذخیرهٔ نتیجه", finished = false)
 
                 val doc = outcome.document
+                // Store the rectified page as the record photograph: the cell
+                // rectangles in the database are in this frame, so the review
+                // overlay and the PDF embed line up with what the detector saw.
                 val imageFile = withContext(Dispatchers.IO) {
-                    ImageLoader.saveJpeg(appCtx, gray, "page_${System.currentTimeMillis()}.jpg")
+                    ImageLoader.saveJpeg(appCtx, outcome.page, "page_${System.currentTimeMillis()}.jpg")
                 }
                 val cells = doc.toCells()
                 val uncertain = cells.count { it.uncertain }
@@ -279,7 +282,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (q.isBlank()) dao.allRecords() else dao.search(q)
     }
 
-    suspend fun allCells(id: Long): List<Cell> = withContext(Dispatchers.IO) { dao.cellsSync(id) }
+    suspend fun allCells(id: Long): List<Cell> = withContext(Dispatchers.IO) { dao.cells(id) }
 
     companion object {
         fun todayLabel(): String =
@@ -292,6 +295,7 @@ fun FormDocument.toCells(): List<Cell> {
     val out = ArrayList<Cell>()
     for (row in rows) {
         for ((col, v) in row.fields) {
+            val rect = geometry.cells["${row.index}:${col.key}"]
             out.add(
                 Cell(
                     recordId = 0,
@@ -301,7 +305,11 @@ fun FormDocument.toCells(): List<Cell> {
                     normalizedText = v.normalized,
                     confidence = v.confidence,
                     uncertain = v.uncertain,
-                    note = v.note
+                    note = v.note,
+                    cellLeft = rect?.left?.toInt(),
+                    cellTop = rect?.top?.toInt(),
+                    cellRight = rect?.right?.toInt(),
+                    cellBottom = rect?.bottom?.toInt()
                 )
             )
         }

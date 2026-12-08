@@ -72,7 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.atieh.formocr.data.Cell
 import ir.atieh.formocr.data.Record
-import ir.atieh.formocr.pipeline.Column
+import ir.atieh.formocr.pipeline.TableColumn
 import ir.atieh.formocr.pipeline.Confidence
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.PersianText
@@ -130,9 +130,7 @@ fun ReviewScreen(
         ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri -> uri?.let { scope.launch { busy = true; onExportPdf(it); busy = false } } }
 
-    val columns = remember(cells) {
-        cells.mapNotNull { Column.fromKey(it.columnKey) }.distinct().sortedBy { it.ordinal }
-    }
+    val columns = remember(cells) { TableColumn.order(cells.map { it.columnKey }) }
     val byRow = remember(cells) { cells.groupBy { it.rowIndex }.toSortedMap() }
     val uncertainCount = cells.count { it.uncertain && !it.wasCorrected }
     val correctedCount = cells.count { it.wasCorrected }
@@ -227,7 +225,7 @@ fun ReviewScreen(
 
 @Composable
 private fun DataTable(
-    columns: List<Column>,
+    columns: List<TableColumn>,
     byRow: Map<Int, List<Cell>>,
     filterUncertain: Boolean,
     onToggleFilter: () -> Unit,
@@ -315,7 +313,7 @@ private fun DataTable(
     }
 }
 
-private fun colWidth(c: Column) = when (c.kind) {
+private fun colWidth(c: TableColumn) = when (c.kind) {
     ir.atieh.formocr.pipeline.ColumnKind.TEXT -> 132.dp
     ir.atieh.formocr.pipeline.ColumnKind.DATE -> 104.dp
     else -> 86.dp
@@ -430,7 +428,9 @@ private fun ImageCompare(
                     dstSize = androidx.compose.ui.unit.IntSize(dw.toInt(), dh.toInt()),
                     filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
                 )
-                // overlay: highlight the selected cell, outline uncertain ones
+                // overlay: highlight the selected cell, outline uncertain ones.
+                // The record photograph is the rectified page the cells were
+                // cut from, so the stored rectangles line up 1:1 (scaled).
                 highlight?.let { drawCellOverlay(it, ox, oy, sc) }
             }
         }
@@ -438,7 +438,13 @@ private fun ImageCompare(
             when (mode) {
                 ScanMode.ORIGINAL -> "تصویر اصلی، بدون هیچ پردازش. خواندن ارقام همیشه از همین تصویر انجام شده است."
                 ScanMode.SMART -> "اسکن هوشمند: سایه و تاریکی پس‌زمینه برداشته شده، حس نوشته‌ها دست‌نخورده است."
-                ScanMode.MAGIC -> "اسکن جادویی: افزون بر اسکن هوشمند، لبه‌ها برای دیدن روی صفحه کمی تیز شده‌اند."
+                ScanMode.MAGIC_COLOR -> "اسکن جادویی: افزون بر اسکن هوشمند، لبه‌ها برای دیدن روی صفحه کمی تیز شده‌اند."
+                ScanMode.GRAYSCALE -> "خاکستری خالص، بدون هیچ پردازش افزوده."
+                ScanMode.HIGH_CONTRAST -> "کنتراست بالا با سایهٔ برداشته‌شده؛ برای خواندن روی صفحه، نه برای موتور."
+                ScanMode.BLACK_WHITE -> "سیاه و سفید تطبیقی؛ حاشیهٔ نوشته‌ها تیز می‌شود."
+                ScanMode.DOCUMENT -> "بهبود کامل سند: سفیدسازی پس‌زمینه و تیز کردن لبه‌ها."
+                ScanMode.CUSTOM -> "تنظیمات سفارشی شما."
+                ScanMode.AUTO -> "انتخاب خودکار بر اساس وضوح و نور تصویر."
             },
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -451,7 +457,7 @@ private fun ImageCompare(
                     label = {
                         Text(
                             "r${PersianText.toPersianDigits(c.rowIndex.toString())} " +
-                                "${Column.fromKey(c.columnKey)?.labelFa ?: c.columnKey}: " +
+                                "${TableColumn.fromKey(c.columnKey).labelFa}: " +
                                 (c.effectiveText.ifBlank { "—" })
                         )
                     },
@@ -467,15 +473,17 @@ private fun ImageCompare(
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCellOverlay(
     cell: Cell, ox: Float, oy: Float, sc: Float
 ) {
-    // cells are stored without geometry in this view; derive a coarse box
-    // from the row index and the column's ordinal position so the reviewer
-    // still gets a locator box.
-    val rowH = 18f * sc
-    val top = oy + rowH * (cell.rowIndex - 1)
+    // Cells created before geometry was stored (v2 records) carry null rects.
+    // Drawing a guessed box would be a lie the reviewer cannot detect, so the
+    // old fabricated rectangle is gone; no rect, no overlay.
+    val l = cell.cellLeft ?: return
+    val t = cell.cellTop ?: return
+    val r = cell.cellRight ?: return
+    val b = cell.cellBottom ?: return
     drawRect(
         color = Color(0xFFFFC400),
-        topLeft = Offset(ox, top),
-        size = Size(60f * sc * 4, rowH),
+        topLeft = Offset(ox + l * sc, oy + t * sc),
+        size = Size((r - l) * sc, (b - t) * sc),
         style = Stroke(width = 4f)
     )
 }
@@ -536,12 +544,12 @@ private fun StatRow(label: String, value: Int, color: Color = Color.Unspecified)
 @Composable
 private fun EditDialog(cell: Cell, onDismiss: () -> Unit, onSave: (String?) -> Unit) {
     var text by remember { mutableStateOf(cell.effectiveText) }
-    val isNumeric = Column.fromKey(cell.columnKey)?.kind !=
+    val isNumeric = TableColumn.fromKey(cell.columnKey).kind !=
         ir.atieh.formocr.pipeline.ColumnKind.TEXT
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text("اصلاح ${Column.fromKey(cell.columnKey)?.labelFa ?: cell.columnKey} — ردیف ${PersianText.toPersianDigits(cell.rowIndex.toString())}")
+            Text("اصلاح ${TableColumn.fromKey(cell.columnKey).labelFa} — ردیف ${PersianText.toPersianDigits(cell.rowIndex.toString())}")
         },
         text = {
             Column {

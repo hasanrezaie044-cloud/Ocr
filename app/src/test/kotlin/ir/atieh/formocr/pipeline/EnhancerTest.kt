@@ -9,7 +9,7 @@ import org.junit.Test
 /**
  * The three scan modes.
  *
- * The property that actually matters here is not that MAGIC looks nicer; it is
+ * The property that actually matters here is not that the colour magic mode looks nicer; it is
  * that the enhancement can never change a reading.  These tests pin the two
  * halves of that:
  *
@@ -46,7 +46,7 @@ class EnhancerTest {
     fun `original is the only mode allowed to feed OCR`() {
         assertTrue(ScanMode.ORIGINAL.isOcrSafe)
         assertFalse(ScanMode.SMART.isOcrSafe)
-        assertFalse(ScanMode.MAGIC.isOcrSafe)
+        assertFalse(ScanMode.MAGIC_COLOR.isOcrSafe)
     }
 
     @Test
@@ -59,7 +59,7 @@ class EnhancerTest {
     @Test
     fun `smart and magic preserve the page size`() {
         val g = page()
-        for (mode in listOf(ScanMode.SMART, ScanMode.MAGIC)) {
+        for (mode in listOf(ScanMode.SMART, ScanMode.MAGIC_COLOR)) {
             val out = Enhancer.present(g, mode)
             assertEquals(g.w, out.w)
             assertEquals(g.h, out.h)
@@ -73,7 +73,7 @@ class EnhancerTest {
         // means contrast was invented.  Both would silently change what the
         // recognisers see.
         val g = page()
-        for (mode in listOf(ScanMode.SMART, ScanMode.MAGIC)) {
+        for (mode in listOf(ScanMode.SMART, ScanMode.MAGIC_COLOR)) {
             val out = Enhancer.present(g, mode)
             val verdict = Enhancer.checkForOcr(g, out)
             assertTrue(
@@ -123,7 +123,7 @@ class EnhancerTest {
             return s.toDouble() / img.data.size
         }
         val smart = Enhancer.present(g, ScanMode.SMART)
-        val magic = Enhancer.present(g, ScanMode.MAGIC)
+        val magic = Enhancer.present(g, ScanMode.MAGIC_COLOR)
         assertTrue(mean(magic) >= mean(smart) - 2.0)
     }
 

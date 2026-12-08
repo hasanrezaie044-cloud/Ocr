@@ -169,7 +169,7 @@ private fun BackupButtons(app: FormOcrApp) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     val dao = app.database.formDao()
                     val recs = dao.allRecords()
-                    val map = recs.associate { it.id to dao.cellsSync(it.id) }
+                    val map = recs.associate { it.id to dao.cells(it.id) }
                     ctx.contentResolver.openOutputStream(uri)?.use { out ->
                         ir.atieh.formocr.data.Backup.write(recs, map, out)
                     }

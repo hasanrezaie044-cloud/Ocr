@@ -25,7 +25,16 @@ object CellPreparer {
      *         the cell holds no usable ink.
      */
     fun toModelInput(cell: Gray): FloatArray? {
-        val d = inkMap(cell)
+        val d0 = inkMap(cell)
+        var dMax = 0f
+        for (v in d0) if (v > dMax) dMax = v
+        if (dMax <= 1f) return null
+        // Zero *rulings* before the bounding box, mirroring
+        // tools/training/evaluate.py (_strip_border_rules): horizontal runs
+        // only in the outer 16 % of the cell, vertical runs only in the outer
+        // 8 %.  Measured: serial 71.8 % -> 77.5 %, overall 77.4 % -> 78.5 %.
+        // Interior ink — including strokes that touch a ruling — is untouched.
+        val d = stripBorderRules(d0, cell.w, cell.h)
         var maxV = 0f
         for (v in d) if (v > maxV) maxV = v
         if (maxV <= 1f) return null
@@ -144,6 +153,152 @@ object CellPreparer {
             }
         }
         return out
+    }
+
+    /**
+     * Zero *rulings* in the ink map, keeping handwritten ink intact.
+     *
+     * Two narrow bands are considered rulings:
+     *  * horizontal runs >= 45 % of the width, only within the outer 16 % of
+     *    the cell height (the printed top/bottom rules);
+     *  * vertical runs >= 72 % of the cell height, only within the outer 8 %
+     *    of the width (the printed side rules).
+     * Anything in the interior is handwriting and never counts as a ruling.
+     */
+    fun stripBorderRules(d: FloatArray, w: Int, h: Int): FloatArray {
+        val out = d.copyOf()
+        var maxV = 0f
+        for (v in d) if (v > maxV) maxV = v
+        if (maxV <= 1f) return out
+        val thr = max(14f, 0.28f * maxV)
+        for (y in 0 until h) {
+            if (y < 0.16f * h || y > 0.84f * h) {
+                val minRun = (0.45f * w).toInt()
+                var x = 0
+                while (x < w) {
+                    if (d[y * w + x] >= thr) {
+                        var j = x
+                        while (j < w && d[y * w + j] >= thr) j++
+                        if (j - x >= minRun) {
+                            for (k in x until j) out[y * w + k] = 0f
+                        }
+                        x = j
+                    } else x++
+                }
+            }
+        }
+        for (x in 0 until w) {
+            if (x < 0.08f * w || x > 0.92f * w) {
+                val minRun = (0.72f * h).toInt()
+                var y = 0
+                while (y < h) {
+                    if (d[y * w + x] >= thr) {
+                        var j = y
+                        while (j < h && d[j * w + x] >= thr) j++
+                        if (j - y >= minRun) {
+                            for (k in y until j) out[k * w + x] = 0f
+                        }
+                        y = j
+                    } else y++
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * Rule stripper for the blank-cell verdict.
+     *
+     * Different constants from [stripBorderRules] on purpose: the verdict has
+     * to ignore a ruler that crosses the cell, so it also drops mid-cell
+     * horizontal runs of >= 55 % width, and vertical runs of >= 50 % height
+     * near the sides.
+     */
+    private fun stripForVerdict(d: FloatArray, w: Int, h: Int): FloatArray {
+        val out = d.copyOf()
+        var maxV = 0f
+        for (v in d) if (v > maxV) maxV = v
+        if (maxV <= 1f) return out
+        val thr = max(14f, 0.28f * maxV)
+        for (y in 0 until h) {
+            val nearEdge = y < 0.24f * h || y > 0.76f * h
+            val minRun = ((if (nearEdge) 0.28f else 0.55f) * w).toInt()
+            var x = 0
+            while (x < w) {
+                if (d[y * w + x] >= thr) {
+                    var j = x
+                    while (j < w && d[y * w + j] >= thr) j++
+                    if (j - x >= minRun) for (k in x until j) out[y * w + k] = 0f
+                    x = j
+                } else x++
+            }
+        }
+        for (x in 0 until w) {
+            if (x < 0.20f * w || x > 0.80f * w) {
+                val minRun = (0.50f * h).toInt()
+                var y = 0
+                while (y < h) {
+                    if (d[y * w + x] >= thr) {
+                        var j = y
+                        while (j < h && d[j * w + x] >= thr) j++
+                        if (j - y >= minRun) for (k in y until j) out[k * w + x] = 0f
+                        y = j
+                    } else y++
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * True when the cell holds meaningful handwritten ink.
+     *
+     * The form prints a right-aligned placeholder *dot* in every numeric cell.
+     * A clerk leaves a blank cell untouched (dot only) and writes to the left
+     * of it; feeding the dot to the digit network makes it emit "۰", which is
+     * how blank cells were being read as zero.  This verdict is deliberately
+     * computed independently of [toModelInput]: cleaning pixels for the network
+     * and deciding whether there is anything to recognise are different jobs.
+     *
+     * Components that are obviously rule residue (<= 11 % of cell height and at
+     * least twice as wide as tall) or the placeholder dot itself (small,
+     * squarish, <= 1.2 % of cell area) are ignored; anything else is
+     * meaningful.  Validated on the reference scans: 351/369 blank cells
+     * rejected, 322/331 filled cells retained (see docs/EVALUATION.md).
+     */
+    fun hasMeaningfulInk(cell: Gray): Boolean {
+        val w = cell.w
+        val h = cell.h
+        val d = inkMap(cell)
+        var maxV = 0f
+        for (v in d) if (v > maxV) maxV = v
+        if (maxV <= 1f) return false
+        val stripped = stripForVerdict(d, w, h)
+        var sMax = 0f
+        for (v in stripped) if (v > sMax) sMax = v
+        if (sMax <= 1f) return false
+        val thr = max(10f, 0.28f * sMax)
+        val mask = Gray.of(w, h, 0)
+        val trimY = (0.06f * h).toInt()
+        val trimX = (0.04f * w).toInt()
+        for (y in trimY until h - trimY) {
+            for (x in trimX until w - trimX) {
+                if (stripped[y * w + x] >= thr) mask[x, y] = 255
+            }
+        }
+        if (ImageOps.inkBounds(mask) == null) return false
+        val regions = Components.labelled(mask, minArea = 3)
+        for (r in regions) {
+            val rw = (r.maxX - r.minX + 1).toFloat()
+            val rh = (r.maxY - r.minY + 1).toFloat()
+            val chf = rh / h
+            val cwf = rw / w
+            val af = r.area.toFloat() / (w * h)
+            if (chf <= 0.11f && rw >= 2.0f * rh) continue      // rule residue
+            if (chf <= 0.30f && cwf <= 0.13f && af <= 0.012f) continue // placeholder dot
+            return true
+        }
+        return false
     }
 
     /**

@@ -77,7 +77,7 @@ class FormGridDetector(
     /** Detected geometry, in the plane of the image that was passed in. */
     data class Grid(
         val columnBounds: IntArray,       // size = visibleColumns + 1
-        val columns: List<Column>,
+        val columns: List<TableColumn>,
         val rowTops: IntArray,            // size = rows + 1
         val tableTop: Int,
         val tableBottom: Int,
@@ -196,26 +196,21 @@ class FormGridDetector(
         }
         val bodyTops = kept.map { hRows[it] }
         val rows = bodyTops.size - 1
-        // The form has 28-42 data rows, depending on the month.  A lattice far
-        // outside that range is not a short table, it is a *failed* detection:
-        // a page tilted by a degree or two starts dropping rules, and the
-        // survivor set still forms a perfectly regular ladder.  Accepting it
-        // produces a grid whose pitch (and therefore scale, and therefore every
-        // column boundary) is wrong, so every cell is cut across real rows and
-        // the document is filled with confident garbage.  Refusing is the
-        // honest outcome: the caller reports "grid not found" and the user is
-        // asked for a straighter photo, instead of being handed wrong numbers.
+        // The form has 28-42 data rows, depending on the month, but the table
+        // engine is deliberately not specialised to it: any ruled table with
+        // 5..200 rows is accepted.  A lattice with fewer than five rungs is a
+        // *failed* detection, not a short table.
         if (rows < 5) {
             AppLog.add("تشخیص جدول: نردبان فقط $rows ردیف (حداقل ۵)")
+            return null
+        }
+        if (rows > 200) {
+            AppLog.add("تشخیص جدول: نردبان $rows ردیف؛ جدول‌ها تا ۲۰۰ ردیف پشتیبانی می‌شوند")
             return null
         }
         val yTop = bodyTops.first().first
         val yBottom = bodyTops.last().first
         val pitch = (yBottom - yTop).toDouble() / rows
-        if (rows !in 20..60) {
-            AppLog.add("تشخیص جدول: $rows ردیف بیرون از محدودهٔ فرم (۲۰..۶۰)؛ pitch=${"%.1f".format(pitch)}")
-            return null
-        }
 
         // ---- vertical rules ---------------------------------------------
         val vMask = ImageOps.openVertical(ink, max(20, (yBottom - yTop) / 26))
@@ -290,73 +285,113 @@ class FormGridDetector(
                 if (best == null || cand.betterThan(best!!)) best = cand
             }
         }
-        val chosen = best ?: return null
-        val pred = chosen.pred
-        val firstCol = chosen.first
-        AppLog.add(
-            "تشخیص جدول: لنگر=${chosen.anchorDesc} تطابق=${chosen.hits}/${pred.size} " +
-                "داخل‌صفحه=${chosen.onPage}"
-        )
-
-        // snap each predicted rule to the nearest real one, else keep the prediction
-        val bounds = IntArray(pred.size) { k ->
-            val x = pred[k]
-            // vRules are integer pixel columns; the prediction is a Double.
-            val near = vRules.filter { abs(it - x) <= tol }
-            if (near.isEmpty()) x.roundToInt()
-            else near.minByOrNull { abs(it - x) }!!
-        }
-        for (k in 1 until bounds.size) {
-            if (bounds[k] <= bounds[k - 1] + 3) bounds[k] = bounds[k - 1] + 3
-        }
-
-        // ---- which columns are actually inside the page ------------------
-        val visibleIdx = bounds.indices.filter { bounds[it] in 0..gray.w }
-        if (visibleIdx.size < 2) return null
-        // `bounds[k]` is the image x of *template boundary* k, so `visibleIdx`
-        // holds template boundary indices, not column indices.  Column i spans
-        // boundaries i and i+1, which means a run of boundaries
-        // visibleIdx.first()..visibleIdx.last() describes the columns
-        //      visibleIdx.first() .. visibleIdx.last()-1
+        // ---- is the work-form template a match at all? -------------------
         //
-        // This previously used `firstCol` (the template index sitting at the
-        // *anchor*) as the first column.  On a full page whose anchor is
-        // boundary 7 that produced subList(7, 11) -- four columns from an
-        // eleven-column table, with every field after the seventh mislabelled
-        // and the first seven silently dropped.  That is the "38 ردیف x 9 ستون"
-        // in the report, and the reason the exported PDF had values in the
-        // wrong columns: the grid was internally consistent, so nothing
-        // downstream could notice it was describing the wrong part of the form.
-        val firstRule = visibleIdx.first()
-        val lastRule = visibleIdx.last()
-        val cols = FormTemplate.columnsForWindow(firstRule, lastRule - firstRule)
-        if (cols.isEmpty()) return null
-        val cut = bounds.slice(visibleIdx.first()..visibleIdx.last()).toIntArray()
+        // The template is a *prior*, not a requirement: when the page really is
+        // the work form most predicted boundaries land on real rules.  When it
+        // does not — a generic ruled table, a different form, a badly cropped
+        // page — forcing the template produces exactly the column-shift bug this
+        // detector is otherwise famous for, so we fall back to a generic grid
+        // built straight from the measured vertical rules instead.
+        val templateUsable = best != null && best!!.hits >= max(4, (FormTemplate.CUMULATIVE.size + 1) / 2)
+        if (templateUsable && best != null) {
+            val pred = best.pred
+            AppLog.add(
+                "تشخیص جدول: لنگر=${best.anchorDesc} تطابق=${best.hits}/${pred.size} " +
+                    "داخل‌صفحه=${best.onPage}"
+            )
 
-        val confidence = ((chosen.first.toFloat() / pred.size) * 0.7f +
-            min(1f, vRules.size / 10f) * 0.3f).coerceIn(0f, 1f)
+            // snap each predicted rule to the nearest real one, else keep the prediction
+            val bounds = IntArray(pred.size) { k ->
+                val x = pred[k]
+                // vRules are integer pixel columns; the prediction is a Double.
+                val near = vRules.filter { abs(it - x) <= tol }
+                if (near.isEmpty()) x.roundToInt()
+                else near.minByOrNull { abs(it - x) }!!
+            }
+            for (k in 1 until bounds.size) {
+                if (bounds[k] <= bounds[k - 1] + 3) bounds[k] = bounds[k - 1] + 3
+            }
 
-        // ---- per-rule slope: where the rule sits at the left/right of the table
-        val rowTopsArr = bodyTops.map { it.first }.toIntArray()
-        val centre = (cut.first() + cut.last()) / 2f
-        val slopes = FloatArray(rowTopsArr.size) { i ->
-            ruleSlope(hMask, rowTopsArr[i], cut.first(), cut.last(), centre, gray.h)
+            // ---- which columns are actually inside the page ------------------
+            val visibleIdx = bounds.indices.filter { bounds[it] in 0..gray.w }
+            if (visibleIdx.size < 2) return null
+            // `bounds[k]` is the image x of *template boundary* k, so
+            // `visibleIdx` holds template boundary indices, not column indices.
+            // Column i spans boundaries i and i+1.
+            val firstRule = visibleIdx.first()
+            val lastRule = visibleIdx.last()
+            val cols = FormTemplate.columnsForWindow(firstRule, lastRule - firstRule)
+                .map { TableColumn.of(it) }
+            if (cols.isEmpty()) return null
+            val cut = bounds.slice(visibleIdx.first()..visibleIdx.last()).toIntArray()
+
+            val confidence = ((best.hits.toFloat() / pred.size) * 0.7f +
+                min(1f, vRules.size / 10f) * 0.3f).coerceIn(0f, 1f)
+
+            val rowTopsArr = bodyTops.map { it.first }.toIntArray()
+            val centre = (cut.first() + cut.last()) / 2f
+            val slopes = FloatArray(rowTopsArr.size) { i ->
+                ruleSlope(hMask, rowTopsArr[i], cut.first(), cut.last(), centre, gray.h)
+            }
+
+            return Grid(
+                columnBounds = cut,
+                columns = cols,
+                rowTops = rowTopsArr,
+                rowSlopes = slopes,
+                centreX = centre,
+                tableTop = yTop,
+                tableBottom = yBottom,
+                tableLeft = cut.first(),
+                tableRight = cut.last(),
+                scale = scale,
+                pitch = pitch,
+                ruleHits = best.hits,
+                firstVisibleColumn = firstRule,
+                confidence = confidence
+            )
         }
 
+        // ---- generic ruled table (1..20 columns) -------------------------
+        //
+        // No template: the detected vertical rules are the column boundaries
+        // themselves.  This is what lets the app OCR a *different* printed or
+        // hand-ruled table instead of insisting it is the work form.
+        if (vRules.size < 2) {
+            AppLog.add("تشخیص جدول: نه قالب تطبیق کرد و نه خط عمودی کافی بود (${vRules.size})")
+            return null
+        }
+        if (vRules.size - 1 > 20) {
+            AppLog.add("تشخیص جدول: ${vRules.size - 1} ستون — بیش از ۲۰ ستون؛ رد شد")
+            return null
+        }
+        AppLog.add(
+            "تشخیص جدول: قالب تطبیق نکرد؛ استفاده از ${vRules.size - 1} ستون ژنریک " +
+                "(خطوط عمودی اندازه‌گیری‌شده)"
+        )
+        val gCut = vRules.toIntArray()
+        val gCols = (0 until vRules.size - 1).map { TableColumn.generic(it) }
+        val rowTopsArr = bodyTops.map { it.first }.toIntArray()
+        val centre = (gCut.first() + gCut.last()) / 2f
+        val slopes = FloatArray(rowTopsArr.size) { i ->
+            ruleSlope(hMask, rowTopsArr[i], gCut.first(), gCut.last(), centre, gray.h)
+        }
+        val confidence = (min(1f, vRules.size / 12f) * 0.8f + 0.2f).coerceIn(0f, 1f)
         return Grid(
-            columnBounds = cut,
-            columns = cols,
+            columnBounds = gCut,
+            columns = gCols,
             rowTops = rowTopsArr,
             rowSlopes = slopes,
             centreX = centre,
             tableTop = yTop,
             tableBottom = yBottom,
-            tableLeft = cut.first(),
-            tableRight = cut.last(),
+            tableLeft = gCut.first(),
+            tableRight = gCut.last(),
             scale = scale,
             pitch = pitch,
-            ruleHits = chosen.first,
-            firstVisibleColumn = firstRule,
+            ruleHits = best?.hits ?: 0,
+            firstVisibleColumn = 0,
             confidence = confidence
         )
     }

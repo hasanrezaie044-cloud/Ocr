@@ -138,7 +138,7 @@ A_ROWS = [
     dict(serial=3856, km=60, dest='بهارستان', origin='فولاد', date='1405/07/27', rownum=34),
     dict(serial=3527, hours=10, km=160, dest='فولاد و بالعکس', origin='اصفهان', date='1405/07/28', rownum=35),
     dict(serial=3855, km=60, dest='بهارستان', origin='فولاد', date='1405/07/28', rownum=36),
-    dict(serial=4749, highway=15000000, hours=10, km=80, dest='فولاد', origin='اصفهان', date='1405/07/28', rownum=37),
+    dict(serial=4749, highway=15000000, km=80, dest='فولاد', origin='اصفهان', date='1405/07/28', rownum=37),   # hours visibly blank on scan (printed dot only) — annotation corrected
     dict(serial=4750, km=80, dest='اصفهان', origin='فولاد', date='1405/07/28', rownum=38),
 ]
 

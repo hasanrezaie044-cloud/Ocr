@@ -44,6 +44,70 @@ enum class Column(val key: String, val labelFa: String, val kind: ColumnKind) {
 
 enum class ColumnKind { INTEGER, AMOUNT, TEXT, DATE }
 
+/**
+ * A column in a table the engine has detected, in page order.
+ *
+ * The work form's printed columns are known constants ([Column]); a generic
+ * table has no names, so it gets positional ones ([generic]).  Everything
+ * downstream of the detector works on this type rather than on the enum so the
+ * same code path handles the fixed form and an arbitrary ruled table.
+ */
+data class TableColumn(
+    val key: String,
+    val labelFa: String,
+    val kind: ColumnKind
+) {
+    val isNumeric: Boolean get() = kind == ColumnKind.INTEGER || kind == ColumnKind.AMOUNT
+
+    companion object {
+        fun of(c: Column): TableColumn = TableColumn(c.key, c.labelFa, c.kind)
+
+        /** Positional label for a generic table column: ستون ۱ ... */
+        fun generic(zeroBasedIndex: Int): TableColumn =
+            TableColumn(
+                "c" + zeroBasedIndex,
+                "ستون " + PersianText.toPersianDigits((zeroBasedIndex + 1).toString()),
+                ColumnKind.TEXT
+            )
+
+        private fun genericIndex(key: String): Int? {
+            if (key.length < 2 || key[0] != 'c') return null
+            return key.substring(1).toIntOrNull()
+        }
+
+        /**
+         * Resolve a stored key back to a column.  Known keys map back to the
+         * work-form constants; "cN" keys to positional generic columns; anything
+         * else is surfaced verbatim as an untyped text column so older exports
+         * remain readable.
+         */
+        fun fromKey(key: String): TableColumn {
+            Column.fromKey(key)?.let { return of(it) }
+            val i = genericIndex(key)
+            if (i != null) return generic(i)
+            return TableColumn(key, key, ColumnKind.TEXT)
+        }
+
+        /** Stable display order for export; falls back to key for unknowns. */
+        fun order(keys: Collection<String>): List<TableColumn> {
+            val known = ArrayList<TableColumn>()
+            val generic = ArrayList<TableColumn>()
+            val other = ArrayList<TableColumn>()
+            for (k in keys.distinct()) {
+                val col = Column.fromKey(k)
+                when {
+                    col != null -> known.add(of(col))
+                    genericIndex(k) != null -> generic.add(fromKey(k))
+                    else -> other.add(TableColumn(k, k, ColumnKind.TEXT))
+                }
+            }
+            known.sortBy { col -> Column.LTR.indexOfFirst { it.key == col.key } }
+            generic.sortBy { genericIndex(it.key) ?: Int.MAX_VALUE }
+            return known + generic + other
+        }
+    }
+}
+
 /** Confidence bands the UI uses to decide how to colour a cell. */
 enum class Confidence(val threshold: Float, val labelFa: String) {
     HIGH(0.80f, "مطمئن"),
@@ -71,7 +135,7 @@ enum class Confidence(val threshold: Float, val labelFa: String) {
  * score derived from the pre-processing diagnostics.
  */
 data class FieldValue(
-    val column: Column,
+    val column: TableColumn,
     val row: Int,
     val raw: String,
     val normalized: String,
@@ -97,13 +161,14 @@ data class FieldValue(
 /** A fully extracted row of the form. */
 data class FormRow(
     val index: Int,
-    val fields: Map<Column, FieldValue>
+    val fields: Map<TableColumn, FieldValue>
 ) {
-    operator fun get(c: Column): FieldValue? = fields[c]
+    operator fun get(c: Column): FieldValue? = fields[TableColumn.of(c)]
+    operator fun get(c: TableColumn): FieldValue? = fields[c]
     val uncertainCount: Int get() = fields.values.count { it.uncertain }
 
     /** Alias used by the pipeline when building rows. */
-    val values: Map<Column, FieldValue> get() = fields
+    val values: Map<TableColumn, FieldValue> get() = fields
 }
 
 /** The header block (company, driver, car, month, page numbers). */
@@ -148,10 +213,14 @@ data class FormGeometry(
     val tableTop: Int,
     val tableBottom: Int,
     val columnBounds: List<Int>,      // size = columns + 1
-    val columns: List<Column>,
+    val columns: List<TableColumn>,
     val rowTops: List<Int>,           // size = rows + 1
-    /** Per-cell rectangles for the reviewer overlay, in extraction order. */
-    val cells: List<CellRect> = emptyList()
+    /**
+     * Per-cell rectangles for the reviewer overlay, keyed
+     * `"rowIndex:columnKey"`.  Empty for documents produced before this was
+     * recorded; consumers must tolerate a miss.
+     */
+    val cells: Map<String, CellRect> = emptyMap()
 ) {
     fun columnAt(x: Int): Int =
         columnBounds.indexOfLast { it <= x }.coerceIn(0, columns.size - 1)

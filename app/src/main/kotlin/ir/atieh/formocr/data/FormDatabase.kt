@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Record::class, Cell::class],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class FormDatabase : RoomDatabase() {
@@ -32,6 +32,20 @@ abstract class FormDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v2 -> v3 stores each cell's rectangle on the page image so the
+         * review UI can draw a real locator box.  Old rows keep null rects and
+         * simply show no overlay rather than a fabricated one.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cells ADD COLUMN cellLeft INTEGER")
+                db.execSQL("ALTER TABLE cells ADD COLUMN cellTop INTEGER")
+                db.execSQL("ALTER TABLE cells ADD COLUMN cellRight INTEGER")
+                db.execSQL("ALTER TABLE cells ADD COLUMN cellBottom INTEGER")
+            }
+        }
+
         @Volatile
         private var INSTANCE: FormDatabase? = null
 
@@ -42,7 +56,7 @@ abstract class FormDatabase : RoomDatabase() {
                     FormDatabase::class.java,
                     NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     // No destructive fallback: silently dropping a user's
                     // scanned forms because of a schema change is unacceptable.
                     .build()

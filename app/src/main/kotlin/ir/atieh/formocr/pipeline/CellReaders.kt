@@ -18,13 +18,6 @@ class NumericReader(private val recognizer: DigitRecognizer) {
     /** Below this the reading is discarded entirely. */
     private val rejectBelow = 0.40f
 
-    /**
-     * A blank cell is a legitimate value on this form, but only when the cell
-     * really is empty.  [CellPreparer.inkFraction] is measured against the
-     * background so a shadow does not read as ink.
-     */
-    private val blankInkFraction = 0.004
-
     data class Result(
         val value: FieldValue?,
         val blank: Boolean,
@@ -45,9 +38,8 @@ class NumericReader(private val recognizer: DigitRecognizer) {
         return reading.text
     }
 
-    fun read(cell: Gray, column: Column, row: Int): Result {
-        val ink = CellPreparer.inkFraction(cell)
-        if (ink < blankInkFraction) {
+    fun read(cell: Gray, column: TableColumn, row: Int): Result {
+        if (!CellPreparer.hasMeaningfulInk(cell)) {
             return Result(value = null, blank = true, note = "empty cell")
         }
         if (!recognizer.available) {
@@ -134,14 +126,16 @@ class TextReader(private val engine: TextEngine?) {
 
     data class Result(val value: FieldValue?, val blank: Boolean, val note: String? = null)
 
-    fun read(cell: Gray, column: Column, row: Int, vocabulary: List<String>): Result {
-        val ink = CellPreparer.inkFraction(cell)
-        if (ink < 0.004) return Result(null, blank = true)
+    fun read(cell: Gray, column: TableColumn, row: Int, vocabulary: List<String>): Result {
+        if (!CellPreparer.hasMeaningfulInk(cell)) return Result(null, blank = true)
         val eng = engine
         val raw: String? = if (eng != null) {
-            // upscale small cells: Tesseract wants roughly 30 px cap height
+            // upscale small cells: Tesseract wants roughly 30 px cap height;
+            // and binarise first — Tesseract's LSTM engine reads a clean
+            // two-level image far better than a grey one with a shadow.
             val factor = (40.0 / maxOf(8, cell.h)).coerceIn(1.0, 4.0)
-            val big = ImageOps.resizeIfNeeded(cell, factor)
+            val bin = ImageOps.binariseCell(cell)
+            val big = ImageOps.resizeIfNeeded(bin, factor)
             val padded = ImageOps.padWhite(big, 24)
             eng.readLine(padded)
         } else null
@@ -210,8 +204,8 @@ class DateReader(private val engine: TextEngine?) {
 
     data class Result(val value: FieldValue?, val note: String? = null)
 
-    fun read(cell: Gray, column: Column, row: Int): Result {
-        if (CellPreparer.inkFraction(cell) < 0.004) {
+    fun read(cell: Gray, column: TableColumn, row: Int): Result {
+        if (!CellPreparer.hasMeaningfulInk(cell)) {
             return Result(null, "empty cell")
         }
         val eng = engine ?: return Result(
@@ -223,10 +217,12 @@ class DateReader(private val engine: TextEngine?) {
             "no text engine"
         )
 
-        // Same upscale as the text reader: Tesseract wants roughly 30 px cap
-        // height, and a date cell is small on a 1700 px page.
+        // Same upscale and binarise as the text reader: Tesseract wants
+        // roughly 30 px cap height, and reads a clean two-level image better
+        // than a grey one with a shadow.
         val factor = (40.0 / maxOf(8, cell.h)).coerceIn(1.0, 4.0)
-        val big = ImageOps.resizeIfNeeded(cell, factor)
+        val bin = ImageOps.binariseCell(cell)
+        val big = ImageOps.resizeIfNeeded(bin, factor)
         val padded = ImageOps.padWhite(big, 24)
         val raw = eng.readLine(padded)?.trim().orEmpty()
         if (raw.isEmpty()) {
@@ -257,10 +253,11 @@ class DateReader(private val engine: TextEngine?) {
         val y = digits.substring(0, 4).toInt()
         val mo = digits.substring(4, 6).toInt()
         val d = digits.substring(6, 8).toInt()
-        // A Jalali year on these forms is 14xx; the check is deliberately wide
-        // enough to survive a misread decade but narrow enough to reject a
-        // total misread (e.g. a kilometre value landing in this column).
-        if (y !in 1400..1410 || mo !in 1..12 || d !in 1..31) {
+        // A Jalali year is 13xx–14xx on any form printed this century; the
+        // check is deliberately wide enough to survive a misread decade but
+        // narrow enough to reject a total misread (e.g. a kilometre value
+        // landing in this column).
+        if (y !in 1300..1450 || mo !in 1..12 || d !in 1..31) {
             return Result(
                 FieldValue(
                     column = column, row = row, raw = raw, normalized = "",

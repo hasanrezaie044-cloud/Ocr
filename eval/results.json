@@ -1,15 +1,15 @@
 {
  "model": "app/src/main/assets/models/digits_crnn.onnx",
  "dataset": "four supplied reference scans (C and D are the same page)",
- "numeric_cells": 332,
- "numeric_exact": 0.7741,
- "digit_exact": 0.8704,
+ "numeric_cells": 331,
+ "numeric_exact": 0.7855,
+ "digit_exact": 0.8701,
  "per_column": {
   "serial": {
    "n": 71,
-   "correct": 51,
-   "exact": 0.7183,
-   "digit_accuracy": 0.8696
+   "correct": 55,
+   "exact": 0.7746,
+   "digit_accuracy": 0.8804
   },
   "km": {
    "n": 104,
@@ -19,19 +19,19 @@
   },
   "rownum": {
    "n": 104,
-   "correct": 57,
-   "exact": 0.5481,
-   "digit_accuracy": 0.6464
+   "correct": 56,
+   "exact": 0.5385,
+   "digit_accuracy": 0.6298
   },
   "highway": {
    "n": 7,
-   "correct": 2,
-   "exact": 0.2857,
+   "correct": 3,
+   "exact": 0.4286,
    "digit_accuracy": 0.8393
   },
   "hours": {
-   "n": 46,
-   "correct": 46,
+   "n": 45,
+   "correct": 45,
    "exact": 1.0,
    "digit_accuracy": 1.0
   }

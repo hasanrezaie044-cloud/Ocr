@@ -55,6 +55,11 @@ class ShareReceiverActivity : ComponentActivity() {
             i.action == Intent.ACTION_SEND_MULTIPLE ->
                 @Suppress("DEPRECATION")
                 i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.firstOrNull()
+            // A scanned form is often shared as a PDF (the manifest declares
+            // the filter; dropping it here silently discarded the file).
+            i.action == Intent.ACTION_SEND && i.type == "application/pdf" ->
+                @Suppress("DEPRECATION")
+                i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
             else -> null
         }
     }

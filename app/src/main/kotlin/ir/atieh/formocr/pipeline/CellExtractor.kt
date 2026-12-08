@@ -27,7 +27,7 @@ object CellExtractor {
     private const val INSET_X = 0.02
     private const val INSET_Y = 0.10
 
-    data class Cell(val column: Column, val row: Int, val rect: CellRect, val image: Gray)
+    data class Cell(val column: TableColumn, val row: Int, val rect: CellRect, val image: Gray)
 
     /**
      * @param rowTops   y coordinate of each horizontal rule, top to bottom,

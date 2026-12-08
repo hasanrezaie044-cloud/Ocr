@@ -2,9 +2,12 @@ name: Android CI
 
 # Builds the app, runs the unit tests, and publishes a Release APK.
 #
-# The APK is signed only when signing secrets are configured; otherwise an
-# unsigned Release APK is produced and the run explains that fact.  No secret is
-# ever echoed, and no secret is required for the build to succeed.
+# The release APK is signed with the real release key when the RELEASE_*
+# signing secrets are configured; otherwise it falls back to the standard debug
+# keystore (same trick as the sideload build) so Android can still install it.
+# No secret is ever echoed, and no secret is required for the build to succeed.
+# apksigner verifies the APK either way, and the summary states which key
+# signed it.
 
 on:
   push:
@@ -265,8 +268,8 @@ jobs:
             echo "RELEASE_KEYSTORE_PATH=$RUNNER_TEMP/signing/release.jks" >> "$GITHUB_ENV"
             echo "SIGNED=true" >> "$GITHUB_ENV"
           else
-            echo "::notice::No signing secrets configured - building an UNSIGNED release APK."
-            echo "SIGNED=false" >> "$GITHUB_ENV"
+            echo "::notice::No signing secrets configured - the release APK will be signed with the DEBUG keystore fallback."
+            echo "SIGNED=debug-fallback" >> "$GITHUB_ENV"
           fi
           ./gradlew --no-daemon --stacktrace assembleRelease 2>&1 | tee -a build-test.log
 
@@ -292,15 +295,18 @@ jobs:
           fi
           echo "APK verified: valid zip, OCR assets present, no INTERNET permission."
           echo "Signing: $SIGNED"
-          if "$BADTOOLS/apksigner" verify --print-certs "$APK" > /tmp/release-certs.txt 2>&1; then
-            echo "Signature verified:"; cat /tmp/release-certs.txt
-          else
-            if [ "$SIGNED" = "true" ]; then
-              echo "::error::signing secrets were provided but the APK is not signed"
-              exit 1
-            fi
-            echo "::warning::release APK is UNSIGNED and cannot be installed."
-            echo "::warning::download the app-debug-apk artifact instead; it is signed."
+          # Mandatory, not advisory: the release build now falls back to the
+          # debug keystore, so an apksigner failure means either a broken
+          # signing config or a sabotaged package — both are build failures.
+          if ! "$BADTOOLS/apksigner" verify --print-certs "$APK" > /tmp/release-certs.txt 2>&1; then
+            echo "::error::release APK signature does not verify (signing mode: $SIGNED)"
+            cat /tmp/release-certs.txt || true
+            exit 1
+          fi
+          echo "Signature verified (signing mode: $SIGNED):"
+          cat /tmp/release-certs.txt
+          if [ "$SIGNED" = "debug-fallback" ]; then
+            echo "::notice::release APK signed with the DEBUG keystore fallback; configure the RELEASE_* secrets for a distribution key."
           fi
 
       - name: Commit the build log if the build failed
@@ -350,11 +356,9 @@ jobs:
             echo "### Android CI"
             echo ""
             echo "- Unit tests: passed"
-            echo "- Release APK: built"
-            echo "- Signing: $SIGNED"
+            echo "- Release APK: built and apksigner-verified (signing: $SIGNED)"
             if [ "$SIGNED" != "true" ]; then
-              echo "- Installable build: **app-debug-apk** (signed with the debug key)"
-              echo "- The release APK needs signing secrets before Android will install it"
+              echo "- Signed with the **debug keystore fallback**; configure the RELEASE_* secrets for a distribution key."
             fi
             echo "- Offline guarantee: APK has no INTERNET permission"
           } >> "$GITHUB_STEP_SUMMARY"

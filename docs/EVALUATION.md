@@ -21,6 +21,32 @@ This prints the per-column table and writes `eval/results.json` with the same
 numbers. It deliberately does **not** import `torch`: the evaluation must run in
 a bare CI image, and it must measure the shipped ONNX rather than a checkpoint.
 
+## Blank-cell gating (the placeholder dot)
+
+Every numeric cell carries a pre-printed right-aligned placeholder dot, and
+feeding it to the digit network reads "۰".  The gatekeeper in
+`tools/training/gatekeeper.py` (`hasMeaningfulInk` in `CellPreparer.kt`)
+decides whether a cell holds handwritten ink.  Measured on forms A, C and D
+(372 numeric cells total; see `python tools/training/gatekeeper.py`):
+
+| variant | blank rejected | filled kept | notes |
+|---|---|---|---|
+| v1 (committed) | 351/369 (95.1 %) | 322/331 (97.3 %) | dot rule unrestricted; what ships |
+| v2 (v1 + edge-sliver skip) | 369/369 (100 %) | 320/331 (96.7 %) | 11 false negatives, mostly `rownum` cells |
+| v2' (dot-cx ≥ 0.60 + edge-sliver skip) | 332/369 (90.0 %) | 329/331 (99.4 %) | 2 false negatives (C r32 `rownum`, D r14 `rownum`) |
+
+Decision: **v1 stays the committed operating point.**  The acceptance bar for
+the reference forms is "no confident garbage" — a spurious high-confidence
+"۰" in an empty cell is worse than a cell the reviewer must glance at.
+v1 minimises spurious readings (18) while losing 9 handwritten cells; v2
+loses 11 (mostly `rownum`, whose strokes look like fragments), and v2' trades
+18 extra spurious readings for 7 fewer losses.  The residual risk of an empty
+cell being read as "۰" is mitigated downstream by the CRNN's own confidence:
+a dot-only cell rarely reaches it because `hasMeaningfulInk` returns false.
+
+`evaluate.py` (`_strip_border_rules`) stays in force for the CRNN path:
+numeric exact match **78.5 % (260/331)**.
+
 ## The modules
 
 | file | role |
