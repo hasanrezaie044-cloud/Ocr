@@ -108,6 +108,45 @@ jobs:
           set -o pipefail
           ./gradlew --no-daemon --stacktrace testDebugUnitTest 2>&1 | tee build-test.log
 
+      - name: Assemble Debug APK
+        # The release APK is unsigned unless signing secrets are configured, and
+        # Android refuses to install an unsigned package.  That is what "it says
+        # it is unsigned" means when someone tries to sideload it.
+        #
+        # The debug variant is signed automatically with the standard debug key,
+        # so this is the build to hand to anyone who wants the app on a phone.
+        # It installs alongside a release build because the id ends in ".debug".
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --stacktrace assembleDebug 2>&1 | tee -a build-test.log
+
+      - name: Verify the debug APK is signed
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
+          test -n "$APK" || { echo "::error::no debug APK produced"; exit 1; }
+          echo "APK: $APK"
+          ls -la "$APK"
+          unzip -l "$APK" > /dev/null || { echo "::error::debug APK is not a valid zip"; exit 1; }
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          # A sideloadable APK must be signed: apksigner exits 0 only when the
+          # signatures actually verify.
+          "$BT/apksigner" verify --print-certs "$APK" > /tmp/debug-certs.txt \
+            || { echo "::error::debug APK signature does not verify"; exit 1; }
+          cat /tmp/debug-certs.txt
+          unzip -l "$APK" | grep -q 'assets/models/digits_crnn.onnx' || {
+            echo "::error::digit model missing from debug APK"; exit 1; }
+          unzip -l "$APK" | grep -q 'assets/tessdata/fas.traineddata' || {
+            echo "::error::traineddata missing from debug APK"; exit 1; }
+          echo "Debug APK verified: signed, valid zip, OCR assets present."
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
       - name: Upload unit test report
         if: always()
         uses: actions/upload-artifact@v4
@@ -161,9 +200,16 @@ jobs:
           fi
           echo "APK verified: valid zip, OCR assets present, no INTERNET permission."
           echo "Signing: $SIGNED"
-          "$BADTOOLS/apksigner" verify --print-certs "$APK" > /dev/null 2>&1 \
-            && echo "Signature verified." \
-            || echo "APK is unsigned (expected when no signing secrets are set)."
+          if "$BADTOOLS/apksigner" verify --print-certs "$APK" > /tmp/release-certs.txt 2>&1; then
+            echo "Signature verified:"; cat /tmp/release-certs.txt
+          else
+            if [ "$SIGNED" = "true" ]; then
+              echo "::error::signing secrets were provided but the APK is not signed"
+              exit 1
+            fi
+            echo "::warning::release APK is UNSIGNED and cannot be installed."
+            echo "::warning::download the app-debug-apk artifact instead; it is signed."
+          fi
 
       - name: Upload build log
         # Uploaded even when the build fails, so a failure can be diagnosed
@@ -190,6 +236,10 @@ jobs:
             echo "- Unit tests: passed"
             echo "- Release APK: built"
             echo "- Signing: $SIGNED"
+            if [ "$SIGNED" != "true" ]; then
+              echo "- Installable build: **app-debug-apk** (signed with the debug key)"
+              echo "- The release APK needs signing secrets before Android will install it"
+            fi
             echo "- Offline guarantee: APK has no INTERNET permission"
           } >> "$GITHUB_STEP_SUMMARY"
 
