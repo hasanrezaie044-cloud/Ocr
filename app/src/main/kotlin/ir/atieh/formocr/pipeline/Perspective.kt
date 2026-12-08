@@ -40,6 +40,14 @@ object Perspective {
     const val TARGET_LONG_EDGE = 1700
 
     /**
+     * White margin added around the rectified page, as a fraction of its long
+     * edge.  See the comment at the point of use: without it the detected
+     * outline sits on the output border and the outermost printed rule becomes
+     * undetectable.
+     */
+    private const val MARGIN_FRACTION = 0.010
+
+    /**
      * Rectify [src] so the region inside [quad] becomes an upright rectangle.
      *
      * @param quad four corners in TL, TR, BR, BL order, in [src] coordinates
@@ -64,6 +72,24 @@ object Perspective {
         if (outW < 120) outW = 120
         if (outH < 120) outH = 120
 
+        // ---- margin ---------------------------------------------------------
+        //
+        // Mapping the quad to exactly the page rectangle cuts the detector's
+        // outline to the edge of the output.  The detected corners are the
+        // *outer* boundary of the paper, so on a form whose printed frame runs
+        // close to the paper edge the outermost rule ends up on the very last
+        // pixel column, and the grid detector then has to find a vertical rule
+        // inside its own image border -- which it cannot, because the border is
+        // all it sees.  A small white margin moves the frame back inside the
+        // image where it can be measured.
+        //
+        // Expressed as a fraction of the long edge rather than a pixel count so
+        // it scales with the page: 1 % is ~17 px at the working width, enough to
+        // host a rule and its stroke, small enough that nothing printed is lost.
+        val margin = (max(outW, outH) * MARGIN_FRACTION).roundToInt().coerceAtLeast(3)
+        outW += 2 * margin
+        outH += 2 * margin
+
         // If the capture came in landscape, present it upright.  The detector
         // reads rows as horizontal rules; a sideways page has its rules running
         // vertically and every profile is meaningless.
@@ -77,11 +103,18 @@ object Perspective {
         // the way out, which is expressed here by permuting the source
         // correspondence rather than rotating afterwards -- one resample instead
         // of two.
+        // The quad lands inset by `margin`, so everything inside the detected
+        // outline is kept and a small border is added around it.  The warp
+        // therefore never crops the outer printed border.
+        val mx0 = margin.toDouble()
+        val my0 = margin.toDouble()
+        val mx1 = (outW - margin).toDouble()
+        val my1 = (outH - margin).toDouble()
         val dst = doubleArrayOf(
-            0.0, 0.0,
-            outW.toDouble(), 0.0,
-            outW.toDouble(), outH.toDouble(),
-            0.0, outH.toDouble()
+            mx0, my0,
+            mx1, my0,
+            mx1, my1,
+            mx0, my1
         )
         val srcPts = if (!landscape) {
             doubleArrayOf(

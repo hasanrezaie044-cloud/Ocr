@@ -278,6 +278,36 @@ object ImageOps {
     }
 
     /** Global Otsu threshold; used for already-clean cell crops. */
+    /**
+     * Otsu over an externally built 256-bin histogram.
+     *
+     * The document stage needs a threshold on a *gradient magnitude* array,
+     * which is not a [Gray] and cannot be passed to [otsu].  Sharing the
+     * algorithm rather than re-deriving it keeps the two thresholds behaving
+     * the same way.
+     */
+    fun otsuHistogram(hist: IntArray, total: Int): Int {
+        if (total <= 0) return 128
+        var sum = 0.0
+        for (i in 0..255) sum += i.toDouble() * hist[i]
+        var sumB = 0.0
+        var wB = 0
+        var best = 0.0
+        var thr = 128
+        for (i in 0..255) {
+            wB += hist[i]
+            if (wB == 0) continue
+            val wF = total - wB
+            if (wF == 0) break
+            sumB += i.toDouble() * hist[i]
+            val mB = sumB / wB
+            val mF = (sum - sumB) / wF
+            val between = wB.toDouble() * wF * (mB - mF) * (mB - mF)
+            if (between > best) { best = between; thr = i }
+        }
+        return thr
+    }
+
     fun otsu(gray: Gray): Int {
         val hist = IntArray(256)
         for (b in gray.data) hist[b.toInt() and 0xFF]++
@@ -598,5 +628,157 @@ object ImageOps {
             out.data[i] = (if (v < t) 0 else 255).toByte()
         }
         return out
+    }
+
+    // ---------------------------------------------------------- quad geometry
+    //
+    // Small primitives used by the document stage.  They live here rather than
+    // in DocumentDetector because the grid detector needs the same measurements
+    // on a *table* rather than a page, and because doing them twice is how two
+    // stages end up disagreeing about where an edge is.
+
+    /** Signed area of a 4-point polygon, doubled.  Sign says the winding. */
+    fun quadArea2(x: FloatArray, y: FloatArray): Double {
+        var a = 0.0
+        for (i in 0 until 4) {
+            val j = (i + 1) % 4
+            a += x[i].toDouble() * y[j] - x[j].toDouble() * y[i]
+        }
+        return a
+    }
+
+    fun quadArea(x: FloatArray, y: FloatArray): Double = kotlin.math.abs(quadArea2(x, y)) / 2.0
+
+    /**
+     * Re-order four points into image-space TL, TR, BR, BL.
+     *
+     * Sorted by angle about the centroid, which stays correct when the quad is
+     * rolled by more than a few degrees.  Comparing x+y and x-y instead looks
+     * simpler and is wrong: past roughly 45 degrees two corners swap, and a
+     * perspective warp driven by swapped corners folds the page through itself.
+     */
+    fun orderQuad(x: FloatArray, y: FloatArray): Pair<FloatArray, FloatArray> {
+        var cx = 0.0; var cy = 0.0
+        for (i in 0 until 4) { cx += x[i]; cy += y[i] }
+        cx /= 4.0; cy /= 4.0
+        val idx = (0 until 4).sortedBy {
+            kotlin.math.atan2(y[it] - cy, x[it] - cx)
+        }
+        // atan2 starts near -pi (left of centre); roll so the most top-left
+        // corner comes first, where "most top-left" means smallest x+y.
+        var start = 0
+        var best = Double.MAX_VALUE
+        for (k in 0 until 4) {
+            val i = idx[k]
+            val s = x[i].toDouble() + y[i].toDouble()
+            if (s < best) { best = s; start = k }
+        }
+        val ox = FloatArray(4) { x[idx[(start + it) % 4]] }
+        val oy = FloatArray(4) { y[idx[(start + it) % 4]] }
+        return ox to oy
+    }
+
+    /**
+     * Is the quad in cyclic order, i.e. does it wind consistently?
+     *
+     * Cross products of consecutive edges must share one sign.  A bow-tie
+     * satisfies "four distinct corners" and fails this, which is the check that
+     * matters -- an ordered-by-angle quad always passes, so a failure here means
+     * the points did not come from a real outline.
+     */
+    fun isConvexQuad(x: FloatArray, y: FloatArray, minEdge: Double = 8.0): Boolean {
+        var sign = 0
+        for (i in 0 until 4) {
+            val j = (i + 1) % 4
+            val k = (i + 2) % 4
+            val cross = (x[j] - x[i]) * (y[k] - y[j]) - (y[j] - y[i]) * (x[k] - x[j])
+            val s = when { cross > 1e-6 -> 1; cross < -1e-6 -> -1; else -> 0 }
+            if (s != 0) {
+                if (sign == 0) sign = s else if (s != sign) return false
+            }
+        }
+        if (sign == 0) return false
+        for (i in 0 until 4) {
+            val j = (i + 1) % 4
+            val d = kotlin.math.hypot((x[j] - x[i]).toDouble(), (y[j] - y[i]).toDouble())
+            if (d < minEdge) return false
+        }
+        return true
+    }
+
+    /** Corner angles in degrees; a sheet has four near-right angles in a photo. */
+    fun quadCornerAngles(x: FloatArray, y: FloatArray): DoubleArray = DoubleArray(4) { i ->
+        val a = (i + 3) % 4
+        val b = (i + 1) % 4
+        val v1x = (x[a] - x[i]).toDouble(); val v1y = (y[a] - y[i]).toDouble()
+        val v2x = (x[b] - x[i]).toDouble(); val v2y = (y[b] - y[i]).toDouble()
+        val d1 = kotlin.math.hypot(v1x, v1y); val d2 = kotlin.math.hypot(v2x, v2y)
+        if (d1 < 1e-6 || d2 < 1e-6) return@DoubleArray 0.0
+        val c = ((v1x * v2x + v1y * v2y) / (d1 * d2)).coerceIn(-1.0, 1.0)
+        Math.toDegrees(kotlin.math.acos(c))
+    }
+
+    /**
+     * Fill every border-connected background pixel of [mask] with 0, leaving
+     * only regions fully enclosed by foreground set.
+     *
+     * This is stage 2's version of "the sheet fills the frame".  Stage 1 looks
+     * for a bright region against a darker background and correctly declines
+     * when there is no background -- a gallery scan.  But a *camera* photo whose
+     * page is cropped by the frame is exactly the same measurement: bright
+     * region touching all four edges.  Distinguishing them is the whole point of
+     * this pass -- after it, a page touching the border has no hole and yields
+     * nothing, while a page with any margin left becomes a closed hole.  The
+     * caller uses "did this change anything" as the signal for which case it is.
+     */
+    fun keepEnclosed(mask: Gray): Gray {
+        val w = mask.w
+        val h = mask.h
+        val inv = Gray.of(w, h, 0)
+        for (i in 0 until w * h) inv.data[i] = if (mask.data[i].toInt() != 0) 0 else 255.toByte()
+        // Flood the background from the border by scanning repeatedly; a queue
+        // would be faster but this runs on a <=480 px mask and the extra passes
+        // are cheaper than the allocation.
+        val queue = IntArray(w * h)
+        var head = 0
+        var tail = 0
+        for (x in 0 until w) {
+            if (inv[x, 0].toInt() != 0) { inv[x, 0] = 0; queue[tail++] = x }
+            if (inv[x, h - 1].toInt() != 0) { inv[x, h - 1] = 0; queue[tail++] = (h - 1) * w + x }
+        }
+        for (y in 0 until h) {
+            if (inv[0, y].toInt() != 0) { inv[0, y] = 0; queue[tail++] = y * w }
+            if (inv[w - 1, y].toInt() != 0) { inv[w - 1, y] = 0; queue[tail++] = y * w + w - 1 }
+        }
+        while (head < tail) {
+            val i = queue[head++]
+            val x = i % w
+            val y = i / w
+            if (x > 0) { val j = i - 1; if (inv.data[j].toInt() != 0) { inv.data[j] = 0; queue[tail++] = j } }
+            if (x < w - 1) { val j = i + 1; if (inv.data[j].toInt() != 0) { inv.data[j] = 0; queue[tail++] = j } }
+            if (y > 0) { val j = i - w; if (inv.data[j].toInt() != 0) { inv.data[j] = 0; queue[tail++] = j } }
+            if (y < h - 1) { val j = i + w; if (inv.data[j].toInt() != 0) { inv.data[j] = 0; queue[tail++] = j } }
+        }
+        return inv
+    }
+
+    /**
+     * Bounding box of the set pixels, as `{x0, y0, x1, y1}`, or null when empty.
+     */
+    fun inkBounds(bin: Gray): IntArray? {
+        var x0 = bin.w; var y0 = bin.h; var x1 = -1; var y1 = -1
+        for (y in 0 until bin.h) {
+            val row = y * bin.w
+            for (x in 0 until bin.w) {
+                if (bin.data[row + x].toInt() != 0) {
+                    if (x < x0) x0 = x
+                    if (x > x1) x1 = x
+                    if (y < y0) y0 = y
+                    if (y > y1) y1 = y
+                }
+            }
+        }
+        if (x1 < 0) return null
+        return intArrayOf(x0, y0, x1, y1)
     }
 }

@@ -34,6 +34,8 @@ fun FormOcrNavHost(
     val openCells by vm.openCells.collectAsStateWithLifecycle()
     val openRecord by vm.openRecord.collectAsStateWithLifecycle()
     val openImage by vm.openImage.collectAsStateWithLifecycle()
+    val displayImage by vm.displayImage.collectAsStateWithLifecycle()
+    val scanMode by vm.scanMode.collectAsStateWithLifecycle()
     // Exporting writes to a content:// Uri through the ContentResolver, so it
     // needs a Context -- and it is suspend, because the write is IO.  The
     // handlers below are click callbacks, which are not coroutines, so they
@@ -90,6 +92,9 @@ fun FormOcrNavHost(
                 record = openRecord,
                 cells = openCells,
                 image = openImage,
+                display = displayImage,
+                mode = scanMode,
+                onMode = { vm.setScanMode(it) },
                 onCorrect = { cell, v -> vm.correct(cell, v) },
                 onBack = {
                     vm.closeDocument()

@@ -9,7 +9,9 @@ import ir.atieh.formocr.data.Record
 import ir.atieh.formocr.pipeline.FormDocument
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageLoader
+import ir.atieh.formocr.pipeline.Enhancer
 import ir.atieh.formocr.pipeline.OcrEngine
+import ir.atieh.formocr.pipeline.ScanMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -66,6 +68,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _openImage = MutableStateFlow<Gray?>(null)
     val openImage: StateFlow<Gray?> = _openImage.asStateFlow()
+
+    /**
+     * The mode the review screen is showing.
+     *
+     * Presentation only.  Changing it re-renders the page and never re-runs OCR,
+     * because the reading was taken from the original -- see [ScanMode] and
+     * [Enhancer].  Switching modes therefore cannot change a single number in
+     * the document, which is the property that makes the feature safe to offer.
+     */
+    private val _scanMode = MutableStateFlow(ScanMode.SMART)
+    val scanMode: StateFlow<ScanMode> = _scanMode.asStateFlow()
+
+    /** Presentation image for [scanMode]; computed off the main thread. */
+    private val _displayImage = MutableStateFlow<Gray?>(null)
+    val displayImage: StateFlow<Gray?> = _displayImage.asStateFlow()
+
+    private var displayMode: ScanMode? = null
+
+    fun setScanMode(mode: ScanMode) {
+        if (_scanMode.value == mode) return
+        _scanMode.value = mode
+        renderDisplay()
+    }
+
+    /**
+     * Recompute the presentation image if the mode changed.
+     *
+     * Result is cached against [displayMode] so that tapping between tabs does
+     * not re-run the background division over a 1700 px page each time.
+     */
+    private suspend fun renderDisplay() {
+        val src = _openImage.value ?: return
+        val mode = _scanMode.value
+        if (displayMode == mode) return
+        val rendered = withContext(Dispatchers.Default) {
+            val t0 = System.currentTimeMillis()
+            val out = Enhancer.present(src, mode)
+            // The enhancement is checked against the original before it is ever
+            // trusted, and the verdict is logged rather than swallowed: if a
+            // future change makes MAGIC destructive, the log will say so.
+            val verdict = Enhancer.checkForOcr(src, out)
+            ir.atieh.formocr.pipeline.AppLog.add(
+                "نمایش: ${mode.labelFa} در ${System.currentTimeMillis() - t0}ms " +
+                    "(ایمن برای OCR=${if (verdict.safe) "بله" else "خیر"}، ${verdict.reason})"
+            )
+            out
+        }
+        displayMode = mode
+        _displayImage.value = rendered
+    }
 
     /**
      * Runs OCR on a picture and stores the result.
@@ -167,6 +219,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     java.io.File(java.io.File(appCtx.filesDir, "pages"), path)
                 )?.gray
             }
+            displayMode = null
+            _displayImage.value = _openImage.value
+            renderDisplay()
         }
     }
 
@@ -175,6 +230,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _openRecord.value = null
         _openCells.value = emptyList()
         _openImage.value = null
+        _displayImage.value = null
+        displayMode = null
     }
 
     /** Persist a human correction.  The OCR [Cell.rawText] is untouched. */

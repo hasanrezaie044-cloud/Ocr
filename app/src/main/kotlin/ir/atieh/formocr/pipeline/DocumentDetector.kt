@@ -88,6 +88,31 @@ object DocumentDetector {
     private const val MIN_QUAD_AREA = 0.70f
 
     /**
+     * Brightness step required across the quad boundary, as a fraction of the
+     * brighter side, before stage 2 will call it a sheet.
+     *
+     * Measured: gallery scans (a printed block inside a page) 0.01-0.12,
+     * photographs of a sheet on a desk 0.41-0.73.  Set in the middle of that
+     * gap rather than at either edge.
+     */
+    private const val MIN_BRIGHTNESS_STEP = 0.22
+
+    /** Share of the outline that must sit on real gradient. */
+    private const val MIN_EDGE_SUPPORT = 0.55
+
+    /**
+     * Upside bound for a stage-2 quad.
+     *
+     * Deliberately looser than stage 1's [MAX_AREA_FRACTION].  That value exists
+     * to stop stage 1 returning the whole frame, which it can do because "bright
+     * region" and "bright frame" are the same measurement.  Stage 2 does not
+     * have that failure mode: the brightness step already rejects a frame-filling
+     * scan, so a page that genuinely covers 80-90 % of the picture is still a
+     * page, and refusing it would send the desk into the grid detector again.
+     */
+    private const val MAX_AREA_FRACTION_EDGE = 0.95f
+
+    /**
      * The result of a document search.
      *
      * Corners are ordered top-left, top-right, bottom-right, bottom-left *in the
@@ -129,18 +154,284 @@ object DocumentDetector {
      * @return the paper's four corners in [gray]'s coordinates, or null when
      *   there is no distinct sheet (already-cropped scan, or no paper in view)
      */
-    fun find(gray: Gray): Quad? {
-        if (gray.w < 80 || gray.h < 80) return null
+    fun find(gray: Gray): Quad? = locate(gray).quad
+
+    /** Why the last search ended the way it did, for the event log. */
+    data class Result(val quad: Quad?, val reason: String)
+
+    /**
+     * Two independent searches, tried in order.
+     *
+     * The previous single-stage detector had exactly one idea: a bright region
+     * against a darker background.  That is right for a sheet of paper lying on
+     * a desk and it is the reason gallery scans work.  But it has no answer for
+     * a *camera* photo in which the user filled the frame with the form -- page
+     * cropped by all four edges, no background visible at all -- and in that
+     * case it returned null and the whole frame, desk included, went into the
+     * grid detector.  Measured on such a photo the row coverage that the grid
+     * detector sees falls from 0.88 (page only) to 0.48 (page + desk) and the
+     * number of horizontal rules from 55 to 9.  That is the device report
+     * "فقط ۳ خط افقی ... پوشش بیشینه=۰٫۴۰" almost exactly: not a bad photo,
+     * but a *page that was never cut out of it*.
+     *
+     * The second stage therefore looks for a closed step edge instead of a
+     * brightness difference, which works when the page bleeds off the frame
+     * because the desk is still visible on at least one side.  It is validated
+     * by a brightness step across the boundary: outside a real sheet is a desk
+     * or a table, i.e. a different surface, while outside a printed block inside
+     * a scan is more of the same paper.  Measured: scans give a step of
+     * 0.01-0.12, photographs 0.41-0.73, so the two are not close.
+     */
+    fun locate(gray: Gray): Result {
+        if (gray.w < 80 || gray.h < 80) return Result(null, "فریم کوچک‌تر از حد")
         // resizeIfNeeded takes a growth factor, not a target width, and returns
         // the source unchanged when the factor is <= 1.
         val factor = WORK_WIDTH.toDouble() / gray.w
         val small = if (factor < 1.0) ImageOps.resizeIfNeeded(gray, factor) else gray
-        if (small.w < 60 || small.h < 60) return null
+        if (small.w < 60 || small.h < 60) return Result(null, "فریم کوچک‌تر از حد")
 
-        val mask = paperMask(small) ?: return null
-        val quad = largestQuad(mask) ?: return null
         val inv = gray.w.toFloat() / small.w.toFloat()
-        return quad.scaled(inv)
+
+        // ---- stage 1: bright region on a darker background ----------------
+        val mask = paperMask(small)
+        if (mask != null) {
+            val quad = largestQuad(mask)
+            if (quad != null) {
+                return Result(quad.scaled(inv), "برگه: روشنایی (تباین با پس‌زمینه)")
+            }
+            return Result(null, "برگه: ناحیهٔ روشن پیدا شد ولی چهارگوشهٔ معتبر نبود")
+        }
+
+        // ---- stage 2: closed step edge ------------------------------------
+        val edge = edgeMask(small)
+            ?: return Result(null, "برگه: نه ناحیهٔ روشن، نه لبهٔ قوی")
+        val candidates = quadsOf(edge, small.w, small.h, 0.10f, MAX_AREA_FRACTION_EDGE)
+        if (candidates.isEmpty()) {
+            return Result(null, "برگه: لبه پیدا شد ولی چهارگوشهٔ معتبر نبود")
+        }
+        // Try biggest first and take the first that passes both checks.  In a
+        // photograph the page is usually the largest closed loop; when the desk
+        // itself is bounded by something (a table edge, a shadow) the page is
+        // the next candidate down, and the brightness step is what tells them
+        // apart -- the table has the desk on both sides of its outline.
+        val reasons = ArrayList<String>()
+        for (q in candidates) {
+            if (!edgeSupport(small, q, small.w, small.h)) {
+                reasons.add("پشتیبانی لبه کم")
+                continue
+            }
+            if (!hasBrightnessStep(small, q)) {
+                reasons.add("بدون تفاوت روشنایی")
+                continue
+            }
+            return Result(
+                q.scaled(inv),
+                "برگه: لبهٔ گام (مرز روشنایی=${"%.2f".format(lastStep)})"
+            )
+        }
+        return Result(null, "برگه: ${candidates.size} کاندید لبه رد شد (${reasons.joinToString("، ")})")
+    }
+
+    /**
+     * True when the brightness just outside [q] differs markedly from inside.
+     *
+     * This is the test that separates two situations that look identical to
+     * every geometric check:
+     *
+     *  * a sheet of paper on a desk -- outside is a *different surface*, and
+     *    it is darker;
+     *  * a ruled block printed inside a scanned page -- outside is more of the
+     *    same paper, at the same brightness.
+     *
+     * Without it, stage 2 stitches a rectangle around the printing on a gallery
+     * scan and rectifies the page against its own table, which would break
+     * every gallery import.  Measured on the reference set: scans give a step
+     * of 0.01-0.12, photographs 0.41-0.73.  The threshold sits in the gap.
+     */
+    private fun hasBrightnessStep(gray: Gray, q: Quad): Boolean {
+        val w = gray.w
+        val h = gray.h
+        // Quads arrive ordered TL,TR,BR,BL in image coordinates, i.e. clockwise
+        // on screen (y grows downward), so (dy, -dx) points outwards on every
+        // edge.  Sampling "outside" therefore needs no winding analysis.
+        val depth = 6
+        var inSum = 0.0
+        var outSum = 0.0
+        var inN = 0
+        var outN = 0
+        for (edge in 0 until 4) {
+            val a = edge
+            val b = (edge + 1) % 4
+            val dx = (q.x[b] - q.x[a]).toDouble()
+            val dy = (q.y[b] - q.y[a]).toDouble()
+            val len = kotlin.math.hypot(dx, dy).coerceAtLeast(1e-6)
+            val nx = (dy / len).toFloat()
+            val ny = (-dx / len).toFloat()
+            for (k in 0..48) {
+                val t = k / 48f
+                val x = q.x[a] + (q.x[b] - q.x[a]) * t
+                val y = q.y[a] + (q.y[b] - q.y[a]) * t
+                for (d in 1..depth) {
+                    val ox = (x + nx * d).toInt()
+                    val oy = (y + ny * d).toInt()
+                    if (ox in 0 until w && oy in 0 until h) {
+                        outSum += gray[ox, oy].toInt() and 0xFF
+                        outN++
+                    }
+                    val ix = (x - nx * d).toInt()
+                    val iy = (y - ny * d).toInt()
+                    if (ix in 0 until w && iy in 0 until h) {
+                        inSum += gray[ix, iy].toInt() and 0xFF
+                        inN++
+                    }
+                }
+            }
+        }
+        // A quad hanging off the frame has fewer samples on the outside; with
+        // too few of them the comparison is noise, and a picture whose page
+        // fills the frame is exactly where that happens.  No verdict means no
+        // rectification, which is the safe answer.
+        if (inN < 200 || outN < 200) return false
+        val inner = inSum / inN
+        if (inner < 1.0) return false
+        val outer = outSum / outN
+        val step = (inner - outer) / inner
+        lastStep = step
+        return step >= MIN_BRIGHTNESS_STEP
+    }
+
+    /** Last measured brightness step, for the diagnostics line. */
+    @Volatile
+    var lastStep: Double = 0.0
+        private set
+
+    /**
+     * Mask of strong step edges, closed into loops.
+     *
+     * A gradient rather than a brightness threshold, because the failure this
+     * exists for is a page whose *edges* are visible while its *brightness* is
+     * not distinguishable from the desk under it (dim light, grey paper, a
+     * shadow across both).  Both Sobel passes, then Otsu on the magnitude,
+     * then a close wide enough to join a dashed edge where the pen crossed it
+     * and narrow enough not to merge the table's own lines.
+     */
+    private fun edgeMask(g: Gray): Gray? {
+        val w = g.w
+        val h = g.h
+        val sm = ImageOps.boxBlur(g, 1)
+        val mag = DoubleArray(w * h)
+        var maxMagnitude = 0.0
+        for (y in 1 until h - 1) {
+            for (x in 1 until w - 1) {
+                val gx = (sm[x + 1, y - 1].toInt() + 2 * sm[x + 1, y].toInt() + sm[x + 1, y + 1].toInt()) -
+                    (sm[x - 1, y - 1].toInt() + 2 * sm[x - 1, y].toInt() + sm[x - 1, y + 1].toInt())
+                val gy = (sm[x - 1, y + 1].toInt() + 2 * sm[x, y + 1].toInt() + sm[x + 1, y + 1].toInt()) -
+                    (sm[x - 1, y - 1].toInt() + 2 * sm[x, y - 1].toInt() + sm[x + 1, y - 1].toInt())
+                val m = kotlin.math.hypot(gx.toDouble(), gy.toDouble())
+                mag[y * w + x] = m
+                if (m > maxMagnitude) maxMagnitude = m
+            }
+        }
+        if (maxMagnitude < 30.0) return null
+
+        // Otsu on the gradient magnitude, but never below a fixed share of the
+        // peak: a nearly empty frame has a flat histogram and Otsu then splits
+        // noise, producing a mask over the whole picture.
+        val hist = IntArray(256)
+        for (i in 0 until w * h) {
+            val v = mag[i].toInt().coerceIn(0, 255)
+            hist[v]++
+        }
+        val otsuT = ImageOps.otsuHistogram(hist, w * h)
+        val threshold = max(otsuT.toDouble(), 0.12 * maxMagnitude)
+        val bin = Gray.of(w, h, 0)
+        for (i in 0 until w * h) {
+            bin.data[i] = if (mag[i] > threshold) 255.toByte() else 0
+        }
+        return ImageOps.openSquare(ImageOps.close(bin, 9), 3)
+    }
+
+    /**
+     * Every plausible quad in [mask], biggest first.
+     *
+     * Stage 1 wants only the best one; stage 2 wants them all, because the
+     * largest closed edge loop in a photograph is often the table (a strong
+     * inner rectangle) rather than the page, and the page is the next one down.
+     * The brightness-step test is what tells them apart, so it has to be given
+     * something to choose between.
+     */
+    private fun quadsOf(mask: Gray, w: Int, h: Int, minArea: Float, maxArea: Float): List<Quad> {
+        val regions = Components.labelled(mask, minArea = (w * h * minArea).toInt())
+        if (regions.isEmpty()) return emptyList()
+        val found = ArrayList<Pair<Int, Quad>>()
+        for (r in regions.sortedByDescending { it.area }.take(6)) {
+            val q = approximateQuad(r, w, h, maxArea) ?: continue
+            val a = ImageOps.quadArea(q.x, q.y)
+            // Three sides on the frame means the outline *is* the frame.
+            var edgesOnBorder = 0
+            for (i in 0 until 4) {
+                val on = (kotlin.math.abs(q.x[i]) < 3f && kotlin.math.abs(q.y[i]) < 3f) ||
+                    (kotlin.math.abs(q.x[i] - (w - 1)) < 3f && kotlin.math.abs(q.y[i] - (h - 1)) < 3f)
+                if (on) edgesOnBorder++
+            }
+            if (edgesOnBorder >= 3) continue
+            // Corner angles: a photographed sheet has four near-right angles.
+            val angles = ImageOps.quadCornerAngles(q.x, q.y)
+            if (angles.min() < 45.0 || angles.max() > 135.0) continue
+            found.add(a.toInt() to q)
+        }
+        return found.sortedByDescending { it.first }.map { it.second }
+    }
+
+    /**
+     * Is the quad's outline actually supported by gradient?
+     *
+     * A quad forced onto a thresholded blob has corners that sit on nothing; a
+     * real page edge has strong gradient along its whole length.  Sampling the
+     * magnitude along the four edges and counting how much of it is well above
+     * the local noise is cheap and rejects the speculative quads.
+     */
+    private fun edgeSupport(g: Gray, q: Quad, w: Int, h: Int): Boolean {
+        val sm = ImageOps.boxBlur(g, 1)
+        var sum = 0.0
+        var strong = 0
+        var n = 0
+        var peak = 0.0
+        val samples = 48
+        for (edge in 0 until 4) {
+            val a = edge
+            val b = (edge + 1) % 4
+            for (k in 0..samples) {
+                val t = k / samples.toFloat()
+                val x = (q.x[a] + (q.x[b] - q.x[a]) * t).toInt()
+                val y = (q.y[a] + (q.y[b] - q.y[a]) * t).toInt()
+                if (x !in 1 until w - 1 || y !in 1 until h - 1) continue
+                val gx = sm[x + 1, y].toInt() - sm[x - 1, y].toInt()
+                val gy = sm[x, y + 1].toInt() - sm[x, y - 1].toInt()
+                val m = kotlin.math.hypot(gx.toDouble(), gy.toDouble())
+                sum += m
+                n++
+                if (m > peak) peak = m
+            }
+        }
+        if (n < 100 || peak <= 1e-6) return false
+        // Re-count against the peak *of this outline*, not the frame: a faint
+        // pencil edge on a pale page is still an edge.
+        val mean = sum / n
+        for (edge in 0 until 4) {
+            val a = edge
+            val b = (edge + 1) % 4
+            for (k in 0..samples) {
+                val t = k / samples.toFloat()
+                val x = (q.x[a] + (q.x[b] - q.x[a]) * t).toInt()
+                val y = (q.y[a] + (q.y[b] - q.y[a]) * t).toInt()
+                if (x !in 1 until w - 1 || y !in 1 until h - 1) continue
+                val gx = sm[x + 1, y].toInt() - sm[x - 1, y].toInt()
+                val gy = sm[x, y + 1].toInt() - sm[x, y - 1].toInt()
+                if (kotlin.math.hypot(gx.toDouble(), gy.toDouble()) > max(mean, 0.25 * peak)) strong++
+            }
+        }
+        return strong.toDouble() / n >= MIN_EDGE_SUPPORT
     }
 
     /**
@@ -186,7 +477,7 @@ object DocumentDetector {
         // Biggest first: the page dominates the frame in every photo that can be
         // read, and a smaller bright object is never the answer.
         for (r in regions.sortedByDescending { it.area }.take(6)) {
-            val q = approximateQuad(r, mask.w, mask.h) ?: continue
+            val q = approximateQuad(r, mask.w, mask.h, MAX_AREA_FRACTION) ?: continue
             return q
         }
         return null
@@ -200,7 +491,12 @@ object DocumentDetector {
      * parameters beyond the tolerance, which is swept here over a few values so
      * a form with one rounded corner still resolves to four points.
      */
-    private fun approximateQuad(r: Components.Region, w: Int, h: Int): Quad? {
+    private fun approximateQuad(
+        r: Components.Region,
+        w: Int,
+        h: Int,
+        maxAreaFraction: Float = MAX_AREA_FRACTION
+    ): Quad? {
         val pts = r.outline
         if (pts.size < 12) return null
         val peri = perimeter(pts)
@@ -217,7 +513,7 @@ object DocumentDetector {
 
             // The quad *is* the frame: no background was visible, so there is
             // nothing to rectify.  See MAX_AREA_FRACTION.
-            if (quadArea > MAX_AREA_FRACTION * (w.toFloat() * h.toFloat())) continue
+            if (quadArea > maxAreaFraction * (w.toFloat() * h.toFloat())) continue
 
             val e0 = hypot(q[1][0] - q[0][0], q[1][1] - q[0][1])
             val e1 = hypot(q[2][0] - q[1][0], q[2][1] - q[1][1])

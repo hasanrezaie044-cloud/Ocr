@@ -112,6 +112,18 @@ class DocumentAnalyzer(
 
     private var smoothedTable: FloatArray? = null
     private var lastStage = ScanStage.SEARCHING_DOCUMENT
+
+    /**
+     * Why the last frame produced the outline it did.
+     *
+     * The camera tells the user one short sentence; this is the sentence that
+     * goes to the event log.  "No outline" used to be the whole story, which is
+     * unfixable from a screenshot, and the three causes (no paper, paper filling
+     * the frame, outline failed the geometry tests) have different fixes.
+     */
+    @Volatile
+    var lastReason: String = ""
+        private set
     private var lastTableRows = 0
     private var lastTableCols = 0
 
@@ -144,7 +156,11 @@ class DocumentAnalyzer(
     }
 
     private fun analyzeGray(gray: Gray) {
-        val docRaw = DocumentDetector.find(gray)
+        // Same two-stage cascade the still-image pipeline runs, so what the
+        // outline promises and what the capture delivers cannot diverge.
+        val docResult = DocumentDetector.locate(gray)
+        val docRaw = docResult.quad
+        lastReason = docResult.reason
         val doc = smoothDocument(docRaw)
 
         if (doc == null) {
@@ -153,6 +169,7 @@ class DocumentAnalyzer(
             smoothedTable = null
             agreement = 0
             lastStage = ScanStage.SEARCHING_DOCUMENT
+            logReasonThrottled(docResult.reason)
             listener(ScanOverlay(null, null, lastStage))
             return
         }
@@ -166,6 +183,7 @@ class DocumentAnalyzer(
         val table = findTable(gray, doc)
         smoothedTable = if (table == null) null else smoothQuad(table, smoothedTable)
 
+        logReasonThrottled(docResult.reason)
         val stage = when {
             smoothedTable != null && agreement >= STABLE_FRAMES -> ScanStage.READY
             smoothedTable != null -> ScanStage.TABLE_FOUND
@@ -449,6 +467,29 @@ class DocumentAnalyzer(
             if (it % 2 == 0) quad[it] * s + dx else quad[it] * s + dy
         }
     }
+
+    /**
+     * Write the current reason to the log, at most once every few seconds and
+     * only when it changes.
+     *
+     * The analyser runs about six times a second.  Logging every frame would
+     * push everything else out of the 400-entry buffer within a minute, and the
+     * point of the log is that the user can copy a readable trace out of the
+     * app.
+     */
+    private fun logReasonThrottled(reason: String) {
+        val now = System.currentTimeMillis()
+        if (reason == loggedReason && now - loggedAt < 5000) return
+        loggedReason = reason
+        loggedAt = now
+        AppLog.add("دوربین: $reason")
+    }
+
+    @Volatile
+    private var loggedReason: String = ""
+
+    @Volatile
+    private var loggedAt: Long = 0L
 
     private fun maxCornerDistance(a: FloatArray, b: FloatArray): Float {
         var m = 0f

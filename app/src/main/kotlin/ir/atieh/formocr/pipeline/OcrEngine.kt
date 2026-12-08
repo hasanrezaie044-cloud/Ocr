@@ -89,7 +89,14 @@ class OcrEngine(context: Context) {
         // for an already-cropped scan: the page fills the frame and there is no
         // background to find an edge against.  In that case the whole image is
         // the document and nothing is warped.
-        val sheet = DocumentDetector.find(page)
+        val sheetResult = DocumentDetector.locate(page)
+        val sheet = sheetResult.quad
+        // The *reason* is logged, not just the outcome.  "No quad" has three
+        // very different causes -- no paper in view, a paper that fills the
+        // frame, and a paper whose outline failed the geometric tests -- and
+        // they need different fixes from the user.  Without this line the log
+        // could only ever say "not found".
+        AppLog.add("برگه: ${sheetResult.reason}")
         val upright: Gray = if (sheet != null) {
             val rectified = Perspective.rectify(page, sheet)
             if (rectified != null && rectified.w >= 200 && rectified.h >= 200) {

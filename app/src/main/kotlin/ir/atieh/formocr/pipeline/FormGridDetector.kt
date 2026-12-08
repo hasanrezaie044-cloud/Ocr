@@ -143,10 +143,32 @@ class FormGridDetector(
         val hCov = ImageOps.rowCoverage(hMask, hSpan[0], hSpan[1], dilate = false)
         val hRows = findRuleRows(hCov, minRowCoverage)
         if (hRows.size < 4) {
+            // This is the failure the device reported, and the message now
+            // carries the numbers needed to tell its causes apart.
+            //
+            // A full-page scan has an ink span of nearly the whole width and a
+            // peak coverage around 0.9.  A camera photo whose sheet was *not*
+            // cut out of the frame has an ink span covering the desk too -- also
+            // nearly the whole width -- and the peak coverage drops to 0.4-0.5
+            // because the rules now only cover the paper's share of it.  Those
+            // two look identical in "only 3 rules found" and are different bugs,
+            // so the span and its share of the page are printed with it.
+            val spanShare = 100.0 * hWidth / gray.w
+            val strokeLen = max(24, hWidth / 28)
             AppLog.add(
                 "تشخیص جدول: فقط ${hRows.size} خط افقی (حداقل ۴)؛ " +
                     "پوشش بیشینه=${"%.2f".format(hCov.maxOrNull() ?: 0f)} " +
-                    "آستانه=$minRowCoverage"
+                    "آستانه=$minRowCoverage طول‌جوهر=$strokeLen"
+            )
+            AppLog.add(
+                "تشخیص جدول: ناحیهٔ جوهر x=[${hSpan[0]}..${hSpan[1]}] " +
+                    "(${"%.0f".format(spanShare)}٪ عرض ${gray.w}px)؛ " +
+                    if (spanShare > 90.0) {
+                        "اگر این عکس دوربین است، برگه از فریم بیرون نرفته و پس‌زمینه " +
+                            "با جدول قاطی شده؛ برگه را کامل در کادر بگیرید."
+                    } else {
+                        "ناحیهٔ جوهر باریک‌تر از صفحه است؛ احتمالاً جدول در کادر نیست."
+                    }
             )
             return null
         }
