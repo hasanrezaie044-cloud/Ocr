@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # to publish the installable APK on a Release
 
 concurrency:
   group: android-${{ github.ref }}
@@ -92,6 +92,22 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
+      - name: Ensure the debug keystore exists
+        # Android refuses to install an unsigned package, so both installable
+        # variants are signed with the standard debug key.  Creating it up front
+        # makes the signing config valid at configuration time instead of relying
+        # on the Android plugin to have generated it already.
+        run: |
+          set -euo pipefail
+          KS="$HOME/.android/debug.keystore"
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$KS" ]; then
+            keytool -genkeypair -v -keystore "$KS" -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          keytool -list -keystore "$KS" -storepass android | tail -n 1
+
       - name: Check bundled models
         run: |
           set -euo pipefail
@@ -107,6 +123,121 @@ jobs:
         run: |
           set -o pipefail
           ./gradlew --no-daemon --stacktrace testDebugUnitTest 2>&1 | tee build-test.log
+
+      - name: Assemble installable APKs
+        # The release APK is unsigned unless signing secrets are configured, and
+        # Android refuses to install an unsigned package: that is what "it says
+        # it is unsigned" means when someone tries to sideload it.
+        #
+        # Two installable builds are produced instead:
+        #   sideload — release code (R8 + shrinking) signed with the debug key.
+        #              Same application id as release, so it replaces an install
+        #              and keeps its data.  This is the one to download.
+        #   debug    — unminified, separate application id, for diagnostics.
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --stacktrace assembleDebug assembleSideload 2>&1 | tee -a build-test.log
+
+      - name: Verify the installable APKs are signed
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          SL=$(find app/build/outputs/apk/sideload -name '*.apk' 2>/dev/null | head -n 1)
+          DBG=$(find app/build/outputs/apk/debug -name '*.apk' 2>/dev/null | head -n 1)
+          test -n "$SL" || { echo "::error::no sideload APK produced"; exit 1; }
+          test -n "$DBG" || { echo "::error::no debug APK produced"; exit 1; }
+          for APK in "$SL" "$DBG"; do
+            echo "--- $APK"
+            ls -la "$APK"
+            unzip -l "$APK" > /dev/null || { echo "::error::$APK is not a valid zip"; exit 1; }
+            # apksigner exits 0 only when the signatures actually verify
+            "$BT/apksigner" verify --print-certs "$APK" \
+              || { echo "::error::$APK signature does not verify"; exit 1; }
+            for asset in assets/models/digits_crnn.onnx assets/tessdata/fas.traineddata; do
+              unzip -l "$APK" | grep -q "$asset" \
+                || { echo "::error::$asset missing from $APK"; exit 1; }
+            done
+            # The Persian text engine is a native library that must be inside
+            # the APK.  A shipped build once assumed Android provided
+            # libtesseract and every text cell failed at runtime with
+            # "dlopen failed: library libtesseract.so not found" while the build
+            # stayed green.  This assertion is what makes that unshippable.
+            # The names are libtesseract.so and libleptonica.so, not the
+            # libtess.so that old tess-two shipped.  A wrong name here fails the
+            # build for a reason that is not a defect, so the list is explicit.
+            for lib in libtesseract.so libleptonica.so libonnxruntime.so; do
+              unzip -l "$APK" | grep -q "lib/arm64-v8a/$lib" \
+                || { echo "::error::$lib missing for arm64-v8a in $APK"; exit 1; }
+            done
+            echo "native OCR libraries present for arm64-v8a"
+            # Nothing else may be packaged: an extra ABI silently doubles the
+            # download, and both runtimes are large enough for that to matter.
+            if unzip -l "$APK" | grep -qE 'lib/(x86|x86_64|armeabi-v7a)/'; then
+              echo "::error::$APK carries an ABI besides arm64-v8a"
+              unzip -l "$APK" | grep -E 'lib/(x86|x86_64|armeabi-v7a)/' | head
+              exit 1
+            fi
+          done
+          echo "Sideload APK: $(du -h "$SL" | cut -f1)  Debug APK: $(du -h "$DBG" | cut -f1)"
+
+      - name: Upload the installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-sideload-apk
+          path: app/build/outputs/apk/sideload/*.apk
+          if-no-files-found: error
+
+      - name: Publish the installable APK on a Release
+        # A build artifact is not a practical way to install an app: it is a zip
+        # and downloading it needs a GitHub login.  A Release asset is a plain
+        # .apk over a public URL, which is what a phone can actually open.
+        #
+        # Only the sideload build is published.  The unminified debug variant was
+        # tried as a fallback and was 73 MB -- nobody can be asked to download
+        # that on mobile data to work around a hypothetical R8 fault.  If R8 ever
+        # does break something, the artifact `app-sideload-apk` plus the failure
+        # is a better trade than a second 73 MB file on every release.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SHA=$(git rev-parse --short HEAD)
+          SL=$(find app/build/outputs/apk/sideload -name '*.apk' | head -n 1)
+          test -n "$SL" || { echo "::error::no sideload APK to publish"; exit 1; }
+          SIDELOAD="formocr-$SHA.apk"
+          cp "$SL" "$SIDELOAD"
+          SL_SIZE=$(stat -c %s "$SIDELOAD")
+          {
+            echo "## Installable APK"
+            echo
+            echo "**$SIDELOAD - $((SL_SIZE / 1048576)) MB** - signed with the standard"
+            echo "Android debug key, so Android installs it.  No secrets are involved."
+            echo
+            echo "    adb install -r $SIDELOAD"
+            echo
+            echo "Or open this page on the phone and tap the file.  The first time,"
+            echo "allow \"install unknown apps\" for the browser."
+            echo
+            echo "arm64 only, which covers every 64-bit Android phone.  Everything runs"
+            echo "offline: the app has no internet permission at all."
+            echo
+            echo "Built from commit ${GITHUB_SHA} on ${GITHUB_REF_NAME}."
+          } > /tmp/notes.md
+          if ! gh release view latest > /dev/null 2>&1; then
+            gh release create latest --title "Installable APK" \
+              --notes-file /tmp/notes.md --latest
+          fi
+          gh release upload latest "$SIDELOAD" --clobber
+          # The page is what a user sees; a pile of superseded builds of the same
+          # app is actively confusing, and two of them are ~75 MB of dead weight
+          # on a repository that will keep taking new ones.
+          for old in $(gh release view latest --json assets -q '.assets[].name'); do
+            if [ "$old" != "$SIDELOAD" ]; then
+              gh release delete-asset latest "$old" --yes || true
+            fi
+          done
+          gh release edit latest --notes-file /tmp/notes.md
+          echo "published $SIDELOAD ($SL_SIZE B)"
 
       - name: Upload unit test report
         if: always()
@@ -161,9 +292,40 @@ jobs:
           fi
           echo "APK verified: valid zip, OCR assets present, no INTERNET permission."
           echo "Signing: $SIGNED"
-          "$BADTOOLS/apksigner" verify --print-certs "$APK" > /dev/null 2>&1 \
-            && echo "Signature verified." \
-            || echo "APK is unsigned (expected when no signing secrets are set)."
+          if "$BADTOOLS/apksigner" verify --print-certs "$APK" > /tmp/release-certs.txt 2>&1; then
+            echo "Signature verified:"; cat /tmp/release-certs.txt
+          else
+            if [ "$SIGNED" = "true" ]; then
+              echo "::error::signing secrets were provided but the APK is not signed"
+              exit 1
+            fi
+            echo "::warning::release APK is UNSIGNED and cannot be installed."
+            echo "::warning::download the app-debug-apk artifact instead; it is signed."
+          fi
+
+      - name: Commit the build log if the build failed
+        # Run logs and artifact blobs are not always reachable from outside CI,
+        # so a failing build is unreadable unless it lands in the repository.
+        # Only fires on failure, only touches one file, and the push is
+        # non-fatal because a diagnostic must never mask the real failure.
+        if: failure()
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          {
+            echo "# Build log (failure)"
+            echo
+            echo "Commit $GITHUB_SHA, run $GITHUB_RUN_ID."
+            echo
+            echo '```'
+            cat build-test.log 2>/dev/null || echo "no build-test.log"
+            echo '```'
+          } > CI-FAILURE-LOG.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f CI-FAILURE-LOG.md
+          git commit -m "ci: failure log for run $GITHUB_RUN_ID"
+          git push || echo "::warning::could not push the failure log"
 
       - name: Upload build log
         # Uploaded even when the build fails, so a failure can be diagnosed
@@ -190,6 +352,10 @@ jobs:
             echo "- Unit tests: passed"
             echo "- Release APK: built"
             echo "- Signing: $SIGNED"
+            if [ "$SIGNED" != "true" ]; then
+              echo "- Installable build: **app-debug-apk** (signed with the debug key)"
+              echo "- The release APK needs signing secrets before Android will install it"
+            fi
             echo "- Offline guarantee: APK has no INTERNET permission"
           } >> "$GITHUB_STEP_SUMMARY"
 

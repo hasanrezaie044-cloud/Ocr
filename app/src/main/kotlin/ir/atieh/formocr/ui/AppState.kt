@@ -141,6 +141,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _progress.value = null
     }
 
+    /**
+     * Surface a failure that did not come from [process] -- a share-sheet import
+     * that could not decode its file, for example.  It reuses the same progress
+     * banner so the message appears where the user is already looking.
+     */
+    fun reportError(message: String) {
+        _progress.value = Progress(stage = "خطا", finished = true, error = message)
+    }
+
     // ---------------------------------------------------------------- review
     fun open(id: Long) {
         viewModelScope.launch {

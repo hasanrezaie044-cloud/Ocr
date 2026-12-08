@@ -47,7 +47,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import ir.atieh.formocr.pipeline.AppLog
 import ir.atieh.formocr.pipeline.Gray
+import ir.atieh.formocr.pipeline.ImageLoader
+import ir.atieh.formocr.pipeline.ImageOps
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
@@ -66,6 +69,7 @@ import java.util.concurrent.Executors
 @Composable
 fun CameraScreen(
     onCaptured: (Gray) -> Unit,
+    onError: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -121,7 +125,11 @@ fun CameraScreen(
                 provider.bindToLifecycle(
                     lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture
                 )
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                // Binding fails when the camera is in use by another app or the
+                // device has none; the preview then stays black forever.
+                AppLog.add("راه‌اندازی دوربین ناموفق", t)
+                onError("دوربین در دسترس نیست: ${t.message ?: t.javaClass.simpleName}")
             }
         }, ContextCompat.getMainExecutor(ctx))
         onDispose {
@@ -179,23 +187,60 @@ fun CameraScreen(
                             executor,
                             object : ImageCapture.OnImageCapturedCallback() {
                                 override fun onCaptureSuccess(image: ImageProxy) {
-                                    val bitmap = image.toBitmap()
-                                    image.close()
-                                    val gray = with(bitmap) {
-                                        val argb = IntArray(width * height)
-                                        getPixels(argb, 0, width, 0, 0, width, height)
-                                        val g = ir.atieh.formocr.pipeline.ImageOps.fromArgb(
-                                            argb, width, height
+                                    try {
+                                        // Rotation must be read *before* close():
+                                        // ImageProxy rejects access afterwards.
+                                        val rotation = image.imageInfo.rotationDegrees
+                                        val bitmap = image.toBitmap()
+                                        image.close()
+                                        // A phone held upright but mounted
+                                        // landscape would otherwise arrive
+                                        // sideways and the row detector would
+                                        // read the table as columns.
+                                        val upright = if (rotation % 360 != 0) {
+                                            val m = android.graphics.Matrix().apply {
+                                                postRotate(rotation.toFloat())
+                                            }
+                                            android.graphics.Bitmap.createBitmap(
+                                                bitmap, 0, 0, bitmap.width, bitmap.height, m, true
+                                            ).also { if (it !== bitmap) bitmap.recycle() }
+                                        } else bitmap
+                                        // Same scaling the gallery path applies:
+                                        // a 12 MP capture is 36 MB of ARGB and
+                                        // the pipeline only runs at
+                                        // ImageLoader.TARGET_WIDTH anyway.
+                                        val scaled = ImageLoader.toWorkingWidth(
+                                            upright, ImageLoader.TARGET_WIDTH
                                         )
-                                        recycle()
-                                        g
+                                        val gray = with(scaled) {
+                                            val argb = IntArray(width * height)
+                                            getPixels(argb, 0, width, 0, 0, width, height)
+                                            val g = ImageOps.fromArgb(argb, width, height)
+                                            recycle()
+                                            g
+                                        }
+                                        AppLog.add("عکس دوربین: ${gray.w}x${gray.h}")
+                                        busy = false
+                                        onCaptured(gray)
+                                    } catch (t: Throwable) {
+                                        busy = false
+                                        AppLog.add("پردازش عکس دوربین ناموفق", t)
+                                        onError(t.message ?: "پردازش عکس ناموفق بود")
                                     }
-                                    busy = false
-                                    onCaptured(gray)
                                 }
 
                                 override fun onError(exception: ImageCaptureException) {
+                                    // This used to be `busy = false` and nothing
+                                    // else: the shutter simply stopped working
+                                    // with no message anywhere, which is exactly
+                                    // the symptom that was reported.  It is now
+                                    // recorded and shown.
                                     busy = false
+                                    AppLog.add(
+                                        "گرفتن عکس ناموفق",
+                                        "${exception.message} (${exception.imageCaptureError})"
+                                    )
+                                    onError(exception.message ?: "گرفتن عکس ناموفق بود")
                                 }
                             }
                         )
@@ -214,11 +259,5 @@ fun CameraScreen(
         ) {
             Icon(Icons.Default.ArrowForward, contentDescription = "بازگشت", tint = Color.White)
         }
-        Spacer40()
     }
-}
-
-@Composable
-private fun Spacer40() {
-    Box(Modifier.height(0.dp))
 }

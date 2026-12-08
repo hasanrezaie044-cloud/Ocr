@@ -12,6 +12,28 @@ export all live in the app.
 | Text | مبداء / مقصد only, Tesseract `fas` + a closed vocabulary |
 | Output | XLSX, CSV, PDF, and a per-value confidence for review |
 | Network | **none** — enforced by the absence of the permission, and checked in CI |
+| Install | [Release `latest`](https://github.com/hasanrezaie044-cloud/Ocr/releases/latest) — one signed APK, arm64, ~29 MB |
+
+---
+
+## Installing on a phone
+
+Open the [Release page](https://github.com/hasanrezaie044-cloud/Ocr/releases/latest)
+and tap the `.apk`. Nothing needs a GitHub login. The file is signed with the
+standard Android debug key, which is enough for Android to install it, and the
+first install asks you to allow "install unknown apps" for the browser.
+
+```bash
+adb install -r formocr-<sha>.apk
+```
+
+`assembleRelease` alone produces an **unsigned** APK, and Android refuses those
+with a plain "app not installed". That is why the published file is built from
+the `sideload` variant: release code (R8 and resource shrinking) signed with the
+debug key, so it installs without a keystore secret.
+
+arm64 only. Every 64-bit Android phone is arm64; the x86_64 slice existed for
+emulators and cost 25 MB of the download.
 
 ---
 
@@ -67,15 +89,22 @@ SDK 35:
 ./gradlew testDebugUnitTest assembleRelease
 ```
 
-The APK is unsigned unless `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`,
-`RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD` are set; CI says which it produced
-and never echoes a secret.
+`assembleRelease` is unsigned unless `RELEASE_KEYSTORE_PATH`,
+`RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD` are
+set. The installable build is `assembleSideload`, which always uses the standard
+debug key and needs no secret.
+
+CI verifies every APK it publishes with `apksigner verify`, and fails if
+`libtesseract.so`, `libleptonica.so` or `libonnxruntime.so` are absent for
+arm64-v8a, or if any other ABI has crept in. That last check exists because a
+build once shipped without a Tesseract library at all and stayed green.
 
 ## Layout
 
 ```
 app/src/main/kotlin/ir/atieh/formocr/
   pipeline/   grid detection, cell extraction, the digit model, Persian text
+              (TextEngine = Tesseract4Android, ImageLoader = images and PDFs)
   data/       Room entities, DAO, backup
   export/     XLSX, CSV, PDF writers
   ui/         Compose screens (home, camera, import, review, settings)

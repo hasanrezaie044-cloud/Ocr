@@ -1,5 +1,6 @@
 package ir.atieh.formocr.ui
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,17 +13,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,8 +49,19 @@ import kotlinx.coroutines.withContext
 /**
  * Gallery / file import.
  *
- * Multi-select is supported because scanners produce page sequences; each page
- * becomes its own record so month totals can be summed later.
+ * Two things here matter more than they look:
+ *
+ *  * **`OpenDocument`, not `GetContent`.**  `GetContent` asks for a generic
+ *    content stream; on Samsung's gallery (and several file managers) it
+ *    returns a provider URI the app then cannot reopen, which is why picking a
+ *    file appeared to do nothing at all.  `OpenDocument` returns a stable,
+ *    re-openable `content://` handle with a persisted read grant, so the file
+ *    can be read twice (bounds pass, then pixels) and the URI survives a
+ *    process restart.
+ *  * **The failure text is selectable.**  The user's report was "nothing
+ *    happens"; a silent failure is unfixable from a screenshot.  Errors are
+ *    shown verbatim, with a copy button, so a real message can be relayed
+ *    instead of a description of the symptom.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,13 +79,18 @@ fun ImportScreen(
             loading = true
             error = null
             try {
-                val loaded = withContext(Dispatchers.IO) { ImageLoader.fromUri(ctx, uri) }
-                if (loaded == null) {
-                    error = "این فایل قابل خواندن به‌عنوان تصویر نبود."
-                } else {
-                    val name = uri.lastPathSegment?.substringAfterLast('/') ?: "گالری"
-                    onPicked(loaded.gray, name)
+                val result = withContext(Dispatchers.IO) {
+                    ImageLoader.fromUriDetailed(ctx, uri)
                 }
+                result.fold(
+                    onSuccess = { loaded ->
+                        val name = uri.lastPathSegment?.substringAfterLast('/') ?: "گالری"
+                        onPicked(loaded.gray, name)
+                    },
+                    onFailure = { t ->
+                        error = t.message ?: t.javaClass.simpleName
+                    }
+                )
             } catch (t: Throwable) {
                 error = t.message ?: t.javaClass.simpleName
             } finally {
@@ -79,6 +100,24 @@ fun ImportScreen(
     }
 
     val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            // Keep the grant across a restart: the pipeline reads the file on a
+            // worker thread and the review screen may re-read it later.
+            runCatching {
+                ctx.contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            handle(uri)
+        }
+    }
+
+    // A separate picker for the share-sheet style "choose from gallery" that
+    // only offers images; used by the secondary button so a user who knows the
+    // file is a photo never has to wade through documents.
+    val imagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri -> uri?.let { handle(it) } }
 
@@ -120,18 +159,44 @@ fun ImportScreen(
                         Text("در حال خواندن تصویر…")
                     }
                 } else {
-                    Button(onClick = { picker.launch("image/*") }) {
-                        Text("انتخاب فایل تصویری")
+                    Button(onClick = {
+                        // "image/*" plus PDF: a scanned form is very often a PDF,
+                        // and the picker must not hide that case.
+                        picker.launch(
+                            arrayOf("image/*", "application/pdf")
+                        )
+                    }) {
+                        Text("انتخاب فایل تصویری یا PDF")
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(onClick = { imagePicker.launch("image/*") }) {
+                        Text("فقط از گالری تصاویر")
                     }
                 }
-                error?.let {
+                error?.let { message ->
                     Spacer(Modifier.height(20.dp))
-                    Text(
-                        it,
-                        color = MaterialTheme.colorScheme.error,
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                    Card {
+                        Column(Modifier.padding(14.dp)) {
+                            Text(
+                                "این فایل خوانده نشد",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            // Selectable so the message can be copied out by hand;
+                            // the diagnostics screen has a one-tap copy for the
+                            // whole report.
+                            SelectionContainer {
+                                Text(
+                                    message,
+                                    textAlign = TextAlign.Start,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = { error = null }) { Text("بستن") }
                 }
             }
         }

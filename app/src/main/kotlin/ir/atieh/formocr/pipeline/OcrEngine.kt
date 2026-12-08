@@ -27,9 +27,24 @@ class OcrEngine(context: Context) {
     private val recognizer = DigitRecognizer(context)
     private val numericReader = NumericReader(recognizer)
     private val tessdataDir: String? = installTraineddata(context)
-    private val textEngine: TextEngine? =
-        tessdataDir?.let { TextEngine.open(it, "fas") }
+    private val textEngine: TextEngine? = tessdataDir?.let { TextEngine.open(it, "fas") }
     private val textReader = TextReader(textEngine)
+
+    init {
+        // Recorded once, at construction: these are the two failures that make
+        // the app look "broken" with no message at all, so the diagnostics
+        // screen must be able to show the real reason instead of a blank.
+        if (recognizer.available) {
+            AppLog.add("مدل ارقام بارگذاری شد")
+        } else {
+            AppLog.add("مدل ارقام بارگذاری نشد: ${recognizer.error ?: "?"}")
+        }
+        if (textEngine != null) {
+            AppLog.add("موتور متن Tesseract آماده شد")
+        } else {
+            AppLog.add("موتور متن آماده نشد: ${TextEngine.error ?: "?"}")
+        }
+    }
 
     /** Place names that occur on this form.  Closed set = far fewer errors. */
     private val placeVocabulary = listOf(
@@ -54,8 +69,20 @@ class OcrEngine(context: Context) {
     /** Runs the full pipeline. */
     fun process(page: Gray): Outcome? {
         val t0 = System.currentTimeMillis()
+        AppLog.add("دریافت صفحه: ${page.w}x${page.h}")
         val upright = Deskew.autoRotate(page)
-        val grid = FormGridDetector().detect(upright) ?: return null
+        val grid = FormGridDetector().detect(upright)
+        if (grid == null) {
+            AppLog.add(
+                "جدول پیدا نشد (${upright.w}x${upright.h}); " +
+                    "خطوط افقی/عمودی کافی تشخیص داده نشد"
+            )
+            return null
+        }
+        AppLog.add(
+            "جدول: ${grid.rows} ردیف x ${grid.columns.size} ستون، " +
+                "خطوط=${grid.ruleHits}، اعتماد=${"%.2f".format(grid.confidence)}"
+        )
 
         val cells = CellExtractor.extract(grid, upright)
         val byRow = cells.groupBy { it.row }
@@ -80,6 +107,15 @@ class OcrEngine(context: Context) {
             }
             rowsOut.add(FormRow(index = rowIndex, fields = values))
         }
+
+        val textCellsRead = rowsOut.sumOf { r ->
+            r.values.values.count { it.column.kind == ColumnKind.TEXT && it.normalized.isNotBlank() }
+        }
+        AppLog.add(
+            "خوانده شد: ${rowsOut.size} ردیف، " +
+                "$textCellsRead سلول متنی، " +
+                "موتور متن=${if (textEngine != null) "فعال" else "خاموش"}"
+        )
 
         val uncertainCount = rowsOut.sumOf { r -> r.values.values.count { it.uncertain } }
         val totalFields = rowsOut.sumOf { it.values.size }
@@ -130,8 +166,11 @@ class OcrEngine(context: Context) {
     fun diagnostics(): List<Pair<String, String>> = listOf(
         "مدل ارقام" to if (recognizer.available) "آماده" else "بارگذاری نشد",
         "خطای مدل ارقام" to (recognizer.error ?: "—"),
-        "موتور متن فارسی" to if (textEngine != null) "آماده (Tesseract)" else "بارگذاری نشد",
+        "موتور متن فارسی" to
+            if (textEngine != null) "آماده (Tesseract ${textEngine.languageTag})"
+            else "بارگذاری نشد",
         "خطای موتور متن" to (TextEngine.error ?: "—"),
+        "نسخهٔ Tesseract" to (textEngine?.version() ?: "نامشخص"),
         "پوشهٔ دادهٔ آموزش" to (tessdataDir ?: "موجود نیست")
     )
 
@@ -143,21 +182,39 @@ class OcrEngine(context: Context) {
     )
 
     /**
-     * Copy the Persian traineddata out of the APK on first run.  Tesseract needs
-     * a real directory path, and re-extracting 3.3 MB per launch would be
-     * wasteful, so it is written once and reused.
+     * Copy the Persian traineddata out of the APK on first run.
+     *
+     * Tesseract resolves a language as `<datapath>/tessdata/<lang>.traineddata`,
+     * so the path handed to [TextEngine.open] must be the *parent* of
+     * `tessdata`, not `tessdata` itself.  Passing the inner directory is the
+     * classic way to get an init that reports success on the wrong level and
+     * then finds no language at all, so the parent is returned explicitly and
+     * the file is placed one level down.
+     *
+     * Written once and reused: re-extracting 421 KB on every launch would be
+     * wasteful, but the size is re-checked so a truncated copy from a process
+     * that died mid-write is repaired rather than trusted forever.
      */
     private fun installTraineddata(context: Context): String? {
         return try {
-            val dir = File(context.filesDir, "tessdata")
+            val parent = context.filesDir
+            val dir = File(parent, "tessdata")
             if (!dir.exists()) dir.mkdirs()
             val dst = File(dir, "fas.traineddata")
             if (!dst.exists() || dst.length() < 100_000) {
+                val tmp = File(dir, "fas.traineddata.tmp")
                 context.assets.open("tessdata/fas.traineddata").use { input ->
-                    dst.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
+                    tmp.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
+                }
+                // Rename last: a half-written file must never be picked up as
+                // the language data, because Tesseract's failure on it is
+                // indistinguishable from a missing engine.
+                if (!tmp.renameTo(dst)) {
+                    tmp.copyTo(dst, overwrite = true)
+                    tmp.delete()
                 }
             }
-            dir.absolutePath
+            parent.absolutePath
         } catch (t: Throwable) {
             null
         }

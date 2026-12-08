@@ -1,104 +1,79 @@
 package ir.atieh.formocr.pipeline
 
-import com.sun.jna.Library
-import com.sun.jna.Pointer
-
-/**
- * Minimal JNA binding to the Tesseract 4/5 C API.
- *
- * Android has shipped `libtesseract.so` in the platform image since API 24, so
- * the app can drive the system engine instead of bundling a 20 MB fork.  Only
- * the handful of entry points we need are declared; anything else is unused
- * weight.
- *
- * The binding is defensive by design: if the platform library is missing or a
- * symbol cannot be resolved, [available] becomes false and callers fall back to
- * the digit reader plus manual review rather than crashing.
- */
-internal interface TesseractC : Library {
-
-    fun TessVersion(): String
-
-    fun TessBaseAPICreate(): Pointer
-
-    fun TessBaseAPIInit3(handle: Pointer, datapath: String?, language: String?): Int
-
-    fun TessBaseAPIEnd(handle: Pointer)
-
-    fun TessBaseAPIDelete(handle: Pointer)
-
-    fun TessBaseAPISetImage(
-        handle: Pointer,
-        imagedata: ByteArray,
-        width: Int,
-        height: Int,
-        bytesPerPixel: Int,
-        bytesPerLine: Int
-    )
-
-    fun TessBaseAPISetSourceResolution(handle: Pointer, ppi: Int)
-
-    fun TessBaseAPISetPageSegMode(handle: Pointer, mode: Int)
-
-    fun TessBaseAPIGetUTF8Text(handle: Pointer): Pointer
-
-    fun TessDeleteText(text: Pointer)
-
-    fun TessBaseAPIClear(handle: Pointer)
-}
-
-internal interface LeptonicaC : Library {
-    fun pixRead(filename: String): Pointer
-}
+import com.googlecode.tesseract.android.TessBaseAPI
 
 /**
  * Thin wrapper around one Tesseract instance.
  *
+ * Tesseract is not part of Android.  The engine is the `libtesseract.so` /
+ * `libtess.so` pair that Tesseract4Android compiles into this APK, so
+ * recognition works on a phone with no network and no system OCR service.
+ *
  * `psm` (page segmentation mode) 7 is SINGLE_LINE: every call is a single table
  * cell, never a page, because whole-page recognition of a ruled Persian table
  * collapses rows together and was measured to be far worse.
+ *
+ * Everything here is defensive.  Creating the engine can fail (a corrupt
+ * traineddata, a device where the native library will not load), and the app
+ * must still start and still read the numeric columns, so failure is recorded
+ * in [error] and callers fall back to leaving text cells for manual review.
  */
 class TextEngine private constructor(
-    private val api: TesseractC,
-    private val handle: Pointer
+    private val api: TessBaseAPI,
+    private val language: String
 ) : AutoCloseable {
 
     companion object {
         /** PSM_SINGLE_LINE */
-        const val PSM_SINGLE_LINE = 7
+        const val PSM_SINGLE_LINE = TessBaseAPI.PageSegMode.PSM_SINGLE_LINE
         /** PSM_RAW_LINE */
-        const val PSM_RAW_LINE = 13
+        const val PSM_RAW_LINE = TessBaseAPI.PageSegMode.PSM_RAW_LINE
 
         @Volatile
         private var cached: TextEngine? = null
+
         @Volatile
         private var failure: String? = null
 
+        /** Why the engine is unavailable, or null when it initialized. */
         val error: String? get() = failure
 
         /**
-         * @param tessdataDir directory holding `fas.traineddata`
-         * @param lang        traineddata language, `fas` (Persian) by default
+         * @param datapath the directory that *contains* `tessdata/`, i.e. the
+         *   parent of the folder holding `fas.traineddata`.  Tesseract appends
+         *   `tessdata/<lang>.traineddata` itself, so passing the inner
+         *   `tessdata/` directory looks for `tessdata/tessdata/...` and fails.
+         *   This is the most common integration error with this API and it only
+         *   surfaces as an init failure at runtime, so the name says `datapath`
+         *   rather than `tessdataDir` to stop it happening again.
+         * @param lang traineddata language, `fas` (Persian) by default
          */
-        fun open(tessdataDir: String, lang: String = "fas"): TextEngine? {
+        fun open(datapath: String, lang: String = "fas"): TextEngine? {
             cached?.let { return it }
             if (failure != null) return null
             synchronized(this) {
                 cached?.let { return it }
                 try {
-                    val lib = com.sun.jna.Native.load("tesseract", TesseractC::class.java)
-                    val h = lib.TessBaseAPICreate()
-                    val rc = lib.TessBaseAPIInit3(h, tessdataDir, lang)
-                    if (rc != 0) {
-                        lib.TessBaseAPIDelete(h)
-                        failure = "TessBaseAPIInit3 failed (rc=$rc) with lang=$lang at $tessdataDir"
+                    val api = TessBaseAPI()
+                    val ok = api.init(datapath, lang)
+                    if (!ok) {
+                        runCatching { api.recycle() }
+                        failure = "Tesseract could not load '$lang' from $datapath " +
+                            "(expected $datapath/tessdata/$lang.traineddata)"
                         return null
                     }
-                    lib.TessBaseAPISetPageSegMode(h, PSM_SINGLE_LINE)
-                    val e = TextEngine(lib, h)
+                    api.setPageSegMode(PSM_SINGLE_LINE)
+                    // Note: there is no setSourceResolution() on this wrapper.
+                    // The cells are rendered to a controlled pixel size before
+                    // recognition (TextReader resizes to ~40 px cap height), so
+                    // Tesseract's own resolution guess is not needed.
+                    val e = TextEngine(api, lang)
                     cached = e
                     return e
                 } catch (t: Throwable) {
+                    // UnsatisfiedLinkError lands here when the native library is
+                    // missing for this ABI, which is a real deployment failure
+                    // and must be visible rather than swallowed.
                     failure = (t.message ?: t.javaClass.simpleName)
                     return null
                 }
@@ -108,22 +83,36 @@ class TextEngine private constructor(
 
     /** @return recognised text, or null when nothing was read. */
     fun readLine(gray: Gray): String? {
-        api.TessBaseAPISetImage(handle, gray.data, gray.w, gray.h, 1, gray.w)
-        api.TessBaseAPISetSourceResolution(handle, 300)
-        val p = api.TessBaseAPIGetUTF8Text(handle) ?: return null
         return try {
-            val s = p.getString(0, "UTF-8")
-            api.TessDeleteText(p)
-            s.trim().ifEmpty { null }
+            // Tesseract needs 8-bit greyscale with one byte per pixel, which is
+            // exactly what Gray holds.  Width is the stride.
+            api.setImage(gray.data, gray.w, gray.h, 1, gray.w)
+            val text = api.getUTF8Text()
+            api.clear()
+            text?.trim()?.ifEmpty { null }
         } catch (t: Throwable) {
             null
-        } finally {
-            api.TessBaseAPIClear(handle)
         }
     }
 
     override fun close() {
-        api.TessBaseAPIEnd(handle)
-        api.TessBaseAPIDelete(handle)
+        runCatching { api.recycle() }
+        if (cached === this) cached = null
+    }
+
+    val languageTag: String get() = language
+
+    /**
+     * The linked engine's own version string, e.g. "5.5.1".
+     *
+     * Resolved from the live instance rather than a static call: the wrapper
+     * only exposes `getVersion()` on a handle, so asking an uninitialised
+     * engine is not possible and the diagnostics screen reports "نامشخص"
+     * instead when the engine never started.
+     */
+    fun version(): String = try {
+        api.getVersion()
+    } catch (t: Throwable) {
+        "?"
     }
 }
