@@ -62,6 +62,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
+import ir.atieh.formocr.pipeline.PersianText
 
 /**
  * Camera capture screen.
@@ -428,8 +429,19 @@ fun CameraScreen(
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 52.dp, start = 24.dp, end = 24.dp)
         )
         if (overlay.stage == ScanStage.READY && overlay.tableRows > 0) {
+            // The column count is only shown when the preview could actually
+            // establish it.  Printing a number that came from counting every
+            // vertical run -- text included -- is worse than printing none: the
+            // user reads "26 ستون" on a form that has eleven and concludes the
+            // app is guessing, which it would be.
+            val counts = if (overlay.tableCols > 0) {
+                "${PersianText.toPersianDigits(overlay.tableRows.toString())} ردیف × " +
+                    "${PersianText.toPersianDigits(overlay.tableCols.toString())} ستون"
+            } else {
+                "${PersianText.toPersianDigits(overlay.tableRows.toString())} ردیف"
+            }
             Text(
-                "${overlay.tableRows} ردیف × ${overlay.tableCols} ستون",
+                counts,
                 color = Color(0xFF30D5C8),
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodySmall,

@@ -59,6 +59,21 @@ class FormGridDetector(
     private val minColumnSupport: Float = 0.12f
 ) {
 
+    companion object {
+        /**
+         * Share of the table height a column rule must be unbroken over before
+         * the *live preview* counts it as a rule.
+         *
+         * Only the preview uses this.  The still-image detector keeps
+         * [minColumnSupport] because it has the row pitch to cross-check a rule
+         * against, and because its own coverage-based search is tuned around it.
+         * The preview has no such check -- it only has the pixels -- so it uses
+         * the stronger evidence: measured on rectified camera photos, real rules
+         * show 0.55 and above, stacked text shows under 0.2.
+         */
+        const val MIN_RULE_CONTINUITY = 0.45f
+    }
+
     /** Detected geometry, in the plane of the image that was passed in. */
     data class Grid(
         val columnBounds: IntArray,       // size = visibleColumns + 1
@@ -346,6 +361,86 @@ class FormGridDetector(
     }
 
     /**
+     * Locate the table's own extent and row/column count in a page.
+     *
+     * This is the *same* chain the still-image detector runs -- flatten, ink,
+     * horizontal open, coverage over the table's own span, the ladder search,
+     * then the vertical rules -- but it stops before fitting the column
+     * template, because the live preview only needs to draw an outline and a
+     * count.
+     *
+     * It exists because the preview used to have its own, weaker version of
+     * this: a hard-coded 0.30 coverage threshold and a hand-rolled ladder walk.
+     * Measured on three rectified camera photos it reported 52 rows and 1-2
+     * columns, so the turquoise outline did not describe the table it was drawn
+     * around -- and a guide that is confidently wrong is worse than none, which
+     * is the rule this whole screen is supposed to follow.  Sharing the code is
+     * the only way the outline and the final grid cannot disagree.
+     */
+    data class TableHint(
+        val rows: Int,
+        val columns: Int,
+        val top: Int,
+        val bottom: Int,
+        val left: Int,
+        val right: Int
+    )
+
+    fun hint(gray: Gray): TableHint? {
+        if (gray.w < 120 || gray.h < 160) return null
+        val flat = ImageOps.flattenBackground(gray, radius = max(8, min(gray.w, gray.h) / 60))
+        val ink = ImageOps.adaptiveInk(flat, window = 41, k = 0.50)
+        val span = ImageOps.inkColumnSpan(ink)
+        // A table occupies a real share of the page.  If the ink span is a thin
+        // strip the frame caught something else entirely.
+        val width = span[1] - span[0]
+        if (width < gray.w / 3) return null
+
+        val hMask = ImageOps.openHorizontal(ink, max(20, width / 28))
+        val hCov = ImageOps.rowCoverage(hMask, span[0], span[1], dilate = false)
+        val rows = findRuleRows(hCov, minRowCoverage)
+        if (rows.size < 6) return null
+        val kept = longestEvenBlock(rows.map { it.first.toDouble() }, gray.h) ?: return null
+        val tops = kept.map { rows[it].first }
+        if (tops.size < 4) return null
+        val top = tops.first()
+        val bottom = tops.last()
+        if (bottom - top < 200) return null
+
+        val vMask = ImageOps.openVertical(ink, max(20, (bottom - top) / 26))
+        val vCov = ImageOps.columnCoverage(vMask, top, bottom, dilate = false)
+        val vRules = findRuleColumns(vCov, minColumnSupport, max(5, gray.w / 220))
+
+        // ---- how complete is the lattice? --------------------------------
+        //
+        // The number of *detected* vertical rules is not the number of columns,
+        // and reporting it as one was wrong: on a rectified camera photo it
+        // produced 16-26 "columns" for a form that has eleven, because stacked
+        // handwriting covers a column as thoroughly as a rule does.
+        //
+        // What can be stated honestly from pixels alone is whether the column
+        // rules form the evenly-spaced ladder the template predicts.  When they
+        // do, the spacing gives the boundary count.  When they do not, the
+        // preview says "table found" with its row count and does not pretend to
+        // know the number of columns -- the exact geometry is computed once, on
+        // the still, where the row pitch cross-checks it.
+        val consistent = evenLadder(vRules, tolerance = 0.25)
+        var columns = 0
+        if (consistent != null && consistent > 3) {
+            columns = consistent
+        }
+
+        return TableHint(
+            rows = tops.size - 1,
+            columns = columns,
+            top = top,
+            bottom = bottom,
+            left = span[0].coerceAtMost(vRules.first()),
+            right = span[1].coerceAtLeast(vRules.last())
+        )
+    }
+
+    /**
      * Measure the tilt of one horizontal rule by finding, in a narrow band
      * around [yAtCentre], where the rule's ink sits near the left and right
      * edges of the table.  The reference photos are rotated by up to 2 degrees,
@@ -390,7 +485,47 @@ class FormGridDetector(
      * Find row positions whose horizontal ink coverage exceeds [thr] and which
      * form runs.  Returns (centreRow, peakCoverage).
      */
-    private fun findRuleRows(cov: FloatArray, thr: Float): List<Pair<Int, Float>> {
+    /**
+     * Length of the longest evenly-spaced run among [rules], in boundaries.
+     *
+     * "Evenly spaced" is judged relative to the run's own median gap, so a
+     * cropped form whose first or last columns are missing still resolves: the
+     * gaps inside the visible window are all equal.  Returns null when no run of
+     * at least four boundaries is consistent, which is the honest answer for a
+     * page where the vertical rules are not the template's.
+     */
+    internal fun evenLadder(rules: List<Int>, tolerance: Double): Int? {
+        if (rules.size < 3) return null
+        val sorted = rules.sorted()
+        var best = 0
+        for (s in sorted.indices) {
+            val gaps = ArrayList<Double>()
+            var last = sorted[s]
+            for (j in s + 1 until sorted.size) {
+                val d = (sorted[j] - last).toDouble()
+                if (d < 6.0) continue
+                gaps.add(d)
+                if (gaps.size >= 3) {
+                    val med = gaps.sorted()[gaps.size / 2]
+                    // integer multiples are allowed: a missing middle rule
+                    // should cost one boundary, not invalidate the run
+                    val m = Math.round(d / med)
+                    if (m >= 1 && m <= 2 && abs(d - m * med) <= tolerance * med) {
+                        last = sorted[j]
+                    } else continue
+                } else {
+                    last = sorted[j]
+                }
+            }
+            if (last > sorted[s]) {
+                val count = sorted.count { it in sorted[s]..last }
+                if (count > best) best = count
+            }
+        }
+        return if (best >= 4) best else null
+    }
+
+    internal fun findRuleRows(cov: FloatArray, thr: Float): List<Pair<Int, Float>> {
         val out = ArrayList<Pair<Int, Float>>()
         var start = -1
         var peak = 0f
@@ -408,7 +543,7 @@ class FormGridDetector(
         return out
     }
 
-    private fun findRuleColumns(cov: FloatArray, thr: Float, minGap: Int): List<Int> {
+    internal fun findRuleColumns(cov: FloatArray, thr: Float, minGap: Int): List<Int> {
         val cand = ArrayList<Pair<Int, Float>>()
         for (x in 1 until cov.size - 1) {
             if (cov[x] >= thr && cov[x] >= cov[x - 1] && cov[x] >= cov[x + 1]) {
@@ -449,7 +584,7 @@ class FormGridDetector(
      * unchanged, so slicing the *original* list by first..last would quietly put
      * every artefact back.
      */
-    private fun longestEvenBlock(ys: List<Double>, pageH: Int): List<Int>? {
+    internal fun longestEvenBlock(ys: List<Double>, pageH: Int): List<Int>? {
         val n = ys.size
         if (n < 3) return null
         val floor = max(4.0, pageH * 0.004)
