@@ -219,7 +219,8 @@ class FormGridDetector(
 
         // ---- vertical rules ---------------------------------------------
         val vMask = ImageOps.openVertical(ink, max(20, (yBottom - yTop) / 26))
-        val vCov = ImageOps.columnCoverage(vMask, yTop, yBottom, dilate = false)
+        val vCovRaw = ImageOps.columnCoverage(vMask, yTop, yBottom, dilate = false)
+        val vCov = dropBorderArtefacts(ink, vCovRaw, yTop, yBottom)
         val vRules = findRuleColumns(vCov, minColumnSupport, max(5, gray.w / 220))
         if (vRules.size < 2) {
             AppLog.add(
@@ -485,6 +486,55 @@ class FormGridDetector(
      * Find row positions whose horizontal ink coverage exceeds [thr] and which
      * form runs.  Returns (centreRow, peakCoverage).
      */
+    /**
+     * Remove column "rules" that are really the picture's own edge.
+     *
+     * Both camera photos and several of the reference scans carry a dark one- or
+     * two-pixel column wherever the capture ends.  On the user's ۲۳۳۵۴۷ scan the
+     * last pixel column reads 16-102 against paper at ~230, so [ImageOps.adaptiveInk]
+     * marks it as ink from top to bottom and it survives `openVertical` with a
+     * coverage of exactly 1.0: a perfect, perfectly fake, full-height rule
+     * pinned to the image border.
+     *
+     * The template latches onto it, because a fit anchored on the border can be
+     * slid along the page and still score the same.  Measured on that image, the
+     * best fit put the date column's boundary at x=1717 -- 17 px outside a
+     * 1700 px page -- so the date column was dropped and the scan reported five
+     * columns where it visibly has six.
+     *
+     * The test is what the two have in common everywhere except the artefact:
+     * a printed rule covers the *table* and stops there, while an edge artefact
+     * covers the whole picture.  Measured on that image, 1689 (a real rule)
+     * scores 0.31 over the image height and 1699 (the artefact) scores 1.00, so
+     * the two are not close.  Only columns already inside the table band are
+     * considered, so this cannot remove a rule that happens to be tall.
+     */
+    private fun dropBorderArtefacts(
+        ink: Gray,
+        coverage: FloatArray,
+        yTop: Int,
+        yBottom: Int
+    ): FloatArray {
+        val out = coverage.copyOf()
+        for (x in out.indices) {
+            if (out[x] < minColumnSupport) continue
+            var overImage = 0
+            for (y in 0 until ink.h) if (ink[x, y].toInt() != 0) overImage++
+            val imageFraction = overImage.toFloat() / ink.h.coerceAtLeast(1)
+            val bandFraction = (yBottom - yTop).toFloat() / ink.h.coerceAtLeast(1)
+            // Ink covering more of the *whole picture* than the table itself
+            // spans is not part of the table -- it is the frame.
+            if (imageFraction > bandFraction * 1.6 && imageFraction > 0.85) {
+                AppLog.add(
+                    "تشخیص جدول: ستون x=$x کنار گذاشته شد " +
+                        "(جوهر تمام‌قد تصویر=${"%.2f".format(imageFraction)} — لبهٔ تصویر)"
+                )
+                out[x] = 0f
+            }
+        }
+        return out
+    }
+
     /**
      * Length of the longest evenly-spaced run among [rules], in boundaries.
      *
