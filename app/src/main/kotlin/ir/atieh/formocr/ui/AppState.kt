@@ -84,7 +84,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (outcome == null) {
                     _progress.value = Progress(
                         stage = "تشخیص جدول", finished = true,
-                        error = "جدول فرم در تصویر پیدا نشد. تصویر را کامل‌تر و با نور یکنواخت بگیرید."
+                        error = "جدول فرم در تصویر پیدا نشد.\n" +
+                            "• صفحه را صاف و موازی دوربین بگیرید (کجی بیش از ۲ درجه جدول را خراب می‌کند)\n" +
+                            "• کل جدول، با حاشیه، داخل کادر باشد\n" +
+                            "• نور یکنواخت باشد و سایه روی جدول نیفتد"
                     )
                     onDone(null)
                     return@launch
