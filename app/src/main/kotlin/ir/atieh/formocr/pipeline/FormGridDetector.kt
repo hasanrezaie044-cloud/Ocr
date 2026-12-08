@@ -144,13 +144,13 @@ class FormGridDetector(
             AppLog.add("تشخیص جدول: نردبان فقط $rows ردیف (حداقل ۵)")
             return null
         }
+        val yTop = bodyTops.first().first
+        val yBottom = bodyTops.last().first
+        val pitch = (yBottom - yTop).toDouble() / rows
         if (rows !in 20..60) {
             AppLog.add("تشخیص جدول: $rows ردیف بیرون از محدودهٔ فرم (۲۰..۶۰)؛ pitch=${"%.1f".format(pitch)}")
             return null
         }
-        val yTop = bodyTops.first().first
-        val yBottom = bodyTops.last().first
-        val pitch = (yBottom - yTop).toDouble() / rows
 
         // ---- vertical rules ---------------------------------------------
         val vMask = ImageOps.openVertical(ink, max(20, (yBottom - yTop) / 26))
