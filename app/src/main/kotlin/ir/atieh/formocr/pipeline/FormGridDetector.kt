@@ -117,9 +117,10 @@ class FormGridDetector(
         // snap each predicted rule to the nearest real one, else keep the prediction
         val bounds = IntArray(pred.size) { k ->
             val x = pred[k]
+            // vRules are integer pixel columns; the prediction is a Double.
             val near = vRules.filter { abs(it - x) <= tol }
             if (near.isEmpty()) x.roundToInt()
-            else near.minByOrNull { abs(it - x) }!!.roundToInt()
+            else near.minByOrNull { abs(it - x) }!!
         }
         for (k in 1 until bounds.size) {
             if (bounds[k] <= bounds[k - 1] + 3) bounds[k] = bounds[k - 1] + 3

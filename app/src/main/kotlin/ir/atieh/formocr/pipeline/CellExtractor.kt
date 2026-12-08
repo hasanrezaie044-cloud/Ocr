@@ -55,10 +55,10 @@ object CellExtractor {
                 val x1f = x1.toFloat()
                 val xa = x0f + (x1f - x0f) * INSET_X.toFloat()
                 val xb = x1f - (x1f - x0f) * INSET_X.toFloat()
-                val ya0 = lerpAt(top, sTop, xa, grid.centreX) - (bot - top) * INSET_Y * 0.5f
-                val ya1 = lerpAt(bot, sBot, xa, grid.centreX) + (bot - top) * INSET_Y * 0.5f
-                val yb0 = lerpAt(top, sTop, xb, grid.centreX) - (bot - top) * INSET_Y * 0.5f
-                val yb1 = lerpAt(bot, sBot, xb, grid.centreX) + (bot - top) * INSET_Y * 0.5f
+                val ya0 = lerpAt(top, sTop, xa, grid.centreX) - (bot - top) * INSET_Y.toFloat() * 0.5f
+                val ya1 = lerpAt(bot, sBot, xa, grid.centreX) + (bot - top) * INSET_Y.toFloat() * 0.5f
+                val yb0 = lerpAt(top, sTop, xb, grid.centreX) - (bot - top) * INSET_Y.toFloat() * 0.5f
+                val yb1 = lerpAt(bot, sBot, xb, grid.centreX) + (bot - top) * INSET_Y.toFloat() * 0.5f
                 val w = maxOf(24, (xb - xa).roundToInt())
                 val h = maxOf(16, ((ya1 + yb1) / 2 - (ya0 + yb0) / 2).roundToInt())
                 // keep the cell's own aspect ratio, clamped, so the digit net

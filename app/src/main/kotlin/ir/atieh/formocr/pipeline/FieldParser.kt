@@ -1,5 +1,13 @@
 package ir.atieh.formocr.pipeline
 
+// The branches of a nested sealed class are not brought into scope by a
+// typealias, so import them explicitly; the `when` matches below are then
+// exhaustive and need no else.
+import ir.atieh.formocr.pipeline.PersianText.ParseResult
+import ir.atieh.formocr.pipeline.PersianText.ParseResult.Ambiguous
+import ir.atieh.formocr.pipeline.PersianText.ParseResult.Failed
+import ir.atieh.formocr.pipeline.PersianText.ParseResult.Ok
+
 /**
  * Turns raw per-cell readings into typed field values.
  *

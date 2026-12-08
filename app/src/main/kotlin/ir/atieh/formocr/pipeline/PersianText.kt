@@ -252,11 +252,3 @@ object PersianText {
         '\u06F5' to '\u06F1',   // ۵ ۱
     )
 }
-
-/**
- * [PersianText.ParseResult] is nested inside the object, so callers outside it
- * cannot refer to `ParseResult` or to its `Ok` / `Ambiguous` / `Failed` branches
- * without the full path.  FieldParser matches on those branches in a dozen
- * places and reads much better unqualified, so publish a top-level alias.
- */
-typealias ParseResult = PersianText.ParseResult
