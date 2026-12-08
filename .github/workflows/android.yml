@@ -108,43 +108,49 @@ jobs:
           set -o pipefail
           ./gradlew --no-daemon --stacktrace testDebugUnitTest 2>&1 | tee build-test.log
 
-      - name: Assemble Debug APK
+      - name: Assemble installable APKs
         # The release APK is unsigned unless signing secrets are configured, and
-        # Android refuses to install an unsigned package.  That is what "it says
+        # Android refuses to install an unsigned package: that is what "it says
         # it is unsigned" means when someone tries to sideload it.
         #
-        # The debug variant is signed automatically with the standard debug key,
-        # so this is the build to hand to anyone who wants the app on a phone.
-        # It installs alongside a release build because the id ends in ".debug".
+        # Two installable builds are produced instead:
+        #   sideload — release code (R8 + shrinking) signed with the debug key.
+        #              Same application id as release, so it replaces an install
+        #              and keeps its data.  This is the one to download.
+        #   debug    — unminified, separate application id, for diagnostics.
         run: |
           set -o pipefail
-          ./gradlew --no-daemon --stacktrace assembleDebug 2>&1 | tee -a build-test.log
+          ./gradlew --no-daemon --stacktrace assembleDebug assembleSideload 2>&1 | tee -a build-test.log
 
-      - name: Verify the debug APK is signed
+      - name: Verify the installable APKs are signed
         run: |
           set -euo pipefail
-          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
-          test -n "$APK" || { echo "::error::no debug APK produced"; exit 1; }
-          echo "APK: $APK"
-          ls -la "$APK"
-          unzip -l "$APK" > /dev/null || { echo "::error::debug APK is not a valid zip"; exit 1; }
           BT="$ANDROID_HOME/build-tools/35.0.0"
-          # A sideloadable APK must be signed: apksigner exits 0 only when the
-          # signatures actually verify.
-          "$BT/apksigner" verify --print-certs "$APK" > /tmp/debug-certs.txt \
-            || { echo "::error::debug APK signature does not verify"; exit 1; }
-          cat /tmp/debug-certs.txt
-          unzip -l "$APK" | grep -q 'assets/models/digits_crnn.onnx' || {
-            echo "::error::digit model missing from debug APK"; exit 1; }
-          unzip -l "$APK" | grep -q 'assets/tessdata/fas.traineddata' || {
-            echo "::error::traineddata missing from debug APK"; exit 1; }
-          echo "Debug APK verified: signed, valid zip, OCR assets present."
+          SL=$(find app/build/outputs/apk/sideload -name '*.apk' 2>/dev/null | head -n 1)
+          DBG=$(find app/build/outputs/apk/debug -name '*.apk' 2>/dev/null | head -n 1)
+          test -n "$SL" || { echo "::error::no sideload APK produced"; exit 1; }
+          test -n "$DBG" || { echo "::error::no debug APK produced"; exit 1; }
+          for APK in "$SL" "$DBG"; do
+            echo "--- $APK"
+            ls -la "$APK"
+            unzip -l "$APK" > /dev/null || { echo "::error::$APK is not a valid zip"; exit 1; }
+            # apksigner exits 0 only when the signatures actually verify
+            "$BT/apksigner" verify --print-certs "$APK" \
+              || { echo "::error::$APK signature does not verify"; exit 1; }
+            for asset in assets/models/digits_crnn.onnx assets/tessdata/fas.traineddata; do
+              unzip -l "$APK" | grep -q "$asset" \
+                || { echo "::error::$asset missing from $APK"; exit 1; }
+            done
+          done
+          echo "Sideload APK: $(du -h "$SL" | cut -f1)  Debug APK: $(du -h "$DBG" | cut -f1)"
 
-      - name: Upload debug APK
+      - name: Upload installable APKs
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: app-installable-apks
+          path: |
+            app/build/outputs/apk/sideload/*.apk
+            app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
       - name: Publish the installable APK on a Release
@@ -155,8 +161,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
-          test -n "$APK" || { echo "::error::no debug APK to publish"; exit 1; }
+          APK=$(find app/build/outputs/apk/sideload -name '*.apk' | head -n 1)
+          test -n "$APK" || APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
+          test -n "$APK" || { echo "::error::no installable APK to publish"; exit 1; }
           ASSET="formocr-$(git rev-parse --short HEAD).apk"
           cp "$APK" "$ASSET"
           {
