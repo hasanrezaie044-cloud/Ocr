@@ -1,6 +1,8 @@
 package ir.atieh.formocr.pipeline
 
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Connected-component labelling over a binary [Gray] mask.
@@ -145,36 +147,81 @@ object Components {
     }
 
     /**
-     * Turn the unordered set of border pixels into an ordered loop.
+     * Walk a region's boundary as an ordered loop.
      *
-     * Walking nearest-neighbour is enough here and far cheaper than a true
-     * boundary follower: the points are one pixel apart on a rasterised outline,
-     * so the nearest unvisited point is almost always the next one along.  The
-     * result is only used to estimate corner positions, so a slightly ragged
-     * order in a tight concavity does not matter.
+     * This was originally a nearest-neighbour sort over the border pixel set,
+     * which is O(n^2): a sheet's outline at the analyser's working width is
+     * already ~2000 pixels, so every frame spent roughly two million distance
+     * comparisons ordering a list whose only purpose is corner estimation.  On
+     * the live preview that is the difference between 5 fps and 20.
+     *
+     * Moore boundary tracing instead.  Start at the topmost-leftmost foreground
+     * pixel, which is guaranteed to be on the outer boundary, then repeatedly
+     * examine the eight neighbours clockwise from where we came from and step to
+     * the first one still inside the region.  Each pixel is visited a constant
+     * number of times, so the walk is O(perimeter) -- and it produces a
+     * genuinely ordered loop, which the old version did not.
      */
-    private fun tracePerimeter(points: List<FloatArray>, @Suppress("UNUSED_PARAMETER") w: Int): List<FloatArray> {
+    private fun tracePerimeter(points: List<FloatArray>, w: Int): List<FloatArray> {
         if (points.size <= 4) return points
-        val remaining = points.toMutableList()
-        val out = ArrayList<FloatArray>(points.size)
-        // Start at the topmost-then-leftmost point so the walk is deterministic.
-        var current = remaining.minByOrNull { it[1] * 100000f + it[0] } ?: return points
-        out.add(current)
-        remaining.remove(current)
-        while (remaining.isNotEmpty()) {
-            var bestI = -1
-            var bestD = Float.MAX_VALUE
-            for (i in remaining.indices) {
-                val p = remaining[i]
-                val d = abs(p[0] - current[0]) + abs(p[1] - current[1])
-                if (d < bestD) { bestD = d; bestI = i }
-                if (bestD <= 1.5f) break
-            }
-            if (bestI < 0) break
-            current = remaining.removeAt(bestI)
-            out.add(current)
+        val inside = HashSet<Long>(points.size * 2)
+        var maxY = 0
+        for (p in points) {
+            inside.add(p[1].toLong() * w + p[0].toLong())
+            if (p[1].toInt() > maxY) maxY = p[1].toInt()
         }
-        return out
+        val h = maxY + 1
+        // Moore neighbourhood, clockwise from north.  `bdir` is the direction
+        // pointing back at the pixel we came from; the scan for the next
+        // boundary pixel starts just past it, which is what keeps the walk on
+        // the outside instead of cutting through the region.
+        val dx = intArrayOf(0, 1, 1, 1, 0, -1, -1, -1)
+        val dy = intArrayOf(-1, -1, 0, 1, 1, 1, 0, -1)
+
+        var sx = points[0][0].toInt()
+        var sy = points[0][1].toInt()
+        for (p in points) {
+            val px = p[0].toInt()
+            val py = p[1].toInt()
+            if (py < sy || (py == sy && px < sx)) { sx = px; sy = py }
+        }
+
+        fun inb(x: Int, y: Int): Boolean =
+            x >= 0 && y >= 0 && x < w && y < h && inside.contains(y.toLong() * w + x.toLong())
+
+        val loop = ArrayList<FloatArray>()
+        loop.add(floatArrayOf(sx.toFloat(), sy.toFloat()))
+        var bx = sx - 1          // the start's topmost-leftmost position means
+        var by = sy              // west of it is outside the region
+        var cx = sx
+        var cy = sy
+        val limit = points.size * 4 + 64
+        while (loop.size < limit) {
+            var bdir = 0
+            for (i in 0 until 8) {
+                if (cx + dx[i] == bx && cy + dy[i] == by) { bdir = i; break }
+            }
+            var stepped = false
+            for (k in 1..8) {
+                val d = (bdir + k) % 8
+                val nx = cx + dx[d]
+                val ny = cy + dy[d]
+                if (inb(nx, ny)) {
+                    // Everything tested before this one is outside, so the last
+                    // tested direction is a valid backtrack reference.
+                    bx = cx + dx[(d - 1 + 8) % 8]
+                    by = cy + dy[(d - 1 + 8) % 8]
+                    cx = nx
+                    cy = ny
+                    loop.add(floatArrayOf(cx.toFloat(), cy.toFloat()))
+                    stepped = true
+                    break
+                }
+            }
+            if (!stepped) break
+            if (cx == sx && cy == sy && loop.size > 2) break
+        }
+        return if (loop.size >= 8) loop else points
     }
 }
 

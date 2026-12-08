@@ -131,8 +131,10 @@ object DocumentDetector {
      */
     fun find(gray: Gray): Quad? {
         if (gray.w < 80 || gray.h < 80) return null
-        val scale = min(1.0f, WORK_WIDTH.toFloat() / gray.w)
-        val small = if (scale < 1f) ImageOps.resizeIfNeeded(gray, scale) else gray
+        // resizeIfNeeded takes a growth factor, not a target width, and returns
+        // the source unchanged when the factor is <= 1.
+        val factor = WORK_WIDTH.toDouble() / gray.w
+        val small = if (factor < 1.0) ImageOps.resizeIfNeeded(gray, factor) else gray
         if (small.w < 60 || small.h < 60) return null
 
         val mask = paperMask(small) ?: return null
@@ -153,7 +155,7 @@ object DocumentDetector {
     private fun paperMask(g: Gray): Gray? {
         val radius = max(9, g.w / 12)
         val baseline = ImageOps.boxBlur(g, radius)
-        val diff = Gray(g.w, g.h)
+        val diff = Gray.of(g.w, g.h, 0)
         var maxDiff = 0
         for (i in 0 until g.w * g.h) {
             val d = (g.data[i].toInt() and 0xFF) - (baseline.data[i].toInt() and 0xFF)
@@ -166,7 +168,7 @@ object DocumentDetector {
 
         val t = min(ImageOps.otsu(diff), maxDiff - 1)
         if (t < 6) return null
-        val bin = Gray(g.w, g.h)
+        val bin = Gray.of(g.w, g.h, 0)
         for (i in 0 until g.w * g.h) {
             bin.data[i] = if ((diff.data[i].toInt() and 0xFF) > t) 255.toByte() else 0
         }
