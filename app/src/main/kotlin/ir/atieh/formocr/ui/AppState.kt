@@ -89,7 +89,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setScanMode(mode: ScanMode) {
         if (_scanMode.value == mode) return
         _scanMode.value = mode
-        renderDisplay()
+        // Launched, not called: the enhancement runs on Dispatchers.Default and
+        // takes a second on a full page, so it cannot occupy the click handler.
+        viewModelScope.launch { renderDisplay() }
     }
 
     /**

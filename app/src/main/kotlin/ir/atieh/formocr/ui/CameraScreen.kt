@@ -212,7 +212,7 @@ fun CameraScreen(
                         if (cause != null) {
                             AppLog.add(
                                 "دوربین: بسته شد — ${cause.code} " +
-                                    "${cause.cause?.message ?: cause.message ?: ""}".trim()
+                                    (cause.cause?.message ?: "")
                             )
                         }
                     } else {
