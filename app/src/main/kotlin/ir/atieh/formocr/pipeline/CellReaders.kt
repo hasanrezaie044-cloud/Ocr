@@ -215,7 +215,17 @@ class DateReader(
         }
         // ---- structural decode first ------------------------------------
         val decoded = DateSkeleton.decode(cell, recognizer, singleChar)
+        if (decoded == null) {
+            // Keep the reason in the log: a cell that refuses the skeleton is
+            // the one a bug report needs to name, and "no date" on its own does
+            // not say whether the crop, the segmentation or the engines failed.
+            AppLog.add(
+                "تاریخ ردیف $row: ساختار ۴-۲-۲ تشخیص نشد — خوانش خطی قدیمی آزموده شد " +
+                    "(اندازه سلول ${cell.w}×${cell.h})"
+            )
+        }
         if (decoded != null) {
+            AppLog.add("تاریخ ردیف $row: ${decoded.canonical} | ${decoded.trace}")
             return Result(
                 FieldValue(
                     column = column, row = row,

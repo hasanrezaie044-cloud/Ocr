@@ -127,7 +127,16 @@ object DateSkeleton {
         /** True when at least one glyph needed an engine to decide. */
         val needsReview: Boolean,
         /** Which parts need review, in Persian, for the field note. */
-        val detail: String
+        val detail: String,
+        /**
+         * Per-slot evidence, e.g. `1r 4c.97 0r 5t / 0r 7c1.0 / 0r 8t`.
+         *
+         * `r` = decided by rule (dot-zero / stroke), `c` = the CRNN with its
+         * confidence, `t` = Tesseract, `+` = both engines agreed.  Recorded so a
+         * disagreement in the field can be traced to the glyph that caused it
+         * without re-running the scan.
+         */
+        val trace: String
     )
 
     /**
@@ -153,17 +162,26 @@ object DateSkeleton {
         // ---- glyphs through both engines ------------------------------
         val digits = CharArray(10)
         val uncertainSlots = ArrayList<Int>()
+        val trace = StringBuilder()
         var pos = 0
         for (s in slots) {
+            if (trace.isNotEmpty()) trace.append(' ')
             when (s) {
-                is Slot.Rule -> { digits[pos++] = s.digitAscii }
-                is Slot.Slash -> { digits[pos++] = '/' }
+                is Slot.Rule -> { digits[pos++] = s.digitAscii; trace.append(s.digitAscii).append('r') }
+                is Slot.Slash -> { digits[pos++] = '/'; trace.append('/') }
                 is Slot.Glyph -> {
                     val crnn = readCrnn(s.component, ink, cell.w, recognizer)
                     val tess = readTess(s.component, cell, ink, singleChar)
                     val decision = decide(crnn, tess) ?: return null
                     if (decision.flagged) uncertainSlots.add(digitSlot(pos))
                     digits[pos++] = decision.digit
+                    trace.append(decision.digit)
+                    if (crnn.digit == tess && crnn.digit != null) {
+                        trace.append('+').append("%.2f".format(crnn.confidence))
+                    } else {
+                        trace.append('c').append(crnn.digit ?: "-")
+                        trace.append("/t").append(tess ?: "-")
+                    }
                 }
             }
         }
@@ -182,7 +200,7 @@ object DateSkeleton {
         } else {
             "ارقام نامطمئن: " + uncertainSlots.distinct().joinToString("،") { slotName(it) }
         }
-        return Outcome(canonical, review, detail)
+        return Outcome(canonical, review, detail, trace.toString())
     }
 
     /** Map a skeleton position (0-9, slashes included) to the 8-digit index. */
