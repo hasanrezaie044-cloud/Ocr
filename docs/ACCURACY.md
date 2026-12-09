@@ -96,3 +96,65 @@ recognition figure is 87.8 %.** The remaining error is concentrated in two
 columns with structural causes (see above) and in a dataset far too small to
 tune against. Reporting a single number without the per-column table would be
 misleading, so both are in the README and here.
+
+## The date column (تاریخ) — 1.4.0
+
+Until 1.4.0 the date column was not "weak", it was **empty**: none of the 38
+date cells of the reference page produced a value. Two independent causes, both
+measured:
+
+* the digit CRNN has ten digit classes and no separator class, so it can never
+  emit `1405/07/01`. On this writer it also reads the dot-zero («۰») as «۶» or
+  drops it;
+* Tesseract in `PSM_SINGLE_LINE` needs the digits to form a line; a 4-5 px dot
+  between 15-17 px glyphs is not a line, so the dots were discarded and the
+  8-digit regroup in `DateReader` then failed every time.
+
+1.4.0 decodes the cell structurally (`DateSkeleton`): segment into ink
+components, require the 4-2-2 layout (ten slots), classify dot-zeros by height
+and «۱»/separators by stroke slant **without an engine**, and put only the
+remaining glyphs through both engines with a measured trust table.
+
+### What changed the number
+
+The glyph tensor was the other half of the problem. `CellPreparer` uses a box
+average, which is right for a wide cell and wrong for a 10x17 glyph blown up
+2.6x — the thin pen strokes become grey mush. Measured on the same 38 cells,
+same segmentation, same decision table, only the resampler changed:
+
+| glyph resampling | cells exact |
+|---|---:|
+| box average (`CellPreparer.cropResize`) | 15 / 38 |
+| bilinear | 27 / 38 |
+| bicubic | 36 / 38 |
+| **Lanczos-3 (integer weights)** | **37 / 38** |
+
+`Lanczos3` is therefore used for isolated glyphs; whole-cell tensors keep the
+training-compatible box average.
+
+### Result
+
+Offline replay of the shipped algorithm over the 38 reference cells
+(`/tmp/ocrtest/v3sim.py`, kept out of the repo because it needs a 2.6 MB
+tessdata download):
+
+* 38 / 38 segment into the 4-2-2 skeleton;
+* 37 decoded and correct;
+* 1 refused (row 37's day digit: the two engines disagree and neither is
+  trustworthy) — reported blank with a note, not guessed;
+* **38 / 38 decoded cells carry at least one flagged glyph**, so every date is
+  marked «نیاز به بازبینی» in the export. The year's triangle «۵» is ambiguous
+  between ۵ and ۶ in both engines; the flag is not noise, it is the honest
+  state of the evidence.
+
+The ground truth for those 38 dates is itself a reading of the page (day glyphs
+verified visually for rows 20 and 36), not a printed reference table, so 37/38
+is the accuracy of the reader against a careful human reading, not against
+infallible data.
+
+### Not claimed
+
+No on-device measurement exists for 1.4.0 yet. Everything above is offline
+replay of the same algorithm on the same crops, with the same integer resampler
+the device runs. The per-row trace (`تاریخ ردیف N: canonical | evidence`) is in
+the diagnostics log precisely so the first real scan can be checked against it.
