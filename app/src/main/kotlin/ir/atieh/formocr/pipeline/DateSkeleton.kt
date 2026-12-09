@@ -407,14 +407,16 @@ object DateSkeleton {
      *    favour of Tesseract's;
      *  * the CRNN's reliable classes (۲۴۷۹) are kept even when Tesseract
      *    abstains;
-     *  * a CRNN «۰» or «۳» on a big glyph is a hallucination — «۰» because there
-     *    is no big zero in this cell (the zeros are dots, classified by size),
-     *    «۳» because on neither page is a real ۳ ever read that way while the
-     *    F-shape ۴ is (0.53-0.90 confidence), whereas Tesseract reads ۴ 52
-     *    times out of 52.  In both cases Tesseract naming one of ۲۴۷۹ is the
-     *    only evidence available, so it is taken and flagged.  A caret «۸» can
-     *    never be lost this way because Tesseract's «۸» is honoured one branch
-     *    above;
+     *  * a CRNN «۰» or «۳» on a big glyph is impossible, not uncertain — «۰»
+     *    because there is no big zero in this cell (zeros are dots, classified
+     *    by size), «۳» because measured over both pages (58 glyph cells, 244
+     *    slots) the CRNN never read a real ۳ while it read the F-shape ۴ as ۳
+     *    at 0.53-0.90 confidence, and Tesseract read ۴ 52 times out of 52.
+     *    Tesseract naming one of ۲۴۷۸۹ is then the only evidence there is, so it
+     *    is taken and flagged; otherwise the glyph is unreadable.  This is
+     *    checked *before* agreement, because two engines agreeing on an
+     *    impossible digit is still impossible.  A caret «۸» cannot be lost by
+     *    it: Tesseract's «۸» is honoured one branch above;
      *  * nothing else is accepted.
      *
      * Measured effect of that last rule on the reference page: 37/38 -> 38/38
@@ -423,6 +425,19 @@ object DateSkeleton {
      */
     private fun decide(crnn: Crnn, tess: Char?): Decision? {
         val c = crnn.digit
+        // «۰» and «۳» are checked before agreement, because agreement on them is
+        // not evidence: neither is a digit this writer puts in a date cell (the
+        // zeros are dots, classified by size) and Tesseract's «۳» is its answer
+        // for ۴/۲/۶.  Two engines agreeing on an impossible digit is still
+        // impossible.
+        if (c == '0' || c == '3') {
+            // «۸» belongs here too: the CRNN's other measured hallucination is
+            // the full-height caret «۸», which it calls «۰», and Tesseract is
+            // reliable on that shape (7/7 on the reference page).  Dropping it
+            // from this list cost 6 of 38 cells when the branch was first
+            // written.
+            return if (tess != null && tess in "24789") Decision(tess, flagged = true) else null
+        }
         if (c != null && tess != null && c == tess) {
             val certain = crnn.confidence >= CONF_BAR && c != '5' && c != '6'
             return Decision(c, flagged = !certain)
@@ -435,18 +450,6 @@ object DateSkeleton {
         if (crnn.confidence < CONF_BAR && tess != null) return Decision(tess, flagged = true)
         if (tess == '8') return Decision('8', flagged = true)
         if (c in "2479") return Decision(c, flagged = true)
-        if (c == '0' || c == '3') {
-            // Neither «۰» nor «۳» is a digit this writer produces in a date
-            // cell.  Zeros are dots and were classified by size, so a big «۰»
-            // is a hallucination (measured on a caret «۸»).  And measured over
-            // both pages (58 glyph cells, 244 slots): the CRNN never said «۳»
-            // for a real ۳ — it says «۳» for the F-shape «۴», at 0.53-0.90
-            // confidence — while Tesseract read ۴ correctly 52 times out of
-            // 52.  So a CRNN «۳» is the least trustworthy answer in the table,
-            // not the most: hand the glyph to Tesseract's reliable classes.
-            if (tess != null && tess in "2479") return Decision(tess, flagged = true)
-            return null
-        }
         return Decision(c, flagged = true)
     }
 

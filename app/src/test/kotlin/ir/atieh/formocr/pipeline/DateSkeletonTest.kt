@@ -225,6 +225,10 @@ class DateSkeletonFusionTest {
         // and with no corroboration it is unreadable rather than a ۳
         assertNull(fuse('3', 0.95f, null))
         assertNull(fuse('3', 0.95f, '3'))
+        // Tesseract's caret ۸ must still be recovered from a CRNN ۰ or ۳:
+        // dropping ۸ from the reliable list cost 6 of 38 reference cells.
+        assertEquals('8' to true, fuse('0', 1.0f, '8'))
+        assertEquals('8' to true, fuse('3', 0.9f, '8'))
     }
 
     @Test
