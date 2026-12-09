@@ -140,3 +140,89 @@ class DateSkeletonTest {
         assertEquals('0', out[8])
     }
 }
+
+/**
+ * The decision table itself, with no engine and no image.
+ *
+ * Every branch here was measured on the 38 reference cells; the comment on each
+ * says which.  This is the part of the reader that turns "two engines disagree"
+ * into either a flagged digit or a refusal, and it is where a silent wrong date
+ * would come from if it broke.
+ */
+class DateSkeletonFusionTest {
+
+    private fun fuse(c: Char?, conf: Float = 0.9f, t: Char?): Pair<Char?, Boolean>? =
+        DateSkeleton.fuse(c, conf, t)
+
+    @Test
+    fun `agreement on a reliable class is the only clean outcome`() {
+        assertEquals('4' to false, fuse('4', 0.99f, '4'))
+        assertEquals('7' to false, fuse('7', 0.99f, '7'))
+        assertEquals('2' to false, fuse('2', 0.99f, '2'))
+        assertEquals('9' to false, fuse('9', 0.99f, '9'))
+    }
+
+    @Test
+    fun `agreement on 5 or 6 is still flagged`() {
+        // The CRNN flips between these two shapes; agreement does not make a
+        // coin flip certain.
+        assertEquals('5' to true, fuse('5', 1.0f, '5'))
+        assertEquals('6' to true, fuse('6', 1.0f, '6'))
+    }
+
+    @Test
+    fun `low confidence CRNN loses to Tesseract`() {
+        assertEquals('5' to true, fuse('6', 0.40f, '5'))
+        assertEquals('4' to true, fuse('0', 0.30f, '4'))
+    }
+
+    @Test
+    fun `five versus six goes to Tesseract`() {
+        assertEquals('6' to true, fuse('5', 0.95f, '6'))
+        assertEquals('5' to true, fuse('6', 0.95f, '5'))
+        // and with no Tesseract opinion the CRNN answer survives, flagged
+        assertEquals('5' to true, fuse('5', 0.99f, null))
+    }
+
+    @Test
+    fun `Tesseract caret eight always wins`() {
+        // The CRNN reads the caret ۸ as ۰@1.00 or ۸۰; Tesseract gets it 7/7.
+        assertEquals('8' to true, fuse('0', 1.0f, '8'))
+        assertEquals('8' to true, fuse(null, 0f, '8'))
+        assertEquals('8' to true, fuse('2', 0.99f, '8'))
+    }
+
+    @Test
+    fun `a hallucinated big zero is not a digit`() {
+        // No big zero exists in this cell: zeros are dots and were classified by
+        // size.  With no corroboration the glyph is unreadable.
+        assertNull(fuse('0', 0.99f, null))
+        // Tesseract's «۳» is never evidence (it says ۳ for ۴/۲/۶).
+        assertNull(fuse('0', 0.99f, '3'))
+    }
+
+    @Test
+    fun `a hallucinated big zero yields to Tesseract on the reliable classes`() {
+        // Row 37's day: CRNN read the hook ۲ as ۰ at 0.95, Tesseract read ۲.
+        // Before this rule the whole date was refused; now it is read, flagged.
+        assertEquals('2' to true, fuse('0', 0.95f, '2'))
+        assertEquals('4' to true, fuse('0', 0.88f, '4'))
+    }
+
+    @Test
+    fun `CRNN only, on a reliable class, is kept and flagged`() {
+        assertEquals('4' to true, fuse('4', 0.99f, null))
+        assertEquals('7' to true, fuse('7', 0.93f, null))
+    }
+
+    @Test
+    fun `Tesseract only is taken, flagged`() {
+        assertEquals('4' to true, fuse(null, 0f, '4'))
+        assertEquals('5' to true, fuse(null, 0f, '5'))
+    }
+
+    @Test
+    fun `nothing at all is a refusal`() {
+        assertNull(fuse(null, 0f, null))
+    }
+}

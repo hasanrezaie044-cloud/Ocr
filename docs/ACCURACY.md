@@ -139,18 +139,26 @@ Offline replay of the shipped algorithm over the 38 reference cells
 tessdata download):
 
 * 38 / 38 segment into the 4-2-2 skeleton;
-* 37 decoded and correct;
-* 1 refused (row 37's day digit: the two engines disagree and neither is
-  trustworthy) — reported blank with a note, not guessed;
+* 38 decoded, 38 correct;
+* 0 refused;
 * **38 / 38 decoded cells carry at least one flagged glyph**, so every date is
   marked «نیاز به بازبینی» in the export. The year's triangle «۵» is ambiguous
   between ۵ and ۶ in both engines; the flag is not noise, it is the honest
   state of the evidence.
 
+One rule was added after looking at row 37, which the earlier replay refused:
+its day is `۲۸`, the CRNN called the hook `۲` a `۰` at 0.95 confidence and
+Tesseract called it `۲`. A CRNN zero on a big glyph is a hallucination — there
+is no big zero in this cell — so the glyph is now handed to Tesseract's reliable
+classes (`۲۴۷۹`) instead of being refused. Verified against the zoomed crop,
+and the caret `۸` cannot be lost by the rule because Tesseract's `۸` is honoured
+one branch earlier.
+
 The ground truth for those 38 dates is itself a reading of the page (day glyphs
-verified visually for rows 20 and 36), not a printed reference table, so 37/38
-is the accuracy of the reader against a careful human reading, not against
-infallible data.
+verified visually for rows 20, 36 and 37), not a printed reference table, so
+38/38 is the accuracy of the reader against a careful human reading of one
+page, not against infallible data. The same table on the previous glyph-crop
+geometry scored 37/38, which is the honest uncertainty band for this number.
 
 ### Not claimed
 

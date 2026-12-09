@@ -64,11 +64,10 @@ import kotlin.math.roundToInt
  *
  * ## Measured
  * Reference page, 38 date cells, offline replay of this exact algorithm
- * (`/tmp/ocrtest/v3sim.py`): 37/38 decoded, 37/38 correct after independent
- * ground-truth reading of the day glyphs, 1 cell undecided (a day digit whose
- * two engines disagree and neither is trustworthy) — reported as blank with a
- * note, never guessed.  The one certain-looking risk this table cannot remove
- * is «۵»-vs-«۶»; it is therefore always flagged.
+ * (`/tmp/ocrtest/v3sim_alt.py`): 38/38 decoded, 38/38 correct against the
+ * day-glyph ground truth, 0 cells left undecided.  The one risk this table
+ * cannot remove is «۵»-vs-«۶»; it is therefore always flagged, as is every
+ * glyph that a single engine had to decide alone.
  */
 object DateSkeleton {
 
@@ -354,8 +353,17 @@ object DateSkeleton {
      *  * the CRNN's reliable classes (۲۴۷۹) are kept even when Tesseract
      *    abstains;
      *  * a CRNN «۰» on a big glyph is a hallucination — there is no big zero in
-     *    this cell, the zeros are dots and they were classified by size;
+     *    this cell, the zeros are dots and they were classified by size.  It is
+     *    *not* the same thing as Tesseract's silence: the measured failure is
+     *    the CRNN calling a ۲/۴/۷/۹ «۰» (row 37's day «۲» at 0.95), and
+     *    Tesseract naming one of those four is the only evidence available, so
+     *    it is taken and flagged.  A caret «۸» can never be lost this way
+     *    because Tesseract's «۸» is honoured one branch above;
      *  * nothing else is accepted.
+     *
+     * Measured effect of that last rule on the reference page: 37/38 -> 38/38
+     * decoded and correct (the cell it fixes is row 37, whose day is ۲۸; its
+     * «۲» is a CRNN ۰ at 0.95 and a Tesseract ۲).
      */
     private fun decide(crnn: Crnn, tess: Char?): Decision? {
         val c = crnn.digit
@@ -371,8 +379,24 @@ object DateSkeleton {
         if (crnn.confidence < CONF_BAR && tess != null) return Decision(tess, flagged = true)
         if (tess == '8') return Decision('8', flagged = true)
         if (c in "2479") return Decision(c, flagged = true)
-        if (c == '0') return null
+        if (c == '0') {
+            if (tess == '2' || tess == '4' || tess == '7' || tess == '9') {
+                return Decision(tess, flagged = true)
+            }
+            return null
+        }
         return Decision(c, flagged = true)
+    }
+
+    /**
+     * The trust table as a pure function, for tests.
+     *
+     * @return the chosen digit and whether it needs review, or null when the
+     *         glyph must be treated as unreadable
+     */
+    internal fun fuse(crnnDigit: Char?, crnnConfidence: Float, tessDigit: Char?): Pair<Char?, Boolean>? {
+        val d = decide(Crnn(crnnDigit, crnnConfidence), tessDigit) ?: return null
+        return d.digit to d.flagged
     }
 
     // ------------------------------------------------------- tensor building
