@@ -156,7 +156,8 @@ object Exporter {
         cells: List<Cell>,
         pageWidth: Int,
         pageHeight: Int,
-        out: OutputStream
+        out: OutputStream,
+        pagesDir: java.io.File? = null
     ) {
         val doc = PdfDocument()
         val margin = 28f
@@ -220,8 +221,13 @@ object Exporter {
         // The scanned page itself, scaled to fit under the header.  The export
         // used to ship the numbers with no image at all; a person receiving it
         // could not tell a mis-scanned page from a misread one.
-        val scanBitmap = record.imagePath?.let { path ->
-            try { android.graphics.BitmapFactory.decodeFile(path) } catch (e: Exception) { null }
+        // imagePath stores the file *name* of the rectified page inside
+        // filesDir/pages; decoding it as a bare relative path silently found
+        // nothing, which is why the exported PDF carried no page image.
+        val scanBitmap = record.imagePath?.let { name ->
+            val file = if (java.io.File(name).isAbsolute) java.io.File(name)
+                else pagesDir?.let { java.io.File(it, name) }
+            file?.let { try { android.graphics.BitmapFactory.decodeFile(it.absolutePath) } catch (e: Exception) { null } }
         }
         if (scanBitmap != null) {
             val maxW = (pageWidth - 2 * margin).toInt()

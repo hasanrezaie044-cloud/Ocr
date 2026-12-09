@@ -43,7 +43,8 @@ object ExportActions {
         withContext(Dispatchers.IO) {
             val dir = File(context.cacheDir, "exports").apply { mkdirs() }
             val file = File(dir, "form_${record.id}.pdf")
-            file.outputStream().use { out -> Exporter.writePdf(record, cells, 595, 842, out) }
+            val pagesDir = java.io.File(context.filesDir, "pages")
+            file.outputStream().use { out -> Exporter.writePdf(record, cells, 595, 842, out, pagesDir) }
             val uri = FileProvider.getUriForFile(
                 context,
                 "ir.atieh.formocr.fileprovider",
@@ -63,8 +64,9 @@ object ExportActions {
     suspend fun pdf(context: Context, record: Record, cells: List<Cell>, uri: Uri, ) =
         withContext(Dispatchers.IO) {
             // A4 at 72 dpi is 595 x 842 points
+            val pagesDir = java.io.File(context.filesDir, "pages")
             context.contentResolver.openOutputStream(uri)?.use { out ->
-                Exporter.writePdf(record, cells, 595, 842, out)
+                Exporter.writePdf(record, cells, 595, 842, out, pagesDir)
             } ?: error("cannot open output stream")
         }
 }

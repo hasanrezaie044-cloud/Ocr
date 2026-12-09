@@ -22,6 +22,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PhotoLibrary
@@ -55,6 +60,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -195,14 +205,139 @@ fun HomeScreen(
     }
 }
 
+/**
+ * The big teal call-to-action at the top of the list: the one verb this app
+ * exists for.  Camera on the right (primary), gallery on the left (secondary),
+ * CamScanner-style.
+ */
+@Composable
+private fun HeroScanCard(onCamera: () -> Unit, onImport: () -> Unit) {
+    val gradient = Brush.linearGradient(
+        listOf(Color(0xFF00B39A), Color(0xFF00796B))
+    )
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(gradient)
+            .padding(18.dp)
+    ) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(62.dp)
+                        .background(Color(0x33FFFFFF), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.CameraAlt, contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "اسکن فرم",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "عکس بگیرید؛ برش و خواندن خودکار است",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xD9FFFFFF)
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = onCamera,
+                    modifier = Modifier.weight(1f).height(52.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color(0xFF00796B)
+                    )
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("عکس گرفتن", style = MaterialTheme.typography.titleMedium)
+                }
+                FilledTonalButton(
+                    onClick = onImport,
+                    modifier = Modifier.weight(1f).height(52.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = Color(0x33FFFFFF),
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("از گالری", style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun RecordCard(rec: Record, onClick: () -> Unit, onDelete: () -> Unit) {
-    val uncertain = System.currentTimeMillis() > 0 && (rec.engineNotes?.contains("نامطمئن:") == true)
+    val ctx = LocalContext.current
+    // Thumbnail decoded off the main thread; the page photo can be several MB.
+    val thumb by produceState<Bitmap?>(initialValue = null, rec.id) {
+        value = withContext(Dispatchers.IO) {
+            val path = rec.imagePath ?: return@withContext null
+            val file = java.io.File(java.io.File(ctx.filesDir, "pages"), path)
+            if (!file.isFile) return@withContext null
+            runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, bounds)
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= 220 && bounds.outHeight / (sample * 2) >= 300) sample *= 2
+                BitmapFactory.decodeFile(
+                    file.absolutePath,
+                    BitmapFactory.Options().apply { inSampleSize = sample }
+                )
+            }.getOrNull()
+        }
+    }
+    val uncertainCount = remember(rec.engineNotes) {
+        rec.engineNotes?.let { Regex("نامطمئن:\s*(\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 0
+    }
     Card(onClick = onClick, colors = CardDefaults.cardColors()) {
         Row(
-            Modifier.fillMaxWidth().padding(14.dp),
+            Modifier.fillMaxWidth().padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                Modifier
+                    .width(72.dp)
+                    .height(96.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                val bmp = thumb
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        Icons.Default.PhotoLibrary, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     rec.pageLabel ?: "فرم بدون شماره",
@@ -221,7 +356,30 @@ private fun RecordCard(rec: Record, onClick: () -> Unit, onDelete: () -> Unit) {
                     Text(
                         rec.engineNotes!!,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2
+                    )
+                }
+                if (uncertainCount > 0) {
+                    Spacer(Modifier.height(6.dp))
+                    AssistChip(
+                        onClick = onClick,
+                        label = {
+                            Text(
+                                "$uncertainCount خانهٔ نامطمئن",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.Warning, contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = ReviewColors.uncertain
+                            )
+                        },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = ReviewColors.uncertainBg
+                        )
                     )
                 }
             }
