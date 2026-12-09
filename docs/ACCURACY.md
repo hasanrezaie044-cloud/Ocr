@@ -127,7 +127,7 @@ same segmentation, same decision table, only the resampler changed:
 | box average (`CellPreparer.cropResize`) | 15 / 38 |
 | bilinear | 27 / 38 |
 | bicubic | 36 / 38 |
-| **Lanczos-3 (integer weights)** | **37 / 38** |
+| **Lanczos-3 (integer weights)** | **38 / 38** |
 
 `Lanczos3` is therefore used for isolated glyphs; whole-cell tensors keep the
 training-compatible box average.
