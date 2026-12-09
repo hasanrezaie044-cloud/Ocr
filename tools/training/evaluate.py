@@ -229,6 +229,38 @@ def warp_fixed(gray, sl0, sl1, x0, x1, out_h=CELL_OUT_H):
                                borderMode=cv2.BORDER_REPLICATE)
 
 
+# Clip-aware crop widening, mirrored by CellExtractor.kt (edgeInkMass).
+#
+# A handwritten digit that runs past the printed cell boundary is cut in half
+# by the cell rectangle; fitting the CRNN canvas on the surviving fragments
+# misreads it.  The fix is two-pass: measure the stripped ink on a tight crop,
+# and when a non-trivial mass (> EDGE_INK_MIN fraction of the cell's ink) sits
+# in the outer two columns of an edge, re-warp with that side widened by
+# EDGE_PAD px — into the neighbouring cell, whose rulings the border-rule
+# stripper removes.  Kissing the edge with rule residue (mass <= 2 %) does not
+# widen: measured on the five reference pages that would pull neighbour ink
+# into cells that were already read correctly (sample A: serial 27 -> 22 with
+# a blind widen).
+EDGE_PAD = 8
+EDGE_INK_MIN = 0.02
+EDGE_INK_MIN_PIXELS = 20
+EDGE_INK_COLUMNS = 2
+
+
+def _edge_ink_mass(crop):
+    d = ink_map(crop)
+    if float(d.max()) <= 1.0:
+        return 0.0, 0.0
+    ds = _strip_border_rules(d)
+    m = ds > 0.28 * float(ds.max())
+    tot = int(m.sum())
+    if tot < EDGE_INK_MIN_PIXELS:
+        return 0.0, 0.0
+    left = int(m[:, :EDGE_INK_COLUMNS].sum()) / tot
+    right = int(m[:, -EDGE_INK_COLUMNS:].sum()) / tot
+    return left, right
+
+
 def extract_cells(path):
     res = G.analyze(path)
     if res is None:
@@ -245,7 +277,14 @@ def extract_cells(path):
             x0, x1 = bounds[k], bounds[k + 1]
             if x1 - x0 < 10:
                 continue
-            crop = warp_fixed(res['gray'], sl0, sl1, x0, x1)
+            tight = warp_fixed(res['gray'], sl0, sl1, x0, x1)
+            left_mass, right_mass = _edge_ink_mass(tight)
+            pad_l = EDGE_PAD if left_mass > EDGE_INK_MIN else 0
+            pad_r = EDGE_PAD if right_mass > EDGE_INK_MIN else 0
+            if pad_l or pad_r:
+                crop = warp_fixed(res['gray'], sl0, sl1, x0 - pad_l, x1 + pad_r)
+            else:
+                crop = tight
             cells.append((ri + 1, col, crop))
     return cells
 
@@ -260,10 +299,13 @@ def main():
     import onnxruntime as ort
     sess = ort.InferenceSession(args.model, providers=['CPUExecutionProvider'])
 
-    forms = {'A': GT.A_ROWS, 'C': GT.C_ROWS, 'D': GT.D_ROWS}
+    # A is the same physical page as C and D; E is the same page photographed
+    # again through CamScanner on 2026-12-08.  All four are the Form-A layout.
+    forms = {'A': GT.A_ROWS, 'C': GT.C_ROWS, 'D': GT.D_ROWS, 'E': GT.A_ROWS}
     files = {'A': 'SnapScanner 13-11-2026 18_51_5.jpg',
              'C': '۲۰۲۶۱۱۱۲_۲۳۳۵۴۷.jpg',
-             'D': 'CamScanner ۲۰۲۶-۱۱-۱۲ ۲۳.۳۰.jpg'}
+             'D': 'CamScanner ۲۰۲۶-۱۱-۱۲ ۲۳.۳۰.jpg',
+             'E': 'CamScanner ۲۰۲۶-۱۲-۰۸ ۲۲.۴۷.jpg'}
 
     per_form = {}
     agg = defaultdict(lambda: {'n': 0, 'ok': 0, 'digits': 0, 'digit_ok': 0})
@@ -322,7 +364,7 @@ def main():
 
     report = {
         'model': args.model,
-        'dataset': 'four supplied reference scans (C and D are the same page)',
+        'dataset': 'five supplied reference scans (A, C, D and E are the same page)',
         'numeric_cells': total_n,
         'numeric_exact': None if total_n == 0 else round(total_ok / total_n, 4),
         'digit_exact': None if total_d == 0 else round(total_dok / total_d, 4),
@@ -334,8 +376,8 @@ def main():
         },
         'per_form': per_form,
         'caveats': [
-            'C and D are two photographs of the same document; treat them as one session.',
-            'A is the only independent session in the set.',
+            'A, C, D and E are four photographs of the same document; treat them as one session.',
+            'A is the reference session in the set; C, D and E are re-photographs of it.',
             'Figures are within-dataset only and are not a claim of general accuracy.',
             'Text columns are read by Tesseract + closed-vocabulary snapping and are '
             'reported separately; see eval/REPORT.md.',

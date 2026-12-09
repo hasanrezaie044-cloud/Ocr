@@ -302,6 +302,62 @@ object CellPreparer {
     }
 
     /**
+     * Ink mass sitting on the left and right crop edges, as fractions of the
+     * cell's total stripped ink.  [Pair.first] is the left edge, [Pair.second]
+     * the right.
+     *
+     * A handwritten digit that runs past the printed cell boundary is cut in
+     * half by the crop rectangle, and the digit network then reads the
+     * surviving fragments; measured on the reference pages, re-warping a cell
+     * whose edge ink mass exceeds [EDGE_INK_MASS_MIN] with the clipped side
+     * widened by [EDGE_PAD_PX] recovers the cut glyphs without admitting
+     * neighbour-cell ink into cells that were already read correctly.  A mass
+     * of zero means the crop edge is clean paper (or rule residue), and
+     * widening would only import the neighbour's rulings.
+     *
+     * Mirrored by `_edge_ink_mass` in tools/training/evaluate.py, which is what
+     * the published accuracy figures are measured with.
+     */
+    fun edgeInkMass(cell: Gray): Pair<Float, Float> {
+        val w = cell.w
+        val h = cell.h
+        val d = inkMap(cell)
+        var maxV = 0f
+        for (v in d) if (v > maxV) maxV = v
+        if (maxV <= 1f) return 0f to 0f
+        val stripped = stripBorderRules(d, w, h)
+        var sMax = 0f
+        for (v in stripped) if (v > sMax) sMax = v
+        if (sMax <= 1f) return 0f to 0f
+        val thr = max(10f, 0.28f * sMax)
+        var total = 0
+        var left = 0
+        var right = 0
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                if (stripped[row + x] >= thr) {
+                    total++
+                    if (x < EDGE_INK_COLUMNS) left++
+                    if (x >= w - EDGE_INK_COLUMNS) right++
+                }
+            }
+        }
+        if (total < 20) return 0f to 0f
+        return left.toFloat() / total to right.toFloat() / total
+    }
+
+    /** Minimum ink mass in the outer [EDGE_INK_COLUMNS] columns that marks a
+     *  genuinely clipped glyph (vs rule residue kissing the crop edge). */
+    const val EDGE_INK_MASS_MIN = 0.02f
+
+    /** How far (in page pixels) a clipped side is widened on the re-warp. */
+    const val EDGE_PAD_PX = 8f
+
+    /** Width of the edge bands inspected for clipped glyphs. */
+    const val EDGE_INK_COLUMNS = 2
+
+    /**
      * How much ink the cell contains, as a fraction of its area.  Used to tell
      * an intentionally blank cell from one that is merely faint, so that blanks
      * are recorded as blank and faint marks are flagged for review instead of

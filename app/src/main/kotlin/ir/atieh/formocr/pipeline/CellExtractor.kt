@@ -55,21 +55,41 @@ object CellExtractor {
                 val x1f = x1.toFloat()
                 val xa = x0f + (x1f - x0f) * INSET_X.toFloat()
                 val xb = x1f - (x1f - x0f) * INSET_X.toFloat()
-                val ya0 = lerpAt(top, sTop, xa, grid.centreX) - (bot - top) * INSET_Y.toFloat() * 0.5f
-                val ya1 = lerpAt(bot, sBot, xa, grid.centreX) + (bot - top) * INSET_Y.toFloat() * 0.5f
-                val yb0 = lerpAt(top, sTop, xb, grid.centreX) - (bot - top) * INSET_Y.toFloat() * 0.5f
-                val yb1 = lerpAt(bot, sBot, xb, grid.centreX) + (bot - top) * INSET_Y.toFloat() * 0.5f
-                val w = maxOf(24, (xb - xa).roundToInt())
-                val h = maxOf(16, ((ya1 + yb1) / 2 - (ya0 + yb0) / 2).roundToInt())
-                // keep the cell's own aspect ratio, clamped, so the digit net
-                // sees text at a consistent scale
-                val outW = minOf(600, w)
-                val outH = minOf(220, h)
-                val img = ImageOps.warpQuad(
-                    page,
-                    floatArrayOf(xa, ya0, xb, yb0, xb, yb1, xa, ya1),
-                    outW, outH
-                )
+                // Two-pass clip-aware widening.  A handwritten digit that runs
+                // past the printed cell boundary is cut in half by a tight
+                // crop; the network then reads the fragments.  The tight warp
+                // is cut first, the stripped ink is measured on it, and only
+                // the clipped side is widened (into the neighbour cell, whose
+                // rulings the border-rule stripper removes).  Cells whose edge
+                // is clean paper or rule residue -- the common case -- are left
+                // exactly as they were.
+                fun cut(left: Float, right: Float): Gray {
+                    val ya0 = lerpAt(top, sTop, left, grid.centreX) - (bot - top) * INSET_Y.toFloat() * 0.5f
+                    val ya1 = lerpAt(bot, sBot, left, grid.centreX) + (bot - top) * INSET_Y.toFloat() * 0.5f
+                    val yb0 = lerpAt(top, sTop, right, grid.centreX) - (bot - top) * INSET_Y.toFloat() * 0.5f
+                    val yb1 = lerpAt(bot, sBot, right, grid.centreX) + (bot - top) * INSET_Y.toFloat() * 0.5f
+                    val w = maxOf(24, (right - left).roundToInt())
+                    val h = maxOf(16, ((ya1 + yb1) / 2 - (ya0 + yb0) / 2).roundToInt())
+                    // keep the cell's own aspect ratio, clamped, so the digit net
+                    // sees text at a consistent scale
+                    val outW = minOf(600, w)
+                    val outH = minOf(220, h)
+                    return ImageOps.warpQuad(
+                        page,
+                        floatArrayOf(left, ya0, right, yb0, right, yb1, left, ya1),
+                        outW, outH
+                    )
+                }
+                var img = cut(xa, xb)
+                val (leftMass, rightMass) = CellPreparer.edgeInkMass(img)
+                val widenLeft = leftMass > CellPreparer.EDGE_INK_MASS_MIN
+                val widenRight = rightMass > CellPreparer.EDGE_INK_MASS_MIN
+                if (widenLeft || widenRight) {
+                    img = cut(
+                        xa - if (widenLeft) CellPreparer.EDGE_PAD_PX else 0f,
+                        xb + if (widenRight) CellPreparer.EDGE_PAD_PX else 0f
+                    )
+                }
                 out.add(
                     Cell(
                         column = grid.columns[ci],

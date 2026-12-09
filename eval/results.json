@@ -1,37 +1,37 @@
 {
  "model": "app/src/main/assets/models/digits_crnn.onnx",
- "dataset": "four supplied reference scans (C and D are the same page)",
- "numeric_cells": 331,
- "numeric_exact": 0.7855,
- "digit_exact": 0.8701,
+ "dataset": "five supplied reference scans (A, C, D and E are the same page)",
+ "numeric_cells": 471,
+ "numeric_exact": 0.8068,
+ "digit_exact": 0.8885,
  "per_column": {
   "serial": {
-   "n": 71,
-   "correct": 55,
-   "exact": 0.7746,
-   "digit_accuracy": 0.8804
+   "n": 109,
+   "correct": 76,
+   "exact": 0.6972,
+   "digit_accuracy": 0.8582
   },
   "km": {
-   "n": 104,
-   "correct": 101,
-   "exact": 0.9712,
-   "digit_accuracy": 0.9884
+   "n": 142,
+   "correct": 139,
+   "exact": 0.9789,
+   "digit_accuracy": 0.9915
   },
   "rownum": {
-   "n": 104,
-   "correct": 56,
-   "exact": 0.5385,
-   "digit_accuracy": 0.6298
+   "n": 142,
+   "correct": 91,
+   "exact": 0.6408,
+   "digit_accuracy": 0.7218
   },
   "highway": {
-   "n": 7,
-   "correct": 3,
-   "exact": 0.4286,
-   "digit_accuracy": 0.8393
+   "n": 14,
+   "correct": 10,
+   "exact": 0.7143,
+   "digit_accuracy": 0.9196
   },
   "hours": {
-   "n": 45,
-   "correct": 45,
+   "n": 64,
+   "correct": 64,
    "exact": 1.0,
    "digit_accuracy": 1.0
   }
@@ -48,11 +48,15 @@
   "D": {
    "rows": 33,
    "cells": 264
+  },
+  "E": {
+   "rows": 38,
+   "cells": 304
   }
  },
  "caveats": [
-  "C and D are two photographs of the same document; treat them as one session.",
-  "A is the only independent session in the set.",
+  "A, C, D and E are four photographs of the same document; treat them as one session.",
+  "A is the reference session in the set; C, D and E are re-photographs of it.",
   "Figures are within-dataset only and are not a claim of general accuracy.",
   "Text columns are read by Tesseract + closed-vocabulary snapping and are reported separately; see eval/REPORT.md."
  ]
