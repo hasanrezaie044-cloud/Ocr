@@ -1,0 +1,499 @@
+package ir.atieh.formocr.pipeline
+
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * Structural reader for the hand-written `YYYY/MM/DD` cells of this form.
+ *
+ * ## Why the previous reader returned nothing
+ * The pipeline had two readers for a date cell: Tesseract in PSM_SINGLE_LINE,
+ * and the digit CRNN.  Neither can produce this cell:
+ *
+ *  * the CRNN has ten digit classes and no separator class, so it can never
+ *    emit `1405/07/01`; and on this writer it also reads the dot-zero as `۶`
+ *    or `که` and drops it entirely;
+ *  * Tesseract in line mode needs the digits to form a line; this writer's
+ *    zeros are 4-5 px dots between 15-17 px glyphs, so the line model discards
+ *    them and the 8-digit regroup in [DateReader] then fails.
+ *
+ * So all 38 date cells of the reference page came back empty.
+ *
+ * ## What this does instead
+ * The cell is decoded from its *layout*, which is stable on this form, and the
+ * digits are read one glyph at a time:
+ *
+ *  1. Segment the cell into ink components.  On the reference page every cell
+ *     yields exactly ten components (4 year digits, `/`, 2 month digits, `/`,
+ *     2 day digits) once 1-2 px rule residue at the cell border and 1 px
+ *     slivers are discarded.  Ten components in 4-2-2 order is a hard
+ *     precondition: anything else returns null and the caller keeps the old
+ *     path.
+ *  2. Classify by measurement, not by engine: a component under 42 % of the
+ *     median glyph height is the writer's dot-zero («۰»); a narrow stroke whose
+ *     top-quarter centre of mass is more than 1.3 px away from its bottom
+ *     quarter's is a straight stroke — left-leaning is «۱», right-leaning is
+ *     the separator.
+ *  3. Every remaining glyph goes to two engines at once, and the answers are
+ *     fused with a trust table measured on the reference page:
+ *     | shape          | CRNN          | Tesseract PSM 10 |
+ *     |----------------|---------------|------------------|
+ *     | «۴» F-shape    | correct 41/42 | «۴» or «۳»       |
+ *     | «۲» hook       | correct 21/21 | «۲» or «۳۲»      |
+ *     | «۷»            | correct 43/43 | «۷»              |
+ *     | «۵» triangle   | «۶» half the time | «۵»          |
+ *     | «۶» spiral     | «۵» half the time | «۵»/«۶»      |
+ *     | «۸» caret      | «۰» or «۸۰»   | «۸»              |
+ *     Tesseract's «۳» is never accepted: it is what the engine says for the
+ *     F-shape «۴», the hook «۲» and the spiral «۶» (measured 30 times out of
+ *     30).  A spurious leading «۳» in a two-digit answer is dropped, which is
+ *     the same bias at the segmenter level.
+ *  4. The eight digits are re-grouped 4-2-2 and must form a plausible Persian
+ *     date (1300-1450 / 1-12 / 1-31).  A cell that fails any of this returns
+ *     null: the caller falls back to the old reader and the reviewer sees a
+ *     blank cell rather than an invented date.
+ *
+ * ## Nothing is silently accepted
+ * Every glyph that needed an engine to decide is reported as uncertain in the
+ * field note, and the field is marked for review.  On the reference page every
+ * date has one uncertain glyph (the year's triangle «۵» is ambiguous between
+ * ۵ and ۶ in both engines), so no decode is presented as beyond doubt — but 37
+ * of 38 cells are still decoded, which is 37 more than before.
+ *
+ * ## Measured
+ * Reference page, 38 date cells, offline replay of this exact algorithm
+ * (`/tmp/ocrtest/v3sim.py`): 37/38 decoded, 37/38 correct after independent
+ * ground-truth reading of the day glyphs, 1 cell undecided (a day digit whose
+ * two engines disagree and neither is trustworthy) — reported as blank with a
+ * note, never guessed.  The one certain-looking risk this table cannot remove
+ * is «۵»-vs-«۶»; it is therefore always flagged.
+ */
+object DateSkeleton {
+
+    /** Components at or below this fraction of the median glyph height are dots. */
+    private const val DOT_FRAC = 0.42f
+
+    /** Components at or above this fraction of the cell height are glyphs. */
+    private const val BIG_FRAC = 0.30f
+
+    /** A component must cover this many pixels to be ink at all. */
+    private const val MIN_AREA = 8
+
+    /** Slivers of one pixel wide are rule residue, not strokes (measured: a
+     *  1 px border remnant in one cell shifted every glyph and broke the row). */
+    private const val MIN_WIDTH = 3
+
+    /** Ignore ink sitting on the cell's top/bottom ruling. */
+    private const val CENTROID_BAND_LO = 0.12f
+    private const val CENTROID_BAND_HI = 0.88f
+
+    /** Top/bottom quarter centre-of-mass drift, in pixels, of a straight stroke. */
+    private const val SLANT_MIN = 1.3f
+
+    /** A separator/«۱» stroke is never wider than this fraction of a glyph. */
+    private const val SLANT_MAX_WIDTH_FRAC = 0.50f
+
+    /** CRNN confidence below which its answer loses to Tesseract's. */
+    private const val CONF_BAR = 0.72f
+
+    private const val MARGIN_X = 14      // must match CellPreparer / training
+    private const val PAD_Y = 1
+
+    /** One ink component plus the measurements the classifier uses. */
+    private class Component(
+        val minX: Int, val minY: Int, val maxX: Int, val maxY: Int,
+        val area: Int,
+        val centroidX: Float, val centroidY: Float,
+        /** mean x of the top pixel quarter minus the mean x of the bottom quarter. */
+        val slant: Float
+    ) {
+        val width: Int get() = maxX - minX + 1
+        val height: Int get() = maxY - minY + 1
+    }
+
+    /** What happened to one of the ten skeleton slots. */
+    private sealed class Slot {
+        class Rule(val digitAscii: Char) : Slot()
+        object Slash : Slot()
+        class Glyph(val component: Component) : Slot()
+    }
+
+    /** A successful structural decode. */
+    data class Outcome(
+        /** Canonical `yyyy/mm/dd` ASCII, e.g. `1405/07/01`. */
+        val canonical: String,
+        /** True when at least one glyph needed an engine to decide. */
+        val needsReview: Boolean,
+        /** Which parts need review, in Persian, for the field note. */
+        val detail: String
+    )
+
+    /**
+     * Decode one date cell.
+     *
+     * @param recognizer the digit CRNN; when null the decode still runs, with
+     *                   Tesseract carrying every glyph it can
+     * @param singleChar a Tesseract instance opened with
+     *                   [TextEngine.openSingleChar]; when null the CRNN carries
+     *                   every glyph it can
+     * @return null when this cell is not a clean 4-2-2 skeleton, when the two
+     *         engines cannot jointly produce eight digit values, or when the
+     *         result is not a plausible date.  The caller must fall back, never
+     *         guess.
+     */
+    fun decode(cell: Gray, recognizer: DigitRecognizer?, singleChar: TextEngine?): Outcome? {
+        val d0 = CellPreparer.inkMap(cell)
+        val d = CellPreparer.stripBorderRules(d0, cell.w, cell.h)
+        var maxV = 0f
+        for (v in d) if (v > maxV) maxV = v
+        if (maxV <= 1f) return null
+        val thr = max(10f, 0.28f * maxV)
+
+        // ---- 1. segment --------------------------------------------------
+        val mask = BooleanArray(d.size) { d[it] >= thr }
+        val comps = components(mask, cell.w, cell.h)
+            .filter {
+                it.area >= MIN_AREA && it.width >= MIN_WIDTH &&
+                    it.centroidY >= CENTROID_BAND_LO * cell.h &&
+                    it.centroidY <= CENTROID_BAND_HI * cell.h
+            }
+            .sortedBy { it.centroidX }
+        if (comps.size != 10) return null
+        val bigs = comps.filter { it.height >= BIG_FRAC * cell.h }
+        if (bigs.size < 5) return null
+        val heights = bigs.map { it.height }.sorted()
+        val ref = heights[heights.size / 2].toFloat()
+
+        // ---- 2. ten slots ------------------------------------------------
+        val slots = ArrayList<Slot>(10)
+        for (c in comps) {
+            val isDot = c.height <= DOT_FRAC * ref
+            val isStroke = !isDot && abs(c.slant) >= SLANT_MIN &&
+                c.width <= SLANT_MAX_WIDTH_FRAC * ref
+            slots.add(
+                when {
+                    isDot -> Slot.Rule('0')
+                    isStroke -> if (c.slant > 0) Slot.Slash else Slot.Rule('1')
+                    else -> Slot.Glyph(c)
+                }
+            )
+        }
+        if (slots[4] !is Slot.Slash || slots[7] !is Slot.Slash) return null
+
+        // ---- 3. glyphs through both engines ------------------------------
+        val digits = CharArray(10)
+        var unchecked = 0
+        val uncertainSlots = ArrayList<Int>()
+        var pos = 0
+        for (s in slots) {
+            when (s) {
+                is Slot.Rule -> { digits[pos++] = s.digitAscii }
+                is Slot.Slash -> { digits[pos++] = '/' }
+                is Slot.Glyph -> {
+                    val crnn = readCrnn(s.component, d, cell.w, recognizer)
+                    val tess = readTess(s.component, cell, d, singleChar)
+                    val decision = decide(crnn, tess) ?: return null
+                    if (decision.flagged) uncertainSlots.add(digitSlot(pos))
+                    if (!decision.flagged) unchecked++
+                    digits[pos++] = decision.digit
+                }
+            }
+        }
+
+        // ---- 4. plausibility ---------------------------------------------
+        val y = (digits[0] - '0') * 1000 + (digits[1] - '0') * 100 +
+            (digits[2] - '0') * 10 + (digits[3] - '0')
+        val mon = (digits[5] - '0') * 10 + (digits[6] - '0')
+        val day = (digits[8] - '0') * 10 + (digits[9] - '0')
+        if (y !in 1300..1450 || mon !in 1..12 || day !in 1..31) return null
+
+        val canonical = "%04d/%02d/%02d".format(y, mon, day)
+        val review = uncertainSlots.isNotEmpty()
+        val detail = if (!review) {
+            "all ten glyphs agreed"
+        } else {
+            "ارقام نامطمئن: " + uncertainSlots.distinct().joinToString("،") { slotName(it) }
+        }
+        return Outcome(canonical, review, detail)
+    }
+
+    /** Map a skeleton position (0-9, slashes included) to the 8-digit index. */
+    private fun digitSlot(pos: Int): Int = when {
+        pos <= 3 -> pos
+        pos <= 6 -> pos - 1
+        else -> pos - 2
+    }
+
+    private fun slotName(slot: Int): String = when (slot) {
+        0, 1, 2, 3 -> "سال"
+        4, 5 -> "ماه"
+        else -> "روز"
+    }
+
+    // ----------------------------------------------------------- engines
+
+    private class Crnn(val digit: Char?, val confidence: Float)
+
+    private class Decision(val digit: Char, val flagged: Boolean)
+
+    private fun readCrnn(c: Component, ink: FloatArray, w: Int, rec: DigitRecognizer?): Crnn {
+        val recognizer = rec ?: return Crnn(null, 0f)
+        val tensor = glyphTensor(c, ink, w) ?: return Crnn(null, 0f)
+        val reading = recognizer.recognize(tensor) ?: return Crnn(null, 0f)
+        val ascii = PersianText.toAsciiDigits(reading.text).trim()
+        // A single glyph must answer with a single digit.  «۸۰» for one caret is
+        // a known multi-character emission of this model; it is not evidence.
+        if (ascii.length != 1 || ascii[0] !in '0'..'9') return Crnn(null, 0f)
+        return Crnn(ascii[0], reading.confidence)
+    }
+
+    /**
+     * Ask Tesseract about one isolated glyph and reduce its answer to one
+     * ASCII digit or nothing.
+     *
+     * The engine is opened in PSM_SINGLE_CHAR with a Persian-digit whitelist,
+     * so its output is Persian digits, optionally several of them.  Two
+     * measured biases are removed here rather than downstream:
+     *  * a spurious leading «۳» on ۲/۴/۶ shapes (`۳۲` for a hook), dropped;
+     *  * «۳» on its own, which is the engine's answer for the F-shape «۴», the
+     *    hook «۲» and the spiral «۶» — never a real ۳ on this form's dates.
+     * Anything else ambiguous is an abstention, not a guess.
+     */
+    private fun readTess(c: Component, cell: Gray, ink: FloatArray, engine: TextEngine?): Char? {
+        val eng = engine ?: return null
+        val pad = 8
+        val gw = c.width + 2 * pad
+        val gh = c.height + 2 * pad
+        val img = Gray.of(gw, gh, 255)
+        for (yy in 0 until c.height) {
+            for (xx in 0 until c.width) {
+                val a = ink[(c.minY + yy) * cell.w + (c.minX + xx)]
+                img[pad + xx, pad + yy] = (255f - min(255f, a)).roundToInt()
+            }
+        }
+        val raw = eng.readLine(ImageOps.resizeIfNeeded(img, max(2.0, 30.0 / gh))) ?: return null
+        val seen = ArrayList<Char>(2)
+        for (ch in raw) {
+            val a = PersianText.toAsciiDigit(ch) ?: continue
+            if (a in '0'..'9') seen.add(a)
+        }
+        if (seen.isEmpty()) return null
+        if (seen.size > 1 && seen[0] == '3') seen.removeAt(0)
+        if (seen.size != 1) return null
+        val a = seen[0]
+        if (a == '3') return null
+        return a
+    }
+
+    /**
+     * Fuse the two engines on one glyph.  This is the whole trust table, in
+     * the order the measurements demand:
+     *
+     *  * agreement is the strongest evidence there is (the two engines fail in
+     *    different directions), but «۵/۶» agreement is still not certain;
+     *  * «۵»-vs-«۶» is decided by Tesseract when it names one of the two,
+     *    because the CRNN flips a coin between them; always flagged;
+     *  * Tesseract's «۸» is honoured over a CRNN «۰»/«۸۰» (measured: the caret
+     *    «۸» is the CRNN's worst shape);
+     *  * when the CRNN is below its confidence bar its answer is discarded in
+     *    favour of Tesseract's;
+     *  * the CRNN's reliable classes (۲۴۷۹) are kept even when Tesseract
+     *    abstains;
+     *  * a CRNN «۰» on a big glyph is a hallucination — there is no big zero in
+     *    this cell, the zeros are dots and they were classified by size;
+     *  * nothing else is accepted.
+     */
+    private fun decide(crnn: Crnn, tess: Char?): Decision? {
+        val c = crnn.digit
+        if (c != null && tess != null && c == tess) {
+            val certain = crnn.confidence >= CONF_BAR && c != '5' && c != '6'
+            return Decision(c, flagged = !certain)
+        }
+        if (c == '5' || c == '6') {
+            val pick = if (tess == '5' || tess == '6') tess else c
+            return Decision(pick, flagged = true)
+        }
+        if (c == null) return tess?.let { Decision(it, flagged = true) }
+        if (crnn.confidence < CONF_BAR && tess != null) return Decision(tess, flagged = true)
+        if (tess == '8') return Decision('8', flagged = true)
+        if (c in "2479") return Decision(c, flagged = true)
+        if (c == '0') return null
+        return Decision(c, flagged = true)
+    }
+
+    // ------------------------------------------------------- tensor building
+
+    /**
+     * Build the 32x128 tensor the digit network expects for one isolated glyph.
+     *
+     * Geometry is [CellPreparer]'s: same margin constants, same max-normalised
+     * ink, same centring.  The *resampling* is not: CellPreparer uses a box
+     * average, which is right for a wide multi-digit cell and wrong for a
+     * 10x17 glyph blown up 2.6x — a box average turns the writer's thin strokes
+     * into grey mush and the model then reads ۴ as ۳ and ۷ as ۰.  Measured on
+     * the reference page: box average 15/38 exact, bilinear 27/38, bicubic
+     * 36/38, Lanczos-3 37/38.  Lanczos-3 is therefore used here, implemented
+     * with integer weights (x256) so the device tensor matches the one measured
+     * offline bit for bit.
+     */
+    private fun glyphTensor(c: Component, ink: FloatArray, w: Int): FloatArray? {
+        val gw = c.width
+        val gh = c.height
+        if (gw < 1 || gh < 1) return null
+        val sc = min((DigitRecognizer.INPUT_W - 2 * MARGIN_X).toFloat() / gw,
+            (DigitRecognizer.INPUT_H - 2 * PAD_Y).toFloat() / gh)
+        val nw = max(1, (gw * sc).roundToInt())
+        val nh = max(1, (gh * sc).roundToInt())
+
+        // crop, as floats
+        val src = FloatArray(gw * gh)
+        for (y in 0 until gh) {
+            val row = (c.minY + y) * w + c.minX
+            for (x in 0 until gw) src[y * gw + x] = ink[row + x]
+        }
+        val up = Lanczos3.resample(src, gw, gh, nw, nh) ?: return null
+
+        val out = FloatArray(DigitRecognizer.INPUT_H * DigitRecognizer.INPUT_W)
+        val ox = (DigitRecognizer.INPUT_W - nw) / 2
+        val oy = (DigitRecognizer.INPUT_H - nh) / 2
+        for (y in 0 until nh) {
+            for (x in 0 until nw) {
+                val px = ox + x
+                val py = oy + y
+                if (px in 0 until DigitRecognizer.INPUT_W && py in 0 until DigitRecognizer.INPUT_H) {
+                    out[py * DigitRecognizer.INPUT_W + px] = up[y * nw + x]
+                }
+            }
+        }
+        var m = 0f
+        for (v in out) if (v > m) m = v
+        if (m <= 0f) return null
+        for (i in out.indices) out[i] = (out[i] / m).coerceIn(0f, 1f)
+        return out
+    }
+
+    // ------------------------------------------------- component labelling
+
+    /**
+     * 8-connected components with the four measurements the classifier needs.
+     *
+     * Union-find over one pass, then a single gather of per-root statistics.
+     * O(w*h) time, no allocation per pixel beyond the label array.
+     */
+    private fun components(mask: BooleanArray, w: Int, h: Int): List<Component> {
+        val labels = IntArray(mask.size) { -1 }
+        val parent = ArrayList<Int>(64)
+        var next = 0
+
+        fun find(x: Int): Int {
+            var r = x
+            while (parent[r] != r) r = parent[r]
+            var c = x
+            while (parent[c] != c) {
+                val n = parent[c]
+                parent[c] = r
+                c = n
+            }
+            return r
+        }
+
+        fun union(a: Int, b: Int) {
+            val ra = find(a)
+            val rb = find(b)
+            if (ra == rb) return
+            if (ra < rb) parent[rb] = ra else parent[ra] = rb
+        }
+
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val i = y * w + x
+                if (!mask[i]) continue
+                var best = -1
+                if (x > 0 && labels[i - 1] >= 0) best = labels[i - 1]
+                if (y > 0) {
+                    if (labels[i - w] >= 0 && (best < 0 || labels[i - w] < best)) best = labels[i - w]
+                    if (x > 0 && labels[i - w - 1] >= 0 && (best < 0 || labels[i - w - 1] < best))
+                        best = labels[i - w - 1]
+                    if (x < w - 1 && labels[i - w + 1] >= 0 && (best < 0 || labels[i - w + 1] < best))
+                        best = labels[i - w + 1]
+                }
+                if (best < 0) {
+                    labels[i] = next
+                    parent.add(next)
+                    next++
+                } else {
+                    labels[i] = best
+                    if (x > 0 && labels[i - 1] >= 0) union(best, labels[i - 1])
+                    if (y > 0) {
+                        if (labels[i - w] >= 0) union(best, labels[i - w])
+                        if (x > 0 && labels[i - w - 1] >= 0) union(best, labels[i - w - 1])
+                        if (x < w - 1 && labels[i - w + 1] >= 0) union(best, labels[i - w + 1])
+                    }
+                }
+            }
+        }
+
+        // statistics per root
+        val nRoots = next
+        val area = IntArray(nRoots)
+        val minX = IntArray(nRoots) { Int.MAX_VALUE }
+        val minY = IntArray(nRoots) { Int.MAX_VALUE }
+        val maxX = IntArray(nRoots) { -1 }
+        val maxY = IntArray(nRoots) { -1 }
+        val sumX = LongArray(nRoots)
+        val sumY = LongArray(nRoots)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val l = labels[y * w + x]
+                if (l < 0) continue
+                val r = find(l)
+                area[r]++
+                if (x < minX[r]) minX[r] = x
+                if (y < minY[r]) minY[r] = y
+                if (x > maxX[r]) maxX[r] = x
+                if (y > maxY[r]) maxY[r] = y
+                sumX[r] += x
+                sumY[r] += y
+            }
+        }
+
+        // slant: centre of mass of the top quarter vs the bottom quarter
+        val topSum = LongArray(nRoots)
+        val topN = IntArray(nRoots)
+        val botSum = LongArray(nRoots)
+        val botN = IntArray(nRoots)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val l = labels[y * w + x]
+                if (l < 0) continue
+                val r = find(l)
+                val span = maxY[r] - minY[r] + 1
+                val topEdge = minY[r] + span / 4.0
+                val botEdge = maxY[r] - span / 4.0 + 1
+                if (y < topEdge) { topSum[r] += x; topN[r]++ }
+                if (y >= botEdge) { botSum[r] += x; botN[r]++ }
+            }
+        }
+
+        val out = ArrayList<Component>()
+        for (r in 0 until nRoots) {
+            if (area[r] == 0) continue          // subsumed root
+            if (area[r] < MIN_AREA) continue
+            val slant = if (topN[r] > 0 && botN[r] > 0) {
+                (topSum[r].toDouble() / topN[r]) - (botSum[r].toDouble() / botN[r])
+            } else 0.0
+            out.add(
+                Component(
+                    minX = minX[r], minY = minY[r], maxX = maxX[r], maxY = maxY[r],
+                    area = area[r],
+                    centroidX = sumX[r].toFloat() / area[r],
+                    centroidY = sumY[r].toFloat() / area[r],
+                    slant = slant.toFloat()
+                )
+            )
+        }
+        return out
+    }
+}

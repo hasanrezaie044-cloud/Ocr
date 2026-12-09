@@ -29,8 +29,9 @@ class OcrEngine(context: Context) {
     private val numericReader = NumericReader(recognizer)
     private val tessdataDir: String? = installTraineddata(context)
     private val textEngine: TextEngine? = tessdataDir?.let { TextEngine.open(it, "fas") }
+    private val singleCharEngine: TextEngine? = tessdataDir?.let { TextEngine.openSingleChar(it, "fas") }
     private val textReader = TextReader(textEngine)
-    private val dateReader = DateReader(textEngine)
+    private val dateReader = DateReader(textEngine, recognizer, singleCharEngine)
 
     init {
         // Recorded once, at construction: these are the two failures that make
@@ -45,6 +46,11 @@ class OcrEngine(context: Context) {
             AppLog.add("موتور متن Tesseract آماده شد")
         } else {
             AppLog.add("موتور متن آماده نشد: ${TextEngine.error ?: "?"}")
+        }
+        if (singleCharEngine != null) {
+            AppLog.add("موتور تکی‌ارقام برای تاریخ‌ها آماده شد")
+        } else {
+            AppLog.add("موتور تکی‌ارقام آماده نشد: ${TextEngine.singleCharError ?: "?"}")
         }
     }
 

@@ -183,30 +183,54 @@ class TextReader(private val engine: TextEngine?) {
 }
 
 /**
- * Reads a printed date cell such as `1405/07/01`.
+ * Reads a date cell such as `1405/07/01`.
  *
- * The digit network cannot do this job: it emits one of ten Persian digits and
- * has no way to produce a separator, so an all-digit reading can never satisfy
- * the `YYYY/MM/DD` shape the rest of the pipeline expects.  Every date on every
- * page was therefore empty.
+ * Two readers run, in order, and the failure of one never becomes a guess:
  *
- * Tesseract reads the printed slashes, but it is not reliable about them on a
- * small cell -- it drops them, reads them as `1`, or as `/` vs `|` depending on
- * the render.  Rather than trust the separators, the eight digits are extracted
- * and regrouped: a Persian date on this form is always 4-2-2, so the digits are
- * what matter and the punctuation is discarded.
+ *  1. [DateSkeleton] -- a structural decode of the writer's 4-2-2 layout
+ *     (dot-zeros by size, «۱»/«/» by stroke slant, everything else through the
+ *     digit CRNN and a single-character Tesseract, fused by a trust table
+ *     measured on the reference page).  This is the path that can read the
+ *     hand-written dot-zero dates both engines used to miss.
+ *  2. The legacy path below -- Tesseract single line + 8-digit regroup.
+ *     Kept as the fallback for date cells that do not segment into the
+ *     skeleton (unusual handwriting, partial cells, machine print).
  *
- * The reading is only accepted when it has exactly the eight digits and forms a
- * plausible date; anything else is left uncertain for the reviewer instead of
- * being guessed at.
+ * Nothing here is ever silently accepted: a decode whose skeleton needed help
+ * from an engine is flagged for review, and a cell neither reader can handle
+ * is returned as a low-confidence placeholder for the reviewer, never as a
+ * guessed value.
  */
-class DateReader(private val engine: TextEngine?) {
+class DateReader(
+    private val engine: TextEngine?,
+    private val recognizer: DigitRecognizer? = null,
+    private val singleChar: TextEngine? = null
+) {
 
     data class Result(val value: FieldValue?, val note: String? = null)
 
     fun read(cell: Gray, column: TableColumn, row: Int): Result {
         if (!CellPreparer.hasMeaningfulInk(cell)) {
             return Result(null, "empty cell")
+        }
+        // ---- structural decode first ------------------------------------
+        val decoded = DateSkeleton.decode(cell, recognizer, singleChar)
+        if (decoded != null) {
+            return Result(
+                FieldValue(
+                    column = column, row = row,
+                    raw = decoded.canonical,
+                    normalized = decoded.canonical,
+                    confidence = if (decoded.needsReview) Confidence.LOW.threshold
+                    else Confidence.MEDIUM.threshold,
+                    uncertain = decoded.needsReview,
+                    corrected = false,
+                    note = if (decoded.needsReview)
+                        "mixed-evidence date; ${decoded.detail}; verify against the image"
+                    else "structure decode"
+                ),
+                null
+            )
         }
         val eng = engine ?: return Result(
             FieldValue(
