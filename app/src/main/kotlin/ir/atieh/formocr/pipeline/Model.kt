@@ -59,6 +59,18 @@ data class TableColumn(
 ) {
     val isNumeric: Boolean get() = kind == ColumnKind.INTEGER || kind == ColumnKind.AMOUNT
 
+    /**
+     * True for a column of an arbitrary ruled table ([generic]), false for the
+     * named columns of the work form.
+     *
+     * The distinction matters for the date reader: on the work form the date
+     * column is known to exist, but a generic table's columns are all untyped
+     * and one of them may be a date.  Without this the date reader never ran on
+     * a non-template scan and the column exported blank.
+     */
+    val isGeneric: Boolean get() = key.length > 1 && key[0] == 'c' &&
+        key.substring(1).toIntOrNull() != null
+
     companion object {
         fun of(c: Column): TableColumn = TableColumn(c.key, c.labelFa, c.kind)
 
@@ -70,7 +82,7 @@ data class TableColumn(
                 ColumnKind.TEXT
             )
 
-        private fun genericIndex(key: String): Int? {
+        internal fun genericIndex(key: String): Int? {
             if (key.length < 2 || key[0] != 'c') return null
             return key.substring(1).toIntOrNull()
         }

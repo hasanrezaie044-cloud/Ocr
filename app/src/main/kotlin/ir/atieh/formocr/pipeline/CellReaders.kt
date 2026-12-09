@@ -207,6 +207,23 @@ class DateReader(
     private val singleChar: TextEngine? = null
 ) {
 
+    /**
+     * Does this cell *look* like a date, for a table whose columns have no
+     * known type?
+     *
+     * A generic ruled table gives every column [ColumnKind.TEXT], so a date
+     * column in such a scan was read as text and exported blank.  Rather than
+     * re-typing columns from their header (unreliable -- the header is hand
+     * written here too), the evidence is the cell's own geometry: a date is
+     * the only cell on this form that segments into ten slots of 4-2-2 and
+     * yields a plausible `YYYY/MM/DD` from its digits alone.
+     *
+     * The bar is deliberately the same one [DateSkeleton] applies, so a text
+     * cell ("فولاد", "کارتکس") cannot pass: it has no ten-component skeleton.
+     */
+    fun looksLikeDate(cell: Gray): Boolean =
+        DateSkeleton.outline(cell)?.let { it.length == 10 && it[4] == '/' && it[7] == '/' } == true
+
     data class Result(val value: FieldValue?, val note: String? = null)
 
     fun read(cell: Gray, column: TableColumn, row: Int): Result {

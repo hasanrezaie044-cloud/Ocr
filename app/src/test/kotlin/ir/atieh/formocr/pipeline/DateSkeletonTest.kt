@@ -1,6 +1,8 @@
 package ir.atieh.formocr.pipeline
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -126,6 +128,17 @@ class DateSkeletonTest {
         val g = fullCell()
         ink(g, 136, 10, 146, 27)
         assertEquals("1?0?/0?/0?", DateSkeleton.outline(g))
+    }
+
+
+    @Test
+    fun `a typed date column is not re-typed as text`() {
+        // The gate that sends a cell to the date reader on an untyped table
+        // must not fire for the work form's named columns, where the type is
+        // already known.
+        assertTrue(TableColumn.generic(3).isGeneric)
+        assertFalse(TableColumn.of(Column.DATE).isGeneric)
+        assertFalse(TableColumn.of(Column.KM).isGeneric)
     }
 
     @Test

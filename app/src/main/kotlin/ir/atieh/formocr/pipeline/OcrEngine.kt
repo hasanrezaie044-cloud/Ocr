@@ -31,6 +31,9 @@ class OcrEngine(context: Context) {
     private val textEngine: TextEngine? = tessdataDir?.let { TextEngine.open(it, "fas") }
     private val singleCharEngine: TextEngine? = tessdataDir?.let { TextEngine.openSingleChar(it, "fas") }
     private val textReader = TextReader(textEngine)
+
+    /** `yyyy/mm/dd` as the exporters write it. */
+    private val DATE_SHAPE = Regex("""\d{4}/\d{2}/\d{2}""")
     private val dateReader = DateReader(textEngine, recognizer, singleCharEngine)
 
     init {
@@ -342,9 +345,26 @@ class OcrEngine(context: Context) {
                         uncertain = false, corrected = false,
                         note = "derived from layout order"
                     )
-                    col.kind == ColumnKind.TEXT ->
-                        textReader.read(cell.image, col, rowIndex, placeVocabulary).value
-                            ?: blank(col, rowIndex)
+                    col.kind == ColumnKind.TEXT -> {
+                        // A generic table's columns are untyped, and one of
+                        // them is the date.  Read it as text first (that is
+                        // what it is until proven otherwise); if the text
+                        // reader comes back empty and the cell has the exact
+                        // ten-slot 4-2-2 geometry of a date, let the date
+                        // reader have it instead of exporting a blank.
+                        val asText = textReader.read(cell.image, col, rowIndex, placeVocabulary).value
+                        val empty = asText == null || asText.normalized.isBlank()
+                        if (empty && col.isGeneric && dateReader.looksLikeDate(cell.image)) {
+                            AppLog.add(
+                                "ستون ${col.labelFa} ردیف $rowIndex: سلول متنی خالی بود ولی ساختار تاریخ دارد " +
+                                    "— با خوانندهٔ تاریخ دوباره خوانده شد"
+                            )
+                            val dated = dateReader.read(cell.image, col, rowIndex)
+                            dated.value ?: asText ?: blank(col, rowIndex)
+                        } else {
+                            asText ?: blank(col, rowIndex)
+                        }
+                    }
                     // A date is "1405/07/01" -- digits *and* separators.  The
                     // digit CRNN emits only ۰-۹, so it can never produce a
                     // slash, and parseDate then rejects every reading.  That is
@@ -367,9 +387,12 @@ class OcrEngine(context: Context) {
         val textCellsRead = rowsOut.sumOf { r ->
             r.values.values.count { it.column.kind == ColumnKind.TEXT && it.normalized.isNotBlank() }
         }
+        // Count any cell that holds a date, whatever column type it came from:
+        // a generic table's date column is untyped, and reporting "۰ تاریخ"
+        // while the export shows 38 dates would be a lie in the log.
         val datesRead = rowsOut.sumOf { r ->
             r.values.values.count {
-                it.column.kind == ColumnKind.DATE && it.normalized.length >= 8
+                it.normalized.length >= 8 && DATE_SHAPE.matches(it.normalized)
             }
         }
         AppLog.add(
