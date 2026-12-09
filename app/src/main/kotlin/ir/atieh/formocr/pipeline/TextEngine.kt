@@ -76,7 +76,7 @@ class TextEngine private constructor(
         fun openSparse(datapath: String, lang: String = "fas"): TextEngine? =
             openInternal(datapath, lang, PSM_SPARSE_TEXT, single = false)
 
-        private fun openInternal(datapath: String, lang: String, psm: TessBaseAPI.PageSegMode, single: Boolean): TextEngine? {
+        private fun openInternal(datapath: String, lang: String, psm: Int, single: Boolean): TextEngine? {
             if (single) cached?.let { return it } else sparseCached?.let { return it }
             if (single && failure != null) return null
             if (!single && sparseFailure != null) return null
