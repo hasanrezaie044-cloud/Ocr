@@ -94,6 +94,13 @@ object DateSkeleton {
     /** A separator/«۱» stroke is never wider than this fraction of a glyph. */
     private const val SLANT_MAX_WIDTH_FRAC = 0.50f
 
+    /**
+     * Components further apart than this fraction of a glyph height belong to
+     * different things.  Measured: 0.62 is the widest gap inside a date on the
+     * reference page, 2.4 the narrowest to a leftover on a real page.
+     */
+    private const val GAP_FRAC = 1.0f
+
     /** CRNN confidence below which its answer loses to Tesseract's. */
     private const val CONF_BAR = 0.72f
 
@@ -237,18 +244,33 @@ object DateSkeleton {
         if (maxV <= 1f) return null
         val thr = max(10f, 0.28f * maxV)
         val mask = BooleanArray(ink.size) { ink[it] >= thr }
-        val comps = components(mask, cell.w, cell.h)
+        val raw = components(mask, cell.w, cell.h)
             .filter {
                 it.area >= MIN_AREA && it.width >= MIN_WIDTH &&
                     it.centroidY >= CENTROID_BAND_LO * cell.h &&
                     it.centroidY <= CENTROID_BAND_HI * cell.h
             }
-            .sortedBy { it.centroidX }
+        // A glyph height to measure gaps against.
+        val tall = raw.filter { it.height >= BIG_FRAC * cell.h }.map { it.height }.sorted()
+        if (tall.size < 5) return null
+        val ref = tall[tall.size / 2].toFloat()
+
+        // Keep only the contiguous run of ink that makes up the date.
+        //
+        // A cell crop taken from a real page can include a sliver of the
+        // neighbouring column or of the border rule, and that sliver is a
+        // component like any other -- which made the count eleven and refused a
+        // date that was perfectly readable (measured on the real page: 6 of 20
+        // cells).  The date's own glyphs sit close together; the leftovers do
+        // not.  Measured: the widest gap *inside* a date is 0.62 glyph heights
+        // (38 reference cells), while the narrowest gap to a leftover is 2.4
+        // (6 real cells).  Clustering at one glyph height therefore separates
+        // them with a wide margin on both sides, and the reference page -- where
+        // every cell is a single run of ten -- is bit-for-bit unaffected.
+        val comps = dateRun(raw.sortedBy { it.centroidX }, ref) ?: return null
         if (comps.size != 10) return null
         val bigs = comps.filter { it.height >= BIG_FRAC * cell.h }
         if (bigs.size < 5) return null
-        val heights = bigs.map { it.height }.sorted()
-        val ref = heights[heights.size / 2].toFloat()
 
         val slots = ArrayList<Slot>(10)
         for (c in comps) {
@@ -264,6 +286,32 @@ object DateSkeleton {
             )
         }
         return slots
+    }
+
+    /**
+     * The one contiguous run of components that holds exactly ten slots.
+     *
+     * @param sorted components ordered by horizontal centroid
+     * @param ref    median glyph height, used as the gap yardstick
+     * @return the run, or null when no single run has exactly ten components
+     *         (which includes the legitimate "more than ten" and "fewer than
+     *         ten" cases -- both are refusals, never guesses)
+     */
+    private fun dateRun(sorted: List<Component>, ref: Float): List<Component>? {
+        if (sorted.isEmpty()) return null
+        val cut = ref * GAP_FRAC
+        val runs = ArrayList<MutableList<Component>>()
+        runs.add(mutableListOf(sorted[0]))
+        for (i in 1 until sorted.size) {
+            val prev = sorted[i - 1]
+            val cur = sorted[i]
+            val gap = cur.minX - prev.maxX
+            if (gap > cut) runs.add(mutableListOf(cur)) else runs.last().add(cur)
+        }
+        val tens = runs.filter { it.size == 10 }
+        // Exactly one candidate is the date.  Two is ambiguous: refuse rather
+        // than pick the one that looks nicer.
+        return if (tens.size == 1) tens[0] else null
     }
 
     /**
@@ -359,13 +407,14 @@ object DateSkeleton {
      *    favour of Tesseract's;
      *  * the CRNN's reliable classes (۲۴۷۹) are kept even when Tesseract
      *    abstains;
-     *  * a CRNN «۰» on a big glyph is a hallucination — there is no big zero in
-     *    this cell, the zeros are dots and they were classified by size.  It is
-     *    *not* the same thing as Tesseract's silence: the measured failure is
-     *    the CRNN calling a ۲/۴/۷/۹ «۰» (row 37's day «۲» at 0.95), and
-     *    Tesseract naming one of those four is the only evidence available, so
-     *    it is taken and flagged.  A caret «۸» can never be lost this way
-     *    because Tesseract's «۸» is honoured one branch above;
+     *  * a CRNN «۰» or «۳» on a big glyph is a hallucination — «۰» because there
+     *    is no big zero in this cell (the zeros are dots, classified by size),
+     *    «۳» because on neither page is a real ۳ ever read that way while the
+     *    F-shape ۴ is (0.53-0.90 confidence), whereas Tesseract reads ۴ 52
+     *    times out of 52.  In both cases Tesseract naming one of ۲۴۷۹ is the
+     *    only evidence available, so it is taken and flagged.  A caret «۸» can
+     *    never be lost this way because Tesseract's «۸» is honoured one branch
+     *    above;
      *  * nothing else is accepted.
      *
      * Measured effect of that last rule on the reference page: 37/38 -> 38/38
@@ -386,10 +435,16 @@ object DateSkeleton {
         if (crnn.confidence < CONF_BAR && tess != null) return Decision(tess, flagged = true)
         if (tess == '8') return Decision('8', flagged = true)
         if (c in "2479") return Decision(c, flagged = true)
-        if (c == '0') {
-            if (tess == '2' || tess == '4' || tess == '7' || tess == '9') {
-                return Decision(tess, flagged = true)
-            }
+        if (c == '0' || c == '3') {
+            // Neither «۰» nor «۳» is a digit this writer produces in a date
+            // cell.  Zeros are dots and were classified by size, so a big «۰»
+            // is a hallucination (measured on a caret «۸»).  And measured over
+            // both pages (58 glyph cells, 244 slots): the CRNN never said «۳»
+            // for a real ۳ — it says «۳» for the F-shape «۴», at 0.53-0.90
+            // confidence — while Tesseract read ۴ correctly 52 times out of
+            // 52.  So a CRNN «۳» is the least trustworthy answer in the table,
+            // not the most: hand the glyph to Tesseract's reliable classes.
+            if (tess != null && tess in "2479") return Decision(tess, flagged = true)
             return null
         }
         return Decision(c, flagged = true)

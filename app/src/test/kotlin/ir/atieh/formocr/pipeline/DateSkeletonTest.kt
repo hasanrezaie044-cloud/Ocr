@@ -215,6 +215,19 @@ class DateSkeletonFusionTest {
     }
 
     @Test
+    fun `a confident CRNN three is the least trustworthy answer, not the most`() {
+        // Measured over both reference pages (244 slots): the CRNN never read a
+        // real ۳, and said ۳ for the F-shape ۴ at 0.53-0.90 confidence.
+        // Tesseract read ۴ 52/52.  So a confident CRNN ۳ must not win.
+        assertEquals('4' to true, fuse('3', 0.90f, '4'))
+        assertEquals('4' to true, fuse('3', 0.74f, '4'))
+        assertEquals('2' to true, fuse('3', 0.80f, '2'))
+        // and with no corroboration it is unreadable rather than a ۳
+        assertNull(fuse('3', 0.95f, null))
+        assertNull(fuse('3', 0.95f, '3'))
+    }
+
+    @Test
     fun `a hallucinated big zero yields to Tesseract on the reliable classes`() {
         // Row 37's day: CRNN read the hook ۲ as ۰ at 0.95, Tesseract read ۲.
         // Before this rule the whole date was refused; now it is read, flagged.
