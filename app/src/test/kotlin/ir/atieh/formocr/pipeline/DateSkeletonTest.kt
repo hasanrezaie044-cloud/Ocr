@@ -239,3 +239,41 @@ class DateSkeletonFusionTest {
         assertNull(fuse(null, 0f, null))
     }
 }
+
+/**
+ * A separator in the wrong slot must refuse the cell.
+ *
+ * On this writer «۱» is a straight stroke and so is the separator; only the
+ * slant separates them.  A cell whose first slot is a right-leaning stroke
+ * would otherwise put '/' where the year's first digit belongs, and the year
+ * arithmetic would read it as a digit.  That is exactly the kind of silent
+ * garbage this reader exists to refuse.
+ */
+class DateSkeletonSlotTest {
+
+    private fun ink(g: Gray, x0: Int, y0: Int, x1: Int, y1: Int) {
+        for (y in y0 until y1) for (x in x0 until x1) g[x, y] = 40
+    }
+
+    private fun stroke(g: Gray, cx: Int, rightLeaning: Boolean) {
+        for (i in 0 until 17) {
+            val x = if (rightLeaning) cx + 2 - (4 * i) / 17 else cx - 2 + (4 * i) / 17
+            ink(g, x, 10 + i, x + 2, 10 + i + 1)
+        }
+    }
+
+    @Test
+    fun `a leading separator refuses the cell`() {
+        val g = Gray.of(150, 44, 245)
+        stroke(g, 14, rightLeaning = true)     // '/' where the year starts
+        for (i in 0 until 3) ink(g, 24 + 14 * i, 10, 29 + 14 * i, 27)
+        stroke(g, 72, rightLeaning = true)
+        for (i in 0 until 2) ink(g, 82 + 14 * i, 10, 87 + 14 * i, 27)
+        stroke(g, 114, rightLeaning = true)
+        for (i in 0 until 2) ink(g, 124 + 14 * i, 10, 129 + 14 * i, 27)
+        val out = DateSkeleton.outline(g)
+        // The skeleton itself is well formed (ten slots, separators at 4 and 7
+        // if it lines up), so the outline may succeed -- the decode must not.
+        assertNull(DateSkeleton.decode(g, null, null))
+    }
+}

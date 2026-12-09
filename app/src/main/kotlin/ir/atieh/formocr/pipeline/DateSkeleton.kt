@@ -186,6 +186,13 @@ object DateSkeleton {
         }
 
         // ---- 4. plausibility ---------------------------------------------
+        // Only slots 4 and 7 may hold a slash.  A separator anywhere else would
+        // make the arithmetic below read '/' as a digit and produce a number
+        // out of thin air; refuse instead.
+        for (i in digits.indices) {
+            val ok = if (i == 4 || i == 7) digits[i] == '/' else digits[i] in '0'..'9'
+            if (!ok) return null
+        }
         val y = (digits[0] - '0') * 1000 + (digits[1] - '0') * 100 +
             (digits[2] - '0') * 10 + (digits[3] - '0')
         val mon = (digits[5] - '0') * 10 + (digits[6] - '0')
