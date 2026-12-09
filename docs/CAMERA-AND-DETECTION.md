@@ -444,3 +444,67 @@ Root causes, both in the page-versus-frame geometry, not in the OCR engines
   synthetic equivalence — not from running this build on the form.  The
   next capture's event log (lines starting `برگه:`, `چرخش صفحه:`, `جدول`)
   is the evidence required to close this out.
+
+---
+
+## 7. Crash capture and build hardening (2026-12-09, v1.2.0)
+
+Device report: on a Galaxy S23 FE (SM-S711B, Android 16 / API 36), after
+picking a photo from the gallery or taking one with the camera, the corners
+are not auto-detected, and tapping «اسکن و خواندن» in the crop screen makes
+the app exit without any further log lines.
+
+### Diagnosis
+
+The event log stopped after the two engine warm-up lines.  [AppLog] was
+memory-only, so whatever exception (or native fault) killed the process was
+never written anywhere — the report could not distinguish "exception in the
+crop confirmation path" from "native library abort inside OCR".
+
+Every unguarded path on the tap's way to the engines was found and closed:
+
+* `confirmCrop` → `Perspective.rectify` / `flattenLighting` ran outside any
+  try/catch on the viewModel coroutine → an exception there died uncaught.
+  Now falls back to the raw capture and records the stack.
+* `renderDisplay` → `Enhancer.present` and `checkForOcr` unguarded → now
+  fall back to the un-enhanced page.
+* `open()` → image decode and record/cells IO unguarded → now logged, state
+  reset to empty instead of crashing.
+* Review-screen exports (`FileProvider`, content resolver, XLSX/PDF writers)
+  were launched without any catch → failures are reported through the error
+  banner with a recorded stack.
+* Crop-screen auto-detect `locate()` and the gallery/camera entry points
+  got the same treatment.
+* A user-crossed (self-intersecting / collinear) quad is detected by an
+  orientation + area check and silently falls back to the raw frame instead
+  of warping into garbage.
+
+### Crash evidence that survives the process
+
+`CrashLog` (new, `pipeline/CrashLog.kt`):
+
+* `Thread.setDefaultUncaughtExceptionHandler` writes the **full stack trace**
+  to `filesDir/crash-log.txt` (rolling, 256 KB cap) and a one-line summary to
+  `last-crash.txt`, then delegates to the previous handler — nothing is
+  swallowed, logcat still receives the crash.
+* Caught-but-interesting failures (fatal for the operation, not the process)
+  are recorded with their stacks the same way.
+* `AppLog` now mirrors its ring buffer to `filesDir/diagnostics.log`
+  (bounded, appended per line), and inserts a session marker on every start
+  so a copied report shows where one session ends and the next begins.
+  Memory-only before; now the report survives the crash. Nothing leaves the
+  app sandbox; still no network.
+
+The diagnostics screen («گزارش تشخیص») now shows: versionCode, heap
+used/max, system free RAM + low-memory flag, internal-storage free space,
+the last-crash one-liner, the rolling `crash-log.txt` (with a clear button),
+and every caught exception line now carries its first three stack frames
+inline.  «شروع نشست» marks each process start.
+
+### What is still not verified
+
+* The exact frame that killed v1.1.0's process is unknown — the crash file
+  only exists from v1.2.0 on.  If the crash was a native abort (ONNX /
+  Tesseract), the JVM stack cannot name it; but the rolling log will
+  pinpoint the last pipeline stage reached, which is enough to act on.
+* No physical capture has been run through v1.2.0 yet.

@@ -3,6 +3,7 @@ package ir.atieh.formocr
 import android.app.Application
 import android.net.Uri
 import ir.atieh.formocr.data.FormDatabase
+import ir.atieh.formocr.pipeline.CrashLog
 import ir.atieh.formocr.pipeline.OcrEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,11 +63,15 @@ class FormOcrApp : Application() {
     /** Warm the recognisers up in the background so the first scan is not slow. */
     override fun onCreate() {
         super.onCreate()
+        // Before anything else: capture crashes with their stack trace, so a
+        // user who only has the phone in hand can still hand us evidence.
+        CrashLog.install(this)
         appScope.launch {
             try {
                 engineRef = OcrEngine(this@FormOcrApp)
             } catch (t: Throwable) {
                 engineError = t.message ?: t.javaClass.simpleName
+                CrashLog.record("بارگذاری موتور ناموفق", t)
             }
         }
     }

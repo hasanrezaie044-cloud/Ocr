@@ -294,18 +294,51 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     var testing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
+    // ---- environment + memory, captured once per composition ---------------
+    //
+    // "It crashed" without "on what memory pressure" is undiagnosable on low-RAM
+    // phones.  These lines cost three syscalls and answer the two questions
+    // every crash report ends with: how much room did the app have, and which
+    // version dies.
+    val env = remember {
+        val pm = ctx.packageManager
+        val info = runCatching { pm.getPackageInfo(ctx.packageName, 0) }.getOrNull()
+        val versionCode = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 28) info?.longVersionCode else info?.versionCode?.toLong()
+        }.getOrNull()
+        val rt = Runtime.getRuntime()
+        val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val mi = android.app.ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
+        val statFs = runCatching { android.os.StatFs(ctx.filesDir.absolutePath) }.getOrNull()
+        val storageFree = statFs?.availableBlocksLong?.times(statFs.blockSizeLong) ?: -1L
+        mapOf(
+            "نسخهٔ کد" to (versionCode?.toString() ?: "?"),
+            "هیپ — مصرفی/حداکثر (مگابایت)" to "${(rt.totalMemory() - rt.freeMemory()) / 1048576} / ${rt.maxMemory() / 1048576}",
+            "رم آزاد سیستم (مگابایت)" to (if (mi.availMem > 0) (mi.availMem / 1048576).toString() else "?") ,
+            "کم‌بود رم؟" to (if (mi.lowMemory) "بله" else "خیر"),
+            "فضای آزاد حافظهٔ داخلی (مگابایت)" to (if (storageFree >= 0) (storageFree / 1048576).toString() else "?")
+        )
+    }
+    // Crash evidence from disk: survives the process dying.  Re-read on refresh.
+    var crashSummary by remember { mutableStateOf(ir.atieh.formocr.pipeline.CrashLog.lastCrashSummary()) }
+    var crashTrail by remember { mutableStateOf(ir.atieh.formocr.pipeline.CrashLog.recent()) }
+
     val report = buildString {
         appendLine("=== فرم‌خوان آتیه — گزارش تشخیص ===")
         appendLine("بسته: ${ctx.packageName}")
         appendLine("نسخه: ${runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"}")
         appendLine("اندروید: ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
-        appendLine("گوشی: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+        appendLine("گوشی: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} (${android.os.Build.DEVICE})")
         appendLine("معماری: ${android.os.Build.SUPPORTED_ABIS.joinToString(", ")}")
+        env.forEach { (k, v) -> appendLine("$k: $v") }
         appendLine()
         appendLine("--- وضعیت موتور ---")
         status.forEach { (k, v) -> appendLine("$k: $v") }
         appendLine("مدل ارقام: ${model.length()} بایت (${model.absolutePath})")
         appendLine("دادهٔ آموزش فارسی: ${tessdata.length()} بایت (${tessdata.absolutePath})")
+        appendLine()
+        appendLine("--- آخرین خرابی (crash-log.txt) ---")
+        appendLine(crashTrail)
         appendLine()
         appendLine("--- گزارش رویدادها ---")
         if (log.isEmpty()) appendLine("(خالی)")
@@ -344,6 +377,8 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                     onClick = {
                         status = engineStatus(app)
                         log = AppLog.snapshot()
+                        crashSummary = ir.atieh.formocr.pipeline.CrashLog.lastCrashSummary()
+                        crashTrail = ir.atieh.formocr.pipeline.CrashLog.recent()
                         copied = false
                     }
                 ) {
@@ -365,6 +400,18 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                         style = MaterialTheme.typography.labelMedium,
                         textAlign = TextAlign.End,
                         modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+            }
+            env.forEach { (k, v) ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(k, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        v,
+                        style = MaterialTheme.typography.labelSmall,
+                        textAlign = TextAlign.End,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -431,10 +478,40 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
 
             Divider()
 
+            // ---- crash evidence survives the process ------------------------
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("خرابی‌های ثبت‌شده (crash-log.txt)", style = MaterialTheme.typography.titleSmall)
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        ir.atieh.formocr.pipeline.CrashLog.clear()
+                        crashSummary = null
+                        crashTrail = ir.atieh.formocr.pipeline.CrashLog.recent()
+                    }
+                ) { Text("پاک کردن") }
+            }
+            Text(
+                if (crashSummary != null) "آخرین خروج غیرعادی: $crashSummary"
+                else "هیچ خروج غیرعادی‌ای ثبت نشده (یا پاک شده است).",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (crashSummary != null) MaterialTheme.colorScheme.error
+                       else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            SelectionContainer {
+                Text(
+                    crashTrail,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+
             Text("گزارش رویدادها", style = MaterialTheme.typography.titleSmall)
             Text(
-                "این گزارش فقط در حافظهٔ همین برنامه است و جایی فرستاده نمی‌شود؛ " +
-                    "فقط وقتی خودتان کپی کنید از گوشی خارج می‌شود.",
+                "این گزارش فقط در حافظهٔ همین گوشی و در پوشهٔ خصوصی برنامه ذخیره می‌شود؛ " +
+                    "هیچ‌جا فرستاده نمی‌شود مگر وقتی خودتان آن را کپی و ارسال کنید. «شروع نشست» مرز بین هر اجرا را نشان می‌دهد.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

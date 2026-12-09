@@ -44,6 +44,14 @@ fun FormOcrNavHost(
     // launch from a remembered scope.
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Every export writes through the user-picked Uri; a refused stream or a
+    // full disk must not take the review screen down with it.
+    fun export(label: String, block: suspend () -> Unit) = scope.launch {
+        runCatching { block() }.onFailure { t ->
+            ir.atieh.formocr.pipeline.CrashLog.record("خروجی $label ناموفق", t)
+            vm.reportError("خروجی $label ناموفق بود: ${t.javaClass.simpleName}: ${t.message ?: ""}")
+        }
+    }
     // Both intake paths honour the same switch: «خودکار» goes straight to the
     // engine, «دستی» stops at the crop screen for a manual frame first.
     //
@@ -140,27 +148,19 @@ fun FormOcrNavHost(
                 },
                 onExportCsv = { uri ->
                     val rec = openRecord
-                    if (rec != null) scope.launch {
-                        ExportActions.csv(context, rec, openCells, uri)
-                    }
+                    if (rec != null) export("CSV") { ExportActions.csv(context, rec, openCells, uri) }
                 },
                 onExportXlsx = { uri ->
                     val rec = openRecord
-                    if (rec != null) scope.launch {
-                        ExportActions.xlsx(context, rec, openCells, uri)
-                    }
+                    if (rec != null) export("XLSX") { ExportActions.xlsx(context, rec, openCells, uri) }
                 },
                 onExportPdf = { uri ->
                     val rec = openRecord
-                    if (rec != null) scope.launch {
-                        ExportActions.pdf(context, rec, openCells, uri)
-                    }
+                    if (rec != null) export("PDF") { ExportActions.pdf(context, rec, openCells, uri) }
                 },
                 onSharePdf = {
                     val rec = openRecord
-                    if (rec != null) scope.launch {
-                        ExportActions.sharePdf(context, rec, openCells)
-                    }
+                    if (rec != null) export("PDF") { ExportActions.sharePdf(context, rec, openCells) }
                 }
             )
         }

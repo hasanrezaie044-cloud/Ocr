@@ -73,7 +73,14 @@ fun CropScreen(
 
     LaunchedEffect(image) {
         val img = image ?: return@LaunchedEffect
-        val quad = withContext(Dispatchers.Default) { DocumentDetector.locate(img).quad }
+        // Auto-detect is best-effort here; a failure must not kill the screen.
+        val quad = withContext(Dispatchers.Default) {
+            runCatching { DocumentDetector.locate(img).quad }
+                .getOrElse { t ->
+                    ir.atieh.formocr.pipeline.CrashLog.record("تشخیص خودکار کادر در صفحهٔ برش ناموفق", t)
+                    null
+                }
+        }
         if (quad != null) {
             corners = listOf(
                 Offset(quad.x[0], quad.y[0]),

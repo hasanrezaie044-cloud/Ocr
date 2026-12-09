@@ -119,11 +119,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val pending = _pendingCapture.value ?: run { onDone(null); return }
         val label = _pendingSource.value
         viewModelScope.launch {
+            // The warp is best-effort: a degenerate quad must never take the
+            // process down.  On any failure the unwarped capture goes to the
+            // pipeline, which still handles it (or fails with a banner).
+            // A quad whose corners the user crossed (TL dragged past TR, a
+            // bow-tie, collinear points) would warp into a folded page and the
+            // grid detector would fail for a reason that has nothing to do with
+            // the form.  Detect that here and fall back to the raw frame.
+            val quadUsable = quad != null && isQuadUsable(quad)
+            if (quad != null && !quadUsable) {
+                ir.atieh.formocr.pipeline.AppLog.add("برش: کادر وارد شده غیرمقعر بود؛ از تصویر خام استفاده می‌شود")
+            }
             val page = withContext(Dispatchers.Default) {
-                if (quad == null) {
+                if (quad == null || !quadUsable) {
                     pending
                 } else {
-                    Perspective.rectify(pending, quad)?.let { Perspective.flattenLighting(it) } ?: pending
+                    try {
+                        Perspective.rectify(pending, quad)?.let { Perspective.flattenLighting(it) } ?: pending
+                    } catch (t: Throwable) {
+                        ir.atieh.formocr.pipeline.CrashLog.record("برش صفحه (warp) شکست خورد؛ از تصویر خام استفاده می‌شود", t)
+                        pending
+                    }
                 }
             }
             process(page, label, onDone)
@@ -157,14 +173,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (displayMode == mode) return
         val rendered = withContext(Dispatchers.Default) {
             val t0 = System.currentTimeMillis()
-            val out = Enhancer.present(src, mode)
-            // The enhancement is checked against the original before it is ever
-            // trusted, and the verdict is logged rather than swallowed: if a
-            // future change makes MAGIC destructive, the log will say so.
-            val verdict = Enhancer.checkForOcr(src, out)
+            // Enhancement is presentation-only.  A failure here must never
+            // kill the review screen the user is looking at — fall back to the
+            // un-enhanced page and say so in the log.
+            val out = runCatching { ir.atieh.formocr.pipeline.Enhancer.present(src, mode) }
+                .getOrElse { t ->
+                    ir.atieh.formocr.pipeline.CrashLog.record("نمایش پیشرفتهٔ صفحه (${mode.labelFa}) شکست خورد؛ تصویر خام نشان داده می‌شود", t)
+                    src
+                }
+            val verdict = runCatching { ir.atieh.formocr.pipeline.Enhancer.checkForOcr(src, out) }
+                .getOrNull()
             ir.atieh.formocr.pipeline.AppLog.add(
                 "نمایش: ${mode.labelFa} در ${System.currentTimeMillis() - t0}ms " +
-                    "(ایمن برای OCR=${if (verdict.safe) "بله" else "خیر"}، ${verdict.reason})"
+                    (if (verdict == null) "(ارزیابی ایمنی OCR ناموفق)"
+                     else "(ایمن برای OCR=${if (verdict.safe) "بله" else "خیر"}، ${verdict.reason})")
             )
             out
         }
@@ -182,6 +204,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun process(gray: Gray, sourceLabel: String, onDone: (Long?) -> Unit) {
         viewModelScope.launch {
             _progress.value = Progress(stage = "آماده‌سازی موتور OCR")
+            ir.atieh.formocr.pipeline.AppLog.add("شروع پردازش ($sourceLabel), فریم=${gray.w}x${gray.h}")
             try {
                 val outcome = withContext(Dispatchers.Default) {
                     appCtx.engine().process(gray)
@@ -198,6 +221,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             ir.atieh.formocr.pipeline.SelfTest.run(appCtx.engine())
                         }.getOrElse { t ->
                             ir.atieh.formocr.pipeline.AppLog.add("آزمون خودکار موتور ناموفق", t)
+                            ir.atieh.formocr.pipeline.CrashLog.record("آزمون خودکار موتور ناموفق", t)
                             emptyList()
                         }
                     }
@@ -246,9 +270,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _progress.value = _progress.value?.copy(finished = true)
                 onDone(id)
             } catch (t: Throwable) {
+                // Any failure lands here instead of killing the process, and the
+                // full stack lands in crash-log.txt so the report names the frame.
+                ir.atieh.formocr.pipeline.CrashLog.record("پردازش ناموفق ($sourceLabel)", t)
                 _progress.value = Progress(
                     stage = "خطا", finished = true,
-                    error = t.message ?: t.javaClass.simpleName
+                    error = "${t.javaClass.simpleName}: ${t.message ?: t.javaClass.simpleName}\n" +
+                        "(پشتهٔ کامل در گزارش تشخیص ثبت شد)"
                 )
                 onDone(null)
             }
@@ -289,22 +317,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------------------------------------------------------------- review
+    /** Load a record into the review state.  Failures are logged, not thrown. */
     fun open(id: Long) {
         viewModelScope.launch {
-            val rec = withContext(Dispatchers.IO) { dao.record(id) }
-            _openRecord.value = rec
-            _openRecordId.value = id
-            _openCells.value = withContext(Dispatchers.IO) { dao.cells(id) }
-            val path = rec?.imagePath
-            _openImage.value = withContext(Dispatchers.IO) {
-                if (path == null) null
-                else ImageLoader.fromFile(
-                    java.io.File(java.io.File(appCtx.filesDir, "pages"), path)
-                )?.gray
+            try {
+                val rec = withContext(Dispatchers.IO) { dao.record(id) }
+                _openRecord.value = rec
+                _openRecordId.value = id
+                _openCells.value = withContext(Dispatchers.IO) { dao.cells(id) }
+                val path = rec?.imagePath
+                _openImage.value = withContext(Dispatchers.IO) {
+                    if (path == null) null
+                    else runCatching {
+                        ImageLoader.fromFile(
+                            java.io.File(java.io.File(appCtx.filesDir, "pages"), path)
+                        )?.gray
+                    }.getOrElse { t ->
+                        ir.atieh.formocr.pipeline.CrashLog.record("خواندن تصویر رکورد ناموفق", t)
+                        null
+                    }
+                }
+                displayMode = null
+                _displayImage.value = _openImage.value
+                renderDisplay()
+            } catch (t: Throwable) {
+                ir.atieh.formocr.pipeline.CrashLog.record("باز کردن رکورد شماره $id ناموفق", t)
+                _openRecord.value = null
+                _openCells.value = emptyList()
+                _openImage.value = null
+                _displayImage.value = null
             }
-            displayMode = null
-            _displayImage.value = _openImage.value
-            renderDisplay()
         }
     }
 
@@ -343,6 +385,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         fun todayLabel(): String =
             SimpleDateFormat("yyyy/MM/dd", Locale.US).format(Date())
     }
+}
+
+/**
+ * Cheap convexity test for a user-drawn quad.  All four turns must have the
+ * same sign (a crossed or collapsed quad flips at least one).  Collinear
+ * corners are rejected by the zero-length threshold.
+ */
+private fun isQuadUsable(q: DocumentDetector.Quad): Boolean {
+    var sign = 0
+    for (i in 0 until 4) {
+        val j = (i + 1) % 4
+        val k = (i + 2) % 4
+        val ex1 = q.x[j] - q.x[i]; val ey1 = q.y[j] - q.y[i]
+        val ex2 = q.x[k] - q.x[j]; val ey2 = q.y[k] - q.y[j]
+        val cross = ex1 * ey2 - ey1 * ex2
+        if (kotlin.math.abs(cross) < 1e-3f) return false
+        val s = if (cross > 0f) 1 else -1
+        if (sign == 0) sign = s else if (sign != s) return false
+    }
+    // Area sanity: a near-zero page is a mis-tap, not a page.
+    var area = 0.0
+    for (i in 0 until 4) {
+        val j = (i + 1) % 4
+        area += q.x[i].toDouble() * q.y[j] - q.x[j].toDouble() * q.y[i]
+    }
+    return kotlin.math.abs(area) / 2.0 > 500.0
 }
 
 /** Convert an in-memory [FormDocument] into persistable [Cell] rows. */

@@ -16,11 +16,17 @@ import java.util.Locale
  * Every stage therefore appends a line here, and the diagnostics screen shows
  * the whole buffer with a copy button.  It is deliberately:
  *
- *  * **in memory only** -- nothing is written to disk and nothing leaves the
- *    device, which keeps the app's no-network promise intact;
- *  * **bounded** -- the oldest entries are dropped, so a long session cannot
- *    grow without limit;
+ *  * **memory-first** -- the in-memory ring is what the diagnostics screen
+ *    shows live; a rolling copy is appended to app-private storage (see
+ *    [init]) purely so a crash can be diagnosed after the process died.
+ *    Nothing is written outside the app's sandbox and no network is involved,
+ *    which keeps the app's no-network promise intact;
+ *  * **bounded** -- the oldest entries are dropped, in memory and on disk;
  *  * **never used for control flow** -- this is a witness, not a state machine.
+ *
+ * [init] is called once from the Application class before anything logs.
+ * Until then the sink stays null and everything behaves as before
+ * (memory-only).
  */
 object AppLog {
 
@@ -37,6 +43,27 @@ object AppLog {
     private val entries = ArrayDeque<String>(CAPACITY)
     private val stamp = SimpleDateFormat("HH:mm:ss", Locale.US)
 
+    /** Rolling on-disk mirror of [entries], or null until [init] runs. */
+    private var sink: java.io.File? = null
+
+    /** Rolling disk copy of the log; bounded to the last ~192 KB. */
+    fun init(dir: java.io.File) {
+        synchronized(lock) {
+            val f = java.io.File(dir, "diagnostics.log")
+            // Keep the previous session's tail when it is small, but never
+            // let the file grow without bound across sessions.
+            val maxKeep = 192 * 1024L
+            if (f.length() > maxKeep) {
+                runCatching {
+                    val bytes = f.readBytes()
+                    val tail = bytes.copyOfRange(minOf(bytes.size - 1, (f.length() - maxKeep).toInt()), bytes.size)
+                    f.writeBytes(tail)
+                }
+            }
+            sink = f
+        }
+    }
+
     /** Serialize access: the pipeline runs on several dispatchers. */
     private val lock = Any()
 
@@ -45,12 +72,20 @@ object AppLog {
         synchronized(lock) {
             if (entries.size >= CAPACITY) entries.removeFirst()
             entries.addLast(line)
+            appendToSink(line)
         }
     }
 
-    /** Convenience for an exception: type and message, never a bare stack dump. */
+    /**
+     * Convenience for an exception.  [t]'s first frames are appended inline so
+     * even the memory-only snapshot (the Copy button) names *where* it broke;
+     * the full stack goes to `crash-log.txt` via [CrashLog].
+     */
     fun add(prefix: String, t: Throwable) {
-        add("$prefix: ${t.javaClass.simpleName}: ${t.message ?: "(no message)"}")
+        val head = buildString {
+            t.stackTrace.take(3).forEach { append(" at $it") }
+        }
+        add("$prefix: ${t.javaClass.simpleName}: ${t.message ?: "(no message)"}$head")
     }
 
     fun add(prefix: String, detail: String) {
@@ -76,4 +111,26 @@ object AppLog {
     fun snapshot(): List<String> = synchronized(lock) { entries.toList() }
 
     fun clear() = synchronized(lock) { entries.clear() }
+
+    // --------------------------------------------------------------- disk
+
+    /**
+     * Append one line to the rolling disk copy.  Caller holds [lock].
+     * Failures are swallowed: diagnostics must never crash the app.
+     */
+    private fun appendToSink(line: String) {
+        val f = sink ?: return
+        try {
+            if (f.length() > 256 * 1024L) {
+                val bytes = f.readBytes()
+                val tail = bytes.copyOfRange(minOf(bytes.size - 1, bytes.size - 192 * 1024), bytes.size)
+                f.writeBytes(tail)
+            }
+            java.io.FileOutputStream(f, /* append = */ true).use {
+                it.write((line + "\n").toByteArray(Charsets.UTF_8))
+            }
+        } catch (_: Throwable) {
+            // Logging must never take the app down.
+        }
+    }
 }
