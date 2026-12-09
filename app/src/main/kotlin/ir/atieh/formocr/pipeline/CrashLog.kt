@@ -111,17 +111,12 @@ object CrashLog {
         val dir = filesDir ?: return ""
         val f = File(dir, FILE)
         if (!f.exists()) return "(هیچ خرابی‌ای ثبت نشده)"
-        val len = f.length()
-        if (len <= maxBytes) f.readText()
-        else {
-            java.io.RandomAccessFile(f, "r").use { raf ->
-                raf.seek(len - maxBytes)
-                // Skip to the next newline so the copy starts at a line edge.
-                var b = raf.read()
-                while (b != -1 && b != '\n'.code) b = raf.read()
-                raf.readBytes().toString(Charsets.UTF_8)
-            }
-        }
+        val bytes = f.readBytes()
+        if (bytes.size <= maxBytes) return String(bytes, Charsets.UTF_8)
+        // Skip to the next newline so the copy starts at a line edge.
+        var start = bytes.size - maxBytes
+        while (start < bytes.size && bytes[start] != '\n'.code.toByte()) start++
+        String(bytes, start, bytes.size - start, Charsets.UTF_8)
     }.getOrElse { "(خواندن crash-log ناموفق: ${it.message})" }
 
     /** Clear recorded crashes (keeps the rolling diagnostics). */
