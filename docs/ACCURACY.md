@@ -166,3 +166,57 @@ No on-device measurement exists for 1.4.0 yet. Everything above is offline
 replay of the same algorithm on the same crops, with the same integer resampler
 the device runs. The per-row trace (`تاریخ ردیف N: canonical | evidence`) is in
 the diagnostics log precisely so the first real scan can be checked against it.
+
+### Second validation: the real printed page
+
+The scanned form (`C_rectified.png` in the working set) is a different writing
+style — printed Persian digits, «۴» as an open F-shape, «۵» round rather than a
+triangle. Its 20 date cells were never used to design anything. First run:
+
+| page | structure | exact |
+|---|---:|---:|
+| hand-written reference (38 cells) | 38/38 | 38/38 |
+| printed real page (20 cells) | 12/20 | 12/20 |
+
+Two real-world defects, both invisible on the hand-written page:
+
+**1. Border and neighbouring-column slivers.** A cell crop taken from a real
+page keeps a 1-8 px remnant of the column rule or of the cell to its left. That
+is a component, so the count became eleven and the reader refused six of the
+twenty cells. The date's own glyphs are close together and the leftovers are
+not: measured widest gap *inside* a date 0.62 glyph heights (38 cells), measured
+narrowest gap to a leftover 2.4 (6 cells). Components are now clustered by
+horizontal gap at one glyph height and the single run of exactly ten is taken.
+The hand-written page is bit-for-bit unaffected because each of its cells is a
+single run of ten.
+
+**2. A confident CRNN «۳» is its least trustworthy answer.** The previous table
+took a high-confidence CRNN digit at face value. On the printed form the CRNN
+reads the F-shape «۴» as «۳» at 0.53-0.90 confidence. Measured over both pages,
+244 glyph slots:
+
+| | CRNN correct | Tesseract correct |
+|---|---:|---:|
+| ۴ (58 slots) | 50 | 52 |
+| ۵ (58 slots) | 49 | 49 |
+| ۳ | 0 real ۳ existed; CRNN said ۳ for ۴ | Tesseract's ۳ is its ۴/۲/۶ response |
+
+So «۰» and «۳» from the CRNN are now treated as failed reads and handed to
+Tesseract's reliable classes (۲۴۷۸۹), and that check runs *before* engine
+agreement — two engines agreeing on a digit this writer never writes is still
+impossible. A caret «۸», which the CRNN calls «۰», cannot be lost this way.
+
+After both fixes: **38/38** hand-written and **20/20 structure, 19/20 exact** on
+the real page. The single miss is a day «۳» read as «۲» at 0.80 CRNN confidence
+with Tesseract agreeing on its known «۳» bias — flagged, not silently accepted.
+
+### What is still not right
+
+* Every date on both pages carries at least one flagged glyph, so the export
+  marks all of them «نیاز به بازبینی». That is honest but noisy; the flag is
+  per-date, not per-digit.
+* «۵» vs «۶» remains decided by Tesseract alone where it answers, and by the
+  CRNN where it does not.
+* The reader refuses rather than guesses whenever a cell does not produce
+  exactly ten slots in one run — a cell whose date genuinely has a stray mark
+  inside it is lost.
