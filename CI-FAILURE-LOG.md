@@ -1,6 +1,6 @@
 # Build log (failure)
 
-Commit 5e82f28b29fe017106e37874fbc0f1f79fc89828, run 48253800703.
+Commit 0a3b7dc54aa4133a1fde251730f54afe61ab88fe, run 48254500126.
 
 ```
 
@@ -24,9 +24,9 @@ Daemon will be stopped at the end of the build
 > Task :app:mapDebugSourceSetPaths
 > Task :app:generateDebugResources
 > Task :app:packageDebugResources
-> Task :app:mergeDebugResources
 > Task :app:createDebugCompatibleScreenManifests
 > Task :app:extractDeepLinksDebug FROM-CACHE
+> Task :app:mergeDebugResources
 > Task :app:parseDebugLocalResources
 > Task :app:processDebugMainManifest
 > Task :app:processDebugManifest
@@ -40,14 +40,12 @@ Daemon will be stopped at the end of the build
 w: [ksp] /home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/data/FormDatabase.kt:15: Schema export directory was not provided to the annotation processor so Room cannot export the schema. You can either provide `room.schemaLocation` annotation processor argument by applying the Room Gradle plugin (id 'androidx.room') OR set exportSchema to false.
 
 > Task :app:compileDebugKotlin FAILED
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/CropScreen.kt:7:43 Unresolved reference 'onSizeChanged'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/CropScreen.kt:122:18 Unresolved reference 'onSizeChanged'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/CropScreen.kt:122:47 Unresolved reference 'it'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/CropScreen.kt:122:80 Unresolved reference 'it'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/HomeScreen.kt:134:13 Unresolved reference 'HeroScanCard'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/ReviewScreen.kt:436:14 Unresolved reference 'clip'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/ReviewScreen.kt:446:22 Unresolved reference 'clip'.
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_6-1796801992405.json
+e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/HomeScreen.kt:310:47 Unsupported escape sequence.
+e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/HomeScreen.kt:310:51 Unsupported escape sequence.
+e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/ReviewScreen.kt:10:36 Unresolved reference 'clip'.
+e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/ReviewScreen.kt:437:14 Unresolved reference 'clip'.
+e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/ReviewScreen.kt:447:22 Unresolved reference 'clip'.
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_6-1796802287892.json
 
 FAILURE: Build failed with an exception.
 
@@ -256,6 +254,6 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilat
 	... 2 more
 
 
-BUILD FAILED in 38s
+BUILD FAILED in 37s
 18 actionable tasks: 13 executed, 5 from cache
 ```
