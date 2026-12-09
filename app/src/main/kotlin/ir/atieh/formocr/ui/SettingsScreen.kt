@@ -18,8 +18,12 @@ import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Divider
@@ -83,9 +87,13 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
             Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Card {
+            Card(shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("حریم خصوصی", style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Lock, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("حریم خصوصی", style = MaterialTheme.typography.titleMedium)
+                    }
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "این برنامه هیچ مجوز دسترسی به اینترنت ندارد. تصاویر فرم‌ها و " +
@@ -96,7 +104,10 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
                 }
             }
 
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
+            ) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Info, contentDescription = null, Modifier.size(20.dp))
@@ -106,7 +117,7 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "هدف این پروژه دقت ۹۹٪ است، اما این عدد یک هدف است و ادعای " +
-                            "عملکرد نیست. عددهای اندازه‌گیری‌شده روی چهار تصویر مرجع " +
+                            "عملکرد نیست. عددهای اندازه‌گیری‌شده روی پنج تصویر مرجع " +
                             "در فایل eval/REPORT.md آمده است.",
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -120,9 +131,13 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
                 }
             }
 
-            Card {
+            Card(shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("پشتیبان‌گیری", style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Backup, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("پشتیبان‌گیری", style = MaterialTheme.typography.titleMedium)
+                    }
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "از صفحهٔ اصلی، پس از انتخاب یک فرم، می‌توانید خروجی Excel، CSV و PDF بگیرید. " +
@@ -134,9 +149,13 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
                 }
             }
 
-            Card {
+            Card(shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("موتور OCR", style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Memory, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("موتور OCR", style = MaterialTheme.typography.titleMedium)
+                    }
                     Spacer(Modifier.height(6.dp))
                     Text(
                         app.engineError ?: "موتور در حال آماده‌سازی است.",

@@ -39,29 +39,41 @@ private val PersianTypography = Typography(
 )
 
 private val Light = lightColorScheme(
-    primary = Color(0xFF1B5E5A),
+    // CamScanner-style vivid teal on white: the primary is used for the
+    // shutter ring, the hero scan card and the confirm actions.
+    primary = Color(0xFF00B39A),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFC8E6E2),
-    onPrimaryContainer = Color(0xFF00201E),
-    secondary = Color(0xFF4A6360),
-    secondaryContainer = Color(0xFFCDE8E4),
-    background = Color(0xFFF7FAF9),
-    surface = Color(0xFFF7FAF9),
-    surfaceVariant = Color(0xFFDAE5E3),
+    primaryContainer = Color(0xFFC9F2EA),
+    onPrimaryContainer = Color(0xFF00382F),
+    secondary = Color(0xFF44544F),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFDCEBE7),
+    onSecondaryContainer = Color(0xFF0B2B24),
+    background = Color(0xFFF6FAF8),
+    onBackground = Color(0xFF0F1D1A),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF0F1D1A),
+    surfaceVariant = Color(0xFFE7EFEC),
+    onSurfaceVariant = Color(0xFF3E4E49),
     error = Color(0xFFBA1A1A),
+    onError = Color.White,
     // semantic colours for reviewer states
     tertiary = Color(0xFF7A5900),          // uncertain / needs review
     tertiaryContainer = Color(0xFFFFDF9A),
-    outline = Color(0xFF6F7977)
+    outline = Color(0xFFB9C7C2),
+    outlineVariant = Color(0xFFD9E3DF)
 )
 
 private val Dark = darkColorScheme(
-    primary = Color(0xFF8CD3CD),
-    onPrimary = Color(0xFF003735),
-    primaryContainer = Color(0xFF00504C),
-    background = Color(0xFF0E1514),
-    surface = Color(0xFF0E1514),
-    surfaceVariant = Color(0xFF3F4948),
+    primary = Color(0xFF49D9BE),
+    onPrimary = Color(0xFF00382F),
+    primaryContainer = Color(0xFF005144),
+    onPrimaryContainer = Color(0xFFC9F2EA),
+    secondary = Color(0xFFB2CCC5),
+    secondaryContainer = Color(0xFF273B36),
+    background = Color(0xFF101615),
+    surface = Color(0xFF18201E),
+    surfaceVariant = Color(0xFF3E4E49),
     error = Color(0xFFFFB4AB),
     tertiary = Color(0xFFF5BF48),
     tertiaryContainer = Color(0xFF5D4200)

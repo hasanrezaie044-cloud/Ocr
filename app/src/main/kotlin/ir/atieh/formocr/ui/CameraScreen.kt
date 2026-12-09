@@ -27,6 +27,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -79,6 +82,7 @@ import ir.atieh.formocr.pipeline.PersianText
 fun CameraScreen(
     onCaptured: (Gray) -> Unit,
     onError: (String) -> Unit,
+    onImport: () -> Unit,
     onBack: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -121,6 +125,18 @@ fun CameraScreen(
             .build()
     }
     var busy by remember { mutableStateOf(false) }
+    // Torch handle; null until the camera is bound.  A flash toggle that does
+    // nothing because the camera was not ready would be worse than none.
+    var torchOn by remember { mutableStateOf(false) }
+    var cameraRef by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
+    LaunchedEffect(torchOn, cameraRef) {
+        try {
+            cameraRef?.cameraControl?.enableTorch(torchOn)
+        } catch (t: Throwable) {
+            AppLog.add("دوربین: روشن/خاموش کردن چراغ ناموفق", t)
+            torchOn = false
+        }
+    }
 
     /**
      * The stage the shutter is at, shown under the button.
@@ -203,6 +219,7 @@ fun CameraScreen(
                 val camera = provider.bindToLifecycle(
                     lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture, analysis
                 )
+                cameraRef = camera
                 // Binding succeeded but the sensor may still fail to open, which
                 // CameraX reports as a state transition rather than an
                 // exception.  Without this the preview is simply black.
@@ -487,9 +504,21 @@ fun CameraScreen(
         }
 
         Row(
-            Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(bottom = 40.dp),
-            horizontalArrangement = Arrangement.Center
+            Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(bottom = 40.dp, start = 28.dp, end = 28.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            // Gallery shortcut, CamScanner-style: bottom corner, always visible.
+            Box(
+                Modifier
+                    .size(52.dp)
+                    .background(Color(0x33FFFFFF), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                IconButton(onClick = onImport) {
+                    Icon(Icons.Default.PhotoLibrary, contentDescription = "از گالری", tint = Color.White)
+                }
+            }
             Box(
                 Modifier
                     .size(76.dp)
@@ -641,6 +670,9 @@ fun CameraScreen(
                     )
                 }
             }
+            // Spacer keeps the shutter optically centered while the gallery
+            // button anchors the opposite corner.
+            Box(Modifier.size(52.dp))
         }
 
         IconButton(
@@ -648,6 +680,16 @@ fun CameraScreen(
             modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
         ) {
             Icon(Icons.Default.ArrowForward, contentDescription = "بازگشت", tint = Color.White)
+        }
+        IconButton(
+            onClick = { torchOn = !torchOn },
+            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+        ) {
+            Icon(
+                if (torchOn) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                contentDescription = "چراغ",
+                tint = if (torchOn) Color(0xFF00E0B8) else Color.White
+            )
         }
     }
 }

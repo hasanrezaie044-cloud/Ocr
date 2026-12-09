@@ -37,6 +37,18 @@
             </intent-filter>
         </activity>
 
+        <!-- Shares exported files (PDF/XLSX/CSV) with other apps without a
+             storage permission; Uri is valid only for the receiver. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="ir.atieh.formocr.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <!-- Receives pictures shared from a scanner or gallery app. -->
         <activity
             android:name=".ShareReceiverActivity"

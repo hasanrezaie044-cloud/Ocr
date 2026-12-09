@@ -8,9 +8,11 @@ import ir.atieh.formocr.data.Cell
 import ir.atieh.formocr.data.Record
 import ir.atieh.formocr.pipeline.FormDocument
 import ir.atieh.formocr.pipeline.Gray
+import ir.atieh.formocr.pipeline.DocumentDetector
 import ir.atieh.formocr.pipeline.ImageLoader
 import ir.atieh.formocr.pipeline.Enhancer
 import ir.atieh.formocr.pipeline.OcrEngine
+import ir.atieh.formocr.pipeline.Perspective
 import ir.atieh.formocr.pipeline.ScanMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -79,6 +81,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val _scanMode = MutableStateFlow(ScanMode.SMART)
     val scanMode: StateFlow<ScanMode> = _scanMode.asStateFlow()
+
+    /**
+     * A captured photo waiting for the crop screen.
+     *
+     * The capture never goes straight to OCR: the user first sees the shot with
+     * the detected page outline and can pull the four corners before anything
+     * is recognised.  That is the CamScanner contract — the scan is confirmed,
+     * not guessed — and it is where the "page came out skewed" class of
+     * failures is actually fixable.
+     */
+    private val _pendingCapture = MutableStateFlow<Gray?>(null)
+    val pendingCapture: StateFlow<Gray?> = _pendingCapture.asStateFlow()
+
+    /** Where the pending capture came from (camera label or file name). */
+    private val _pendingSource = MutableStateFlow("")
+    val pendingSource: StateFlow<String> = _pendingSource.asStateFlow()
+
+    fun setPendingCapture(gray: Gray, sourceLabel: String) {
+        _pendingCapture.value = gray
+        _pendingSource.value = sourceLabel
+    }
+
+    fun clearPendingCapture() {
+        _pendingCapture.value = null
+        _pendingSource.value = ""
+    }
+
+    /**
+     * Confirms the crop and runs the pipeline on the result.
+     *
+     * [quad] is in the pending capture's coordinate frame; null means "keep the
+     * whole frame", which is what happens when no page outline was found and
+     * the user did not drag one out either.
+     */
+    fun confirmCrop(quad: DocumentDetector.Quad?, onDone: (Long?) -> Unit) {
+        val pending = _pendingCapture.value ?: run { onDone(null); return }
+        val label = _pendingSource.value
+        viewModelScope.launch {
+            val page = withContext(Dispatchers.Default) {
+                if (quad == null) {
+                    pending
+                } else {
+                    Perspective.rectify(pending, quad)?.let { Perspective.flattenLighting(it) } ?: pending
+                }
+            }
+            process(page, label, onDone)
+            clearPendingCapture()
+        }
+    }
 
     /** Presentation image for [scanMode]; computed off the main thread. */
     private val _displayImage = MutableStateFlow<Gray?>(null)

@@ -47,6 +47,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import ir.atieh.formocr.pipeline.PersianText
 import androidx.compose.foundation.layout.fillMaxWidth
 
@@ -182,12 +183,19 @@ fun ImportScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.padding(28.dp)
             ) {
-                Icon(
-                    Icons.Default.PhotoLibrary,
-                    contentDescription = null,
-                    modifier = Modifier.size(72.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
+                Box(
+                    Modifier
+                        .size(108.dp)
+                        .background(MaterialTheme.colorScheme.primaryContainer, androidx.compose.foundation.shape.CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.PhotoLibrary,
+                        contentDescription = null,
+                        modifier = Modifier.size(48.dp),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
                 Spacer(Modifier.height(20.dp))
                 Text(
                     "تصویری از فرم را انتخاب کنید. تصویر باید کامل و خوانا باشد؛ " +
@@ -203,15 +211,19 @@ fun ImportScreen(
                         Text("در حال خواندن تصویر…")
                     }
                 } else {
-                    Button(onClick = {
-                        // "image/*" plus PDF: a scanned form is very often a PDF,
-                        // and the picker must not hide that case.
-                        AppLog.add("گالری: باز کردن انتخاب‌گر فایل")
-                        picker.launch(
-                            arrayOf("image/*", "application/pdf")
-                        )
-                    }) {
-                        Text("انتخاب فایل تصویری یا PDF")
+                    Button(
+                        onClick = {
+                            // "image/*" plus PDF: a scanned form is very often a PDF,
+                            // and the picker must not hide that case.
+                            AppLog.add("گالری: باز کردن انتخاب‌گر فایل")
+                            picker.launch(
+                                arrayOf("image/*", "application/pdf")
+                            )
+                        },
+                        modifier = Modifier.height(52.dp),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+                    ) {
+                        Text("انتخاب فایل تصویری یا PDF", style = MaterialTheme.typography.titleMedium)
                     }
                     Spacer(Modifier.height(10.dp))
                     OutlinedButton(onClick = { imagePicker.launch("image/*") }) {

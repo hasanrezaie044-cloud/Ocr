@@ -16,6 +16,7 @@ object Routes {
     const val HOME = "home"
     const val CAMERA = "camera"
     const val IMPORT = "import"
+    const val CROP = "crop"
     const val REVIEW = "review/{id}"
     const val SETTINGS = "settings"
     const val DIAGNOSTICS = "diagnostics"
@@ -36,6 +37,7 @@ fun FormOcrNavHost(
     val openImage by vm.openImage.collectAsStateWithLifecycle()
     val displayImage by vm.displayImage.collectAsStateWithLifecycle()
     val scanMode by vm.scanMode.collectAsStateWithLifecycle()
+    val pendingCapture by vm.pendingCapture.collectAsStateWithLifecycle()
     // Exporting writes to a content:// Uri through the ContentResolver, so it
     // needs a Context -- and it is suspend, because the write is IO.  The
     // handlers below are click callbacks, which are not coroutines, so they
@@ -63,28 +65,44 @@ fun FormOcrNavHost(
         composable(Routes.CAMERA) {
             CameraScreen(
                 onCaptured = { gray ->
-                    vm.process(gray, "دوربین") { id ->
-                        if (id != null) {
-                            vm.open(id)
-                            nav.navigate(Routes.review(id)) { popUpTo(Routes.HOME) }
-                        }
-                    }
+                    // Photo first, then a page the user confirms, then OCR.
+                    // The camera never hands an unconfirmed frame to the engine.
+                    vm.setPendingCapture(gray, "دوربین")
+                    nav.navigate(Routes.CROP)
                 },
                 onError = { message -> vm.reportError(message) },
+                onImport = { nav.navigate(Routes.IMPORT) },
                 onBack = { nav.popBackStack() }
             )
         }
         composable(Routes.IMPORT) {
             ImportScreen(
                 onPicked = { gray, label ->
-                    vm.process(gray, label) { id ->
+                    vm.setPendingCapture(gray, label)
+                    nav.navigate(Routes.CROP)
+                },
+                onBack = { nav.popBackStack() }
+            )
+        }
+        composable(Routes.CROP) {
+            CropScreen(
+                image = pendingCapture,
+                onConfirm = { quad ->
+                    vm.confirmCrop(quad) { id ->
                         if (id != null) {
                             vm.open(id)
-                            nav.navigate(Routes.review(id)) { popUpTo(Routes.HOME) }
+                            nav.navigate(Routes.review(id)) {
+                                popUpTo(Routes.HOME)
+                            }
+                        } else {
+                            nav.popBackStack(Routes.HOME, inclusive = false)
                         }
                     }
                 },
-                onBack = { nav.popBackStack() }
+                onRetake = {
+                    vm.clearPendingCapture()
+                    nav.popBackStack()
+                }
             )
         }
         composable(Routes.REVIEW) {
@@ -116,6 +134,12 @@ fun FormOcrNavHost(
                     val rec = openRecord
                     if (rec != null) scope.launch {
                         ExportActions.pdf(context, rec, openCells, uri)
+                    }
+                },
+                onSharePdf = {
+                    val rec = openRecord
+                    if (rec != null) scope.launch {
+                        ExportActions.sharePdf(context, rec, openCells)
                     }
                 }
             )
