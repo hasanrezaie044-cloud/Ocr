@@ -288,3 +288,90 @@ whether each one produced output at all.
 * Synthetic desk photographs are not real photographs (§2).
 * The date column on ۲۳۳۵۴۷ stays empty, deliberately (§3).
 * The 99 % accuracy target is not met and is not claimed.
+
+---
+
+## 5. Right-angle pages and uncuttable outlines (2026-12-09, capture 12:43)
+
+### What the device log showed
+
+Two consecutive camera captures of the same form, holding the phone rotated
+relative to the page (the photographer standing over it, shoes and floor
+visible):
+
+| capture | processed | what the grid stage saw | outcome |
+|---|---|---|---|
+| 12:43:22 | 1700x2266, brightness=150, 17.8 % dark | 6 "rows" from vertical rules; anchor=vRules[21]=1007, 10/12 hits | 6 garbage rows exported with a warning |
+| 12:43:53 | 1700x2266, brightness=146, 21.8 % dark | 4 rows, below the 5-row ladder minimum | "جدول پیدا نشد" — empty export |
+
+Gallery imports of the same document succeeded repeatedly (38 rows, 53 text
+cells, one date, conf 1.00) in the same session.  Document detection never
+locked on any live frame ("برگه: ناحیهٔ روشن چهارگوشهٔ معتبر نداد؛ رفتن به
+لبهٔ گام" on every frame), and the review screen showed the stored capture
+with the page occupying only the left part of the frame.
+
+Root causes, both in the page-versus-frame geometry, not in the OCR engines
+(engine self-test passed at 12:43:55 on the same session):
+
+1. **The page outline could not be resolved to four corners** — a ruler and a
+   hand cross the sheet in the photograph (visible in the exported PDF's
+   138x185 embedded thumbnail), so stage 1's bright-region and stage 2's edge
+   search both fail, `locate()` returned null, and the desk-inclusive full
+   frame went into the grid detector (measure: row coverage drops from 0.88
+   page-only to 0.48 page+desk).
+2. **The page's printed rules ran vertical** in the processed frame — the
+   form was rotated on the floor relative to the phone.  Deskew spans ±12
+   degrees and cannot see a 90-degree rotation, so the grid detector analysed
+   a lattice of vertical rules as "rows".  (`Perspective.rectify` does rotate
+   a landscape quad to portrait, but it always turns the same way; which of
+   the two sideways readings the page lands on is scene-dependent, and only
+   detection can tell, not geometry.)
+
+### What changed
+
+* **Stage 3 (extent fallback)** in `DocumentDetector.locate()`: when both
+  stages fail, crop to the bounding box of the largest bright connected
+  component (Otsu ≥ 60, 9×9 close to re-join regions split by dark print and
+  hands, minimum 12 % of the frame, near-convex fill ≥ 0.55, aspect ≤ 3.2).
+  An axis-aligned crop only — deskew handles the tilt; no corners means no
+  keystone correction, by design.  A no-op bbox (the frame itself) keeps the
+  previous whole-frame behaviour, which is correct for a frame-filling page.
+  Simulated on a dark synthetic scene with a ruler and a hand across it: the
+  crop is identical to the page-only crop (31,25)–(263,198) of the 239×420
+  working frame, and it discards the desk, shoes and floor.
+* **Right-angle orientation retry** in `OcrEngine.process()`: whenever the
+  0° result is not plausible (rows outside 22..46), the page is rotated by
+  exact transpositions of 90°/180°/270° (new `ImageOps.rotateRightAngle`, no
+  bilinear smear) and each orientation is re-deskewed and re-scored.  The
+  score is grid plausibility (rows in 22..46 ⇒ +1000), confidence (+100),
+  rule count (≤ +80), minus an upside-down penalty (−500) keyed on the
+  header/footer ink ratio (top 15 % vs bottom 15 % of the page; measured
+  1.52/1.30 upright against 0.63/0.72 inverted — the rule lattice itself is
+  identical, so this is the tie-break).  A plausible 0° grid is accepted
+  immediately: happy-path cost is exactly one detection, unchanged.
+* **Refusal over garbage**: if no orientation yields a plausible grid, the
+  engine returns its explanatory error (with the engine self-test block)
+  instead of exporting a six-row table.  The old code exported it.
+* The live preview is unchanged except that it now sees the stage-3 bbox
+  where one exists, i.e. it draws an outline on exactly the frames it used
+  to show "در حال جستجو" forever.  What the camera considers a good frame
+  did not become looser: the shutter was never gated on detection.
+
+### What is NOT verified
+
+* **No capture has been taken with this build.**  The failing 12:43 frames
+  were never available at full resolution (only log lines, the review
+  screenshot, and the PDF's 138×185 thumbnail), so the fix was validated by
+  simulation and by code inspection, not on-device.  If the camera still
+  fails, the event log will name which stage did what ("برگه: برش ناحیهٔ
+  روشن", "چرخش صفحه: 90°", or the refusal line) — that is the data the next
+  iteration needs.
+* The header/footer ratio heuristic is a tie-break, not an orientation
+  oracle: for a page whose footer outweighs its header for other reasons it
+  can miscall 90° vs 270° in the corner case where both are geometrically
+  plausible.  Both then carry identical rule lattices; cells would be read
+  from an upside-down page and mostly misread.  Reported, not hidden.
+* Whether the 10:29 "اصل" preview (page strip left, black right half) shows
+  UI letterboxing or a capture that really contains a black half is still
+  unknown without the raw file; if it is the latter, stage 3 crops the black
+  half away, and if the former there is nothing to fix in the pipeline.
