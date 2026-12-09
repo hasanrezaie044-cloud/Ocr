@@ -110,6 +110,28 @@ object DocumentDetector {
     private const val MAX_AREA_FRACTION_EDGE = 0.95f
 
     /**
+     * Floor for the Otsu threshold in [paperExtent].  Deliberately lower than
+     * stage 1's 90: the split does not need to be clean, only useful, because
+     * the result is a crop (a pure scale), never a perspective change.
+     */
+    private const val MIN_OTSU_EXTENT = 60
+
+    /**
+     * Minimum fill of a page's bounding box.  A sheet of paper is nearly
+     * convex, so its bright body fills most of the box; a sliver of noise does
+     * not.  Fingers and rulers crossing the page remove little (they are dark
+     * against the clipping, and the morphological close re-joins the halves).
+     */
+    private const val MIN_BBOX_FILL = 0.55f
+
+    /**
+     * Upside bound on the bounding box's own aspect ratio.  A4 is 1.41; a
+     * photographed page never exceeds ~2 at sane framing.  Beyond that the
+     * "bright thing" is a blanket or a wall strip, not a form.
+     */
+    private const val MAX_BBOX_ASPECT = 3.2f
+
+    /**
      * The result of a document search.
      *
      * Corners are ordered top-left, top-right, bottom-right, bottom-left *in the
@@ -210,10 +232,12 @@ object DocumentDetector {
 
         // ---- stage 2: closed step edge ------------------------------------
         val edge = edgeMask(small)
-            ?: return Result(null, "برگه: نه ناحیهٔ روشن، نه لبهٔ قوی")
+        if (edge == null) {
+            return failOrExtent(small, inv, "برگه: نه ناحیهٔ روشن، نه لبهٔ قوی")
+        }
         val candidates = quadsOf(edge, small.w, small.h, 0.10f, MAX_AREA_FRACTION_EDGE)
         if (candidates.isEmpty()) {
-            return Result(null, "برگه: لبه پیدا شد ولی چهارگوشهٔ معتبر نبود")
+            return failOrExtent(small, inv, "برگه: لبه پیدا شد ولی چهارگوشهٔ معتبر نبود")
         }
         // Try biggest first and take the first that passes both checks.  In a
         // photograph the page is usually the largest closed loop; when the desk
@@ -235,7 +259,70 @@ object DocumentDetector {
                 "برگه: لبهٔ گام (مرز روشنایی=${"%.2f".format(lastStep)})"
             )
         }
-        return Result(null, "برگه: ${candidates.size} کاندید لبه رد شد (${reasons.joinToString("، ")})")
+        return failOrExtent(
+            small,
+            inv,
+            "برگه: ${candidates.size} کاندید لبه رد شد (${reasons.joinToString("، ")})"
+        )
+    }
+
+    /**
+     * Stage 3: cut the paper out by its *extent* when no outline can be found.
+     *
+     * Stages 1 and 2 both require a closed outline, and both refuse a page
+     * whose silhouette is not a quadrilateral — a ruler clamped across it, a
+     * hand over the corner, a shadow eating one edge, a white sheet of cloth
+     * fused with the page along a bright seam.  That is the normal failure
+     * this device reports: a perfectly visible page that simply will not
+     * resolve to four corners, after which the whole frame — desk, cloth,
+     * shoes and all — went into the grid detector.
+     *
+     * The paper's body is still the biggest bright blob in the frame, and an
+     * axis-aligned crop around that blob is enough for the grid detector: it
+     * needs the page's printed rules, not the sheet's outline.  The crop is
+     * deliberately not rotated (deskew handles the tilt) and not keystoned
+     * (no four corners exist to keystone with).  A no-op crop is skipped: a
+     * bbox that is the whole frame means the page fills it, which the rest of
+     * the pipeline already handles.
+     */
+    private fun failOrExtent(small: Gray, inv: Float, reason: String): Result {
+        val extent = paperExtent(small)
+        return if (extent != null) {
+            Result(extent.scaled(inv), "برگه: برش ناحیهٔ روشن (${reason})")
+        } else {
+            Result(null, reason)
+        }
+    }
+
+    private fun paperExtent(g: Gray): Quad? {
+        val w = g.w
+        val h = g.h
+        val t = ImageOps.otsu(g)
+        if (t < MIN_OTSU_EXTENT) return null
+        val bin = Gray.of(w, h, 0)
+        for (i in bin.data.indices) {
+            if ((g.data[i].toInt() and 0xFF) > t) bin.data[i] = 255.toByte()
+        }
+        // Re-join page regions broken by dark print, handwriting, a ruler or
+        // a held hand crossing the sheet.
+        val closed = ImageOps.close(bin, 9)
+        val regions = Components.labelled(closed, minArea = (w * h * MIN_AREA_FRACTION).toInt())
+        if (regions.isEmpty()) return null
+        val r = regions.maxByOrNull { it.area } ?: return null
+        val bw = (r.maxX - r.minX + 1).toFloat()
+        val bh = (r.maxY - r.minY + 1).toFloat()
+        if (bw < 40f || bh < 40f) return null
+        val bboxArea = bw * bh
+        if (r.area < bboxArea * MIN_BBOX_FILL) return null
+        val aspect = maxOf(bw, bh) / minOf(bw, bh)
+        if (aspect > MAX_BBOX_ASPECT) return null
+        // A bbox that is the frame: nothing to cut, and the calling code's
+        // "page is the frame" behaviour is the right answer.
+        if (bw >= w - 4f && bh >= h - 4f) return null
+        return Quad(
+            floatArrayOf(r.minX.toFloat(), r.maxX.toFloat(), r.maxX.toFloat(), r.minX.toFloat()),
+            floatArrayOf(r.minY.toFloat(), r.minY.toFloat(), r.maxY.toFloat(), r.maxY.toFloat())
+        )
     }
 
     /**

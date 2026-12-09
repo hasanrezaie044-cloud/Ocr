@@ -428,6 +428,35 @@ object ImageOps {
     }
 
     // ---------------------------------------------------------------- rotate
+
+    /**
+     * Rotate by an exact multiple of 90 degrees.
+     *
+     * [rotate] runs a general affine warp; at 90 degrees its cos/sin are not
+     * exactly 0/1, every sample lands between pixels, and a page whose rules
+     * were one pixel wide comes out blurred.  A transposition is exact and
+     * costs no interpolation, and right angles are the only ones the right-
+     * angle orientation search ever asks for.
+     *
+     * 90 means clockwise.
+     */
+    fun rotateRightAngle(src: Gray, degrees: Int): Gray {
+        val d = ((degrees % 360) + 360) % 360
+        if (d == 0) return src.copy()
+        val dst = Gray.of(if (d == 180) src.w else src.h, if (d == 180) src.h else src.w, 0)
+        for (y in 0 until src.h) {
+            for (x in 0 until src.w) {
+                val v = src[x, y]
+                when (d) {
+                    90 -> dst[src.h - 1 - y, x] = v
+                    180 -> dst[src.w - 1 - x, src.h - 1 - y] = v
+                    else -> dst[y, src.w - 1 - x] = v
+                }
+            }
+        }
+        return dst
+    }
+
     fun rotate(src: Gray, degrees: Double): Gray {
         val rad = Math.toRadians(degrees)
         val cos = Math.cos(rad); val sin = Math.sin(rad)

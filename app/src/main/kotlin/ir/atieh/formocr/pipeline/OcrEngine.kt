@@ -25,6 +25,14 @@ import kotlin.math.abs
  */
 class OcrEngine(context: Context) {
 
+    /**
+     * Row count that plausibly belongs to this 38-row form.  Used to pick the
+     * right-angle orientation on captures whose rules run vertical: a lattice
+     * with far fewer rows than the form can only be a misread, in any
+     * orientation, and refusing it is better than exporting it.
+     */
+    private val PLAUSIBLE_ROWS = 22..46
+
     private val recognizer = DigitRecognizer(context)
     private val numericReader = NumericReader(recognizer)
     private val tessdataDir: String? = installTraineddata(context)
@@ -145,12 +153,80 @@ class OcrEngine(context: Context) {
                 "تیره=${"%.1f".format(100.0 * dark / n)}٪"
         )
 
-        val deskewed = Deskew.autoRotate(upright)
-        val grid = FormGridDetector().detect(deskewed)
-        if (grid == null) {
+        // ---- orientation: right angles -----------------------------------
+        //
+        // A form lying rotated on the floor, or a phone held sideways relative
+        // to the page, lands in the frame with its printed rules running
+        // *vertical*.  The deskew search below only spans ±12° and is blind to
+        // that: on such a page it reports no structure and the grid detector
+        // then finds "4 rows" / "6 rows" made of columns of rules, and the
+        // export is a six-row garbage table.  The orientation is settled by
+        // trying each right angle and keeping the result whose grid is most
+        // plausible — a 38-row form cannot plausibly be six rows tall in any
+        // orientation that actually contains its rules.
+        //
+        // Cost is zero in the happy path: a plausible 0° grid is accepted and
+        // the three extra orientations are never produced.
+        fun topRatio(page: Gray): Float {
+            // The form's header (title, date block, «صفحه: … از …») carries
+            // more ink than its footer.  Upside-down, the ratio flips; the
+            // rule lattice itself looks identical, so this is the cheapest
+            // thing that separates "right way up" from "upside down".
+            val small = ImageOps.downscale(page, 600)
+            val ink = ImageOps.adaptiveInk(small, window = 41, k = 0.50)
+            val h = ink.h
+            val band = (h * 0.15).toInt().coerceAtLeast(1)
+            var top = 0.0
+            var bottom = 0.0
+            for (y in 0 until band) {
+                for (x in 0 until ink.w) if (ink[x, y] != 0) top += 1.0
+            }
+            for (y in h - band until h) {
+                for (x in 0 until ink.w) if (ink[x, y] != 0) bottom += 1.0
+            }
+            if (bottom < 8.0) return 2f
+            return (top / bottom).toFloat()
+        }
+
+        fun scoreOf(grid: FormGridDetector.Grid?, ratio: Float): Float {
+            if (grid == null) return 0f
+            val plausible = if (grid.rows in PLAUSIBLE_ROWS) 1000f else 0f
+            val upsideDown = if (ratio < 0.9f) -500f else 0f
+            return plausible + grid.confidence * 100f + grid.ruleHits.coerceAtMost(80) + upsideDown
+        }
+
+        data class Attempt(val page: Gray, val grid: FormGridDetector.Grid?, val topRatio: Float)
+
+        fun attempt(rotated: Gray): Attempt {
+            val des = Deskew.autoRotate(rotated)
+            val grid = runCatching { FormGridDetector().detect(des) }
+                .getOrElse { t ->
+                    AppLog.add("تشخیص جدول ناموفق", t)
+                    null
+                }
+            return Attempt(des, grid, topRatio(des))
+        }
+
+        var best = attempt(upright)
+        var bestScore = scoreOf(best.grid, best.topRatio)
+        if (bestScore < 1000f) {
+            for (deg in intArrayOf(90, 180, 270)) {
+                val cand = attempt(ImageOps.rotateRightAngle(upright, deg))
+                val s = scoreOf(cand.grid, cand.topRatio)
+                if (s > bestScore) {
+                    best = cand
+                    bestScore = s
+                    AppLog.add("چرخش صفحه: ${deg}° — قوانین جدول افقی شدند")
+                }
+            }
+        }
+        val deskewed = best.page
+        val grid = best.grid
+        if (grid == null || grid.rows !in PLAUSIBLE_ROWS) {
             AppLog.add(
                 "جدول پیدا نشد (${deskewed.w}x${deskewed.h}); " +
-                    "خطوط افقی/عمودی کافی تشخیص داده نشد"
+                    "خطوط افقی/عمودی کافی تشخیص داده نشد " +
+                    "(همهٔ چرخش‌های ۰/۹۰/۱۸۰/۲۷۰ آزموده شد)"
             )
             return null
         }
