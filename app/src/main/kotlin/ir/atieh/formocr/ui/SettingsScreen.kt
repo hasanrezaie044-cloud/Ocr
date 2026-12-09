@@ -21,6 +21,8 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material3.Switch
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -118,7 +120,7 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
                     Text(
                         "هدف این پروژه دقت ۹۹٪ است، اما این عدد یک هدف است و ادعای " +
                             "عملکرد نیست. عددهای اندازه‌گیری‌شده روی پنج تصویر مرجع " +
-                            "در فایل eval/REPORT.md آمده است.",
+                            "در فایل eval/results.json آمده است.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Spacer(Modifier.height(8.dp))
@@ -127,6 +129,37 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
                             "• متن مقصد/مبداء با Tesseract فارسی و سپس تطبیق با فهرست بستهٔ مکان‌ها.\n" +
                             "• هر مقداری که مطمئن نباشد در صفحهٔ بازبینی با رنگ کهربایی نشان داده می‌شود.",
                         style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+
+            var autoProcess by remember {
+                mutableStateOf(app.prefs.getBoolean(ir.atieh.formocr.FormOcrApp.PREF_AUTO_PROCESS, true))
+            }
+            Card(shape = RoundedCornerShape(18.dp)) {
+                Row(
+                    Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.AutoFixHigh, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("پردازش خودکار", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "بعد از شاتر یا انتخاب فایل، بدون صفحهٔ برش، خواندن شروع شود " +
+                                "(«خودش اسکن کنه و بخونه»). خاموش کنید تا اول کادر را تنظیم کنید.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = autoProcess,
+                        onCheckedChange = {
+                            autoProcess = it
+                            app.prefs.edit().putBoolean(ir.atieh.formocr.FormOcrApp.PREF_AUTO_PROCESS, it).apply()
+                        }
                     )
                 }
             }

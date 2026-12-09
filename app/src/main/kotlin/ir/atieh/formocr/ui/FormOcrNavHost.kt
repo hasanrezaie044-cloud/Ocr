@@ -44,6 +44,22 @@ fun FormOcrNavHost(
     // launch from a remembered scope.
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Both intake paths honour the same switch: «خودکار» goes straight to the
+    // engine, «دستی» stops at the crop screen for a manual frame first.
+    fun start(gray: ir.atieh.formocr.pipeline.Gray, label: String) {
+        val app = context.applicationContext as ir.atieh.formocr.FormOcrApp
+        if (app.prefs.getBoolean(ir.atieh.formocr.FormOcrApp.PREF_AUTO_PROCESS, true)) {
+            vm.process(gray, label) { id ->
+                if (id != null) {
+                    vm.open(id)
+                    nav.navigate(Routes.review(id)) { popUpTo(Routes.HOME) }
+                }
+            }
+        } else {
+            vm.setPendingCapture(gray, label)
+            nav.navigate(Routes.CROP)
+        }
+    }
 
     NavHost(navController = nav, startDestination = Routes.HOME) {
         composable(Routes.HOME) {
@@ -64,12 +80,7 @@ fun FormOcrNavHost(
         }
         composable(Routes.CAMERA) {
             CameraScreen(
-                onCaptured = { gray ->
-                    // Photo first, then a page the user confirms, then OCR.
-                    // The camera never hands an unconfirmed frame to the engine.
-                    vm.setPendingCapture(gray, "دوربین")
-                    nav.navigate(Routes.CROP)
-                },
+                onCaptured = { gray -> start(gray, "دوربین") },
                 onError = { message -> vm.reportError(message) },
                 onImport = { nav.navigate(Routes.IMPORT) },
                 onBack = { nav.popBackStack() }
@@ -77,10 +88,7 @@ fun FormOcrNavHost(
         }
         composable(Routes.IMPORT) {
             ImportScreen(
-                onPicked = { gray, label ->
-                    vm.setPendingCapture(gray, label)
-                    nav.navigate(Routes.CROP)
-                },
+                onPicked = { gray, label -> start(gray, label) },
                 onBack = { nav.popBackStack() }
             )
         }

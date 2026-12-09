@@ -25,6 +25,22 @@ class FormOcrApp : Application() {
     val database: FormDatabase by lazy { FormDatabase.get(this) }
 
     /**
+     * Tiny user-preferences store.  Right now it holds exactly one toggle, but
+     * it lives here (not inside a screen) because both the camera and the
+     * import flow read it at the moment the user picks an image.
+     */
+    val prefs by lazy { getSharedPreferences("form_ocr_prefs", MODE_PRIVATE) }
+
+    companion object {
+        /**
+         * When true (default) a captured/picked page goes straight into the
+         * pipeline — «خودش اسکن کنه و بخونه».  When false, the user sees the
+         * crop/confirm screen first and processing starts only from there.
+         */
+        const val PREF_AUTO_PROCESS = "auto_process"
+    }
+
+    /**
      * A picture handed over by the share sheet, waiting for [MainActivity] to
      * consume it.
      *
