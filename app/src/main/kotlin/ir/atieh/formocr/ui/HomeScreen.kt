@@ -307,7 +307,7 @@ private fun RecordCard(rec: Record, onClick: () -> Unit, onDelete: () -> Unit) {
         }
     }
     val uncertainCount = remember(rec.engineNotes) {
-        rec.engineNotes?.let { Regex("نامطمئن:\s*(\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 0
+        rec.engineNotes?.let { Regex("نامطمئن:\\s*(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 0
     }
     Card(onClick = onClick, colors = CardDefaults.cardColors()) {
         Row(
