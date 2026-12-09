@@ -135,18 +135,26 @@ object Perspective {
 
         // solveHomography maps dst -> src, which is the direction a backward
         // warp needs: iterate over output pixels and sample the source.
+        //
+        // solveHomography returns the EIGHT coefficients h0..h7 with h8 = 1
+        // implicitly normalised (see its doc).  An earlier revision read h[8]
+        // here and in the sampling loop — index 8 on a length-8 array, which
+        // is an ArrayIndexOutOfBoundsException on every single camera capture
+        // and every manual crop confirm, i.e. exactly the "app exits after
+        // «اسکن و خواندن»" report.  The denominator is therefore h6*x + h7*y
+        // + 1, never an array element.
         val h = try {
             ImageOps.solveHomography(dst, srcPts)
         } catch (t: Throwable) {
             return null
         }
+        if (h.size != 8) return null
         if (h.none { it.isFinite() }) return null
-        if (abs(h[8]) < 1e-12) return null
 
         val out = Gray.of(outW, outH, 255)
         for (y in 0 until outH) {
             for (x in 0 until outW) {
-                val denom = h[6] * x + h[7] * y + h[8]
+                val denom = h[6] * x + h[7] * y + 1.0
                 if (abs(denom) < 1e-9) continue
                 val sx = (h[0] * x + h[1] * y + h[2]) / denom
                 val sy = (h[3] * x + h[4] * y + h[5]) / denom

@@ -76,6 +76,42 @@ class OcrEngine(context: Context) {
      */
     data class Outcome(val document: FormDocument, val diagnostics: Diagnostics, val page: Gray)
 
+    /**
+     * Decide whether the page's text reads as given (0°) or upside down
+     * (180°) by OCR-ing the top and bottom bands.
+     *
+     * The rule lattice is 180-invariant, so the grid cannot separate the two;
+     * the header/footer ink ratio is the cheap prior, but it is measurably
+     * wrong on forms whose bottom rows are denser than their header (this
+     * 38-row form is one of them — both 2026-12-08 imports were flipped by it).
+     * Persian text only reads in one direction, so the text decides whenever
+     * both candidates are lattice-plausible.
+     *
+     * @return 0, 180, or null when no confident signal exists (engine missing,
+     *   too little text on the page, or an exact tie).
+     */
+    private fun textOrientationVerdict(page: Gray): Int? {
+        val dir = tessdataDir ?: run {
+            AppLog.add("داوری جهت با متن: tessdata در دسترس نیست")
+            return null
+        }
+        val engine = TextEngine.openSparse(dir, "fas") ?: run {
+            AppLog.add("داوری جهت با متن: موتور پراکنده در دسترس نیست (${TextEngine.sparseError ?: "?"})")
+            return null
+        }
+        val band = (page.h * 0.22f).toInt().coerceAtLeast(80)
+        // cropResize at 1:1 is a copy, not a resample.
+        val top = ImageOps.cropResize(page, 0, 0, page.w, band, page.w, band)
+        val bottom = ImageOps.cropResize(page, 0, page.h - band, page.w, page.h, page.w, band)
+        fun chars(g: Gray): Int = engine.readLine(g)?.count { it.isLetterOrDigit() } ?: 0
+        val t = chars(top)
+        val b = chars(bottom)
+        AppLog.add("داوری جهت با متن: بالای صفحه=$t نویسه، پایین صفحه=$b نویسه")
+        if (t + b < 16) return null
+        if (t == b) return null
+        return if (t > b) 0 else 180
+    }
+
     /** Runs the full pipeline. */
     fun process(page: Gray): Outcome? {
         val t0 = System.currentTimeMillis()
@@ -185,18 +221,57 @@ class OcrEngine(context: Context) {
             return Attempt(des, grid, OrientationRules.headerFooterInkRatio(des))
         }
 
-        var best = attempt(upright)
-        var bestScore = scoreOf(best.grid, best.topRatio)
+        val zero = attempt(upright)
+        val zeroScore = scoreOf(zero.grid, zero.topRatio)
+        AppLog.add(
+            "جهت ۰°: امتیاز=${"%.2f".format(zeroScore)} " +
+                "(نسبت جوهر بالا/پایین=${"%.2f".format(zero.topRatio)})"
+        )
+        var best = zero
+        var bestDeg = 0
+        var bestScore = zeroScore
         if (bestScore < OrientationRules.PLAUSIBLE_BONUS) {
+            var flipped180: Attempt? = null
             for (deg in intArrayOf(90, 180, 270)) {
                 val cand = attempt(ImageOps.rotateRightAngle(upright, deg))
                 val s = scoreOf(cand.grid, cand.topRatio)
+                AppLog.add(
+                    "جهت ${deg}°: امتیاز=${"%.2f".format(s)} " +
+                        "(نسبت جوهر بالا/پایین=${"%.2f".format(cand.topRatio)})"
+                )
+                if (deg == 180) flipped180 = cand
                 if (s > bestScore) {
                     best = cand
+                    bestDeg = deg
                     bestScore = s
-                    AppLog.add("چرخش صفحه: ${deg}° — قوانین جدول افقی شدند")
                 }
             }
+            // The header/footer ink prior assumes the header is bolder than the
+            // footer.  This 38-row form breaks that assumption: its bottom rows
+            // (dense zeros) outweigh the airy title block, and BOTH real imports
+            // were measurably flipped 180° by the prior.  The Persian text, on
+            // the other hand, only reads in one direction, so when both the 0°
+            // and the 180° candidate are lattice-plausible the text decides.
+            val flipWinner = flipped180
+            val zeroPlausible = zero.grid != null && OrientationRules.isPlausible(zero.grid.rows)
+            val flipPlausible = flipWinner?.grid != null && OrientationRules.isPlausible(flipWinner.grid.rows)
+            if (bestDeg == 180 && flipWinner != null && zeroPlausible && flipPlausible) {
+                val verdict = textOrientationVerdict(upright)
+                AppLog.add(
+                    "داوری جهت با متن: ${verdict?.let { "$it°" } ?: "نامعلوم"} — " +
+                        "۰° نسبت جوهر ${"%.2f".format(zero.topRatio)} در برابر " +
+                        "۱۸۰° نسبت جوهر ${"%.2f".format(flipWinner.topRatio)}"
+                )
+                if (verdict == 0) {
+                    best = zero
+                    bestDeg = 0
+                    bestScore = zeroScore
+                    AppLog.add("چرخش صفحه: انتخاب ۱۸۰° لغو شد — متن بالای صفحه تایید می‌کند جهت اصلی درست است")
+                }
+            }
+        }
+        if (bestDeg != 0) {
+            AppLog.add("چرخش صفحه: ${bestDeg}° — قوانین جدول افقی شدند")
         }
         val deskewed = best.page
         val grid = best.grid

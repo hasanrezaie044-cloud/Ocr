@@ -508,3 +508,63 @@ inline.  «شروع نشست» marks each process start.
   Tesseract), the JVM stack cannot name it; but the rolling log will
   pinpoint the last pipeline stage reached, which is enough to act on.
 * No physical capture has been run through v1.2.0 yet.
+
+---
+
+## 8. Field report 1395-fix (2026-12-09, v1.3.0)
+
+Device report (SM-S711B, Android 16 / API 36) on v1.2.0 — the first build
+with the crash recorder attached:
+
+* Every «اسکن و خواندن» died with
+  `java.lang.ArrayIndexOutOfBoundsException: length=8; index=8`
+  at `r.c0.n` — no Persian log line, no screenshot, reproducible 100 %.
+* Both gallery imports were **rendered upside down** («فرم را برعکس میکنه»),
+  produced «۰ تاریخ» and misaligned generic columns.
+* The live preview locked dozens of near-full-frame extent crops
+  (TL(0,0)..TR(1085,0)..BR(1085,1064)) — an orange-box flicker, not a crop.
+
+Root causes and fixes:
+
+1. **The crash.** `Perspective.rectify` read `h[8]` from the homography
+   returned by `ImageOps.solveHomography`, which is documented to return
+   *eight* coefficients with h8 = 1 implicit.  Index 8 on a length-8 array —
+   on every camera capture and every manual crop confirm, in every build
+   since the warp existed.  Gallery imports survived only because they
+   yielded no quad and never reached the warp.  Fixed to `denom = h6·x +
+   h7·y + 1.0`; `solveHomography` now explicitly documents the contract.
+   Regression test: `PerspectiveRectifyTest` (runs the exact path on JVM).
+   In v1.2.0 this line is what `پردازش ناموفق` / `برش صفحه شکست خورد` in the
+   crash log always pointed at; the handler logged it, it just took one
+   report to locate the symbol behind the obfuscated frame.
+2. **The flip.** The 0°-vs-180° decision was made by the header/footer ink
+   ratio with a 500-point upside-down penalty.  On this form the bottom rows
+   (dense zeros) outweigh the airy title block, so the prior measured
+   "upside down" on an upright page and both gallery imports were rotated.
+   The lattice is 180-invariant, so the grid cannot adjudicate.  New rule:
+   when both candidates are lattice-plausible, **Persian text decides** —
+   the top and bottom 22 % bands are OCR-ed with a dedicated
+   PSM_SPARSE_TEXT Tesseract instance, and the band with more
+   letters/digits wins.  Every orientation candidate's score and ratio is
+   now logged, plus `داوری جهت با متن` with the verdict and the measured
+   character counts.  If Tesseract is unavailable the old prior stands
+   (unchanged behaviour), logged as such.
+3. **The flicker.** Stage 3 (extent crop) accepted near-full-frame bboxes:
+   now any candidate covering ≥ 80 % of the frame area (or touching all four
+   borders) returns null — "the page fills the picture" uses the whole image,
+   like a gallery scan, instead of a jittering 90 %-frame crop.
+
+Consequences carried by the flip fix: the تاریخ column should parse again
+(the upside-down page made every date unreadable), and the 11/12-column
+template should match as it did on the first import.
+
+### Verified vs not
+
+* Verified: compile + unit tests + reference evaluation in CI (release gate).
+* Verified on device (this build): crash path eliminated by construction
+  (the AIOOBE line cannot throw); pending the user's confirmation.
+* **Not verified: the 180° adjudication on a real upside-down phone photo.**
+  The verdict logic is covered by code review, not by device evidence yet.
+  If the form is genuinely flipped in the frame, expect `داوری جهت با متن`
+  to choose 180° — if it does not, the character counts in the log will
+  show why.

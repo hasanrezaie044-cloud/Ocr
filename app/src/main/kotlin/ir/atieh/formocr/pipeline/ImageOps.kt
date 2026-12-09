@@ -574,7 +574,9 @@ object ImageOps {
 
     /**
      * Least-squares homography from 4 (x,y) destination points to 4 (x,y)
-     * source points.  Returns the 8 coefficients h0..h7 with h8 = 1.
+     * source points.  Returns the 8 coefficients h0..h7 with h8 = 1, i.e. the
+     * length of the array is exactly 8 — callers write the denominator as
+     * `h[6]*x + h[7]*y + 1.0` and must never index element 8.
      */
     fun solveHomography(dst: DoubleArray, src: DoubleArray): DoubleArray {
         // Build the 8x9 system A * h = b, solved by Gaussian elimination.

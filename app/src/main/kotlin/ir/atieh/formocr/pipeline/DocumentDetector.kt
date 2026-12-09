@@ -316,9 +316,15 @@ object DocumentDetector {
         if (r.area < bboxArea * MIN_BBOX_FILL) return null
         val aspect = maxOf(bw, bh) / minOf(bw, bh)
         if (aspect > MAX_BBOX_ASPECT) return null
-        // A bbox that is the frame: nothing to cut, and the calling code's
-        // "page is the frame" behaviour is the right answer.
-        if (bw >= w - 4f && bh >= h - 4f) return null
+        // A bbox that swallows essentially the whole frame is not a crop — it is
+        // "the page fills the picture" with a sliver of background still
+        // visible.  Cutting it out produces a jittering near-full-frame
+        // quadrilateral (the live camera locked TL(0,0)..BR(1085,1064) on
+        // successive frames), destroys nothing, and helps nothing: the page is
+        // used whole.  Same answer for a bbox touching all four borders.
+        if (bw * bh >= w * h * 0.80f) return null
+        val touches = listOf(r.minX <= 1, r.maxX >= w - 2, r.minY <= 1, r.maxY >= h - 2).count { it }
+        if (touches >= 4) return null
         return Quad(
             floatArrayOf(r.minX.toFloat(), r.maxX.toFloat(), r.maxX.toFloat(), r.minX.toFloat()),
             floatArrayOf(r.minY.toFloat(), r.minY.toFloat(), r.maxY.toFloat(), r.maxY.toFloat())
