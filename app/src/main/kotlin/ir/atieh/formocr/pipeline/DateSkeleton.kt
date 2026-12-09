@@ -144,47 +144,14 @@ object DateSkeleton {
      *         guess.
      */
     fun decode(cell: Gray, recognizer: DigitRecognizer?, singleChar: TextEngine?): Outcome? {
-        val d0 = CellPreparer.inkMap(cell)
-        val d = CellPreparer.stripBorderRules(d0, cell.w, cell.h)
-        var maxV = 0f
-        for (v in d) if (v > maxV) maxV = v
-        if (maxV <= 1f) return null
-        val thr = max(10f, 0.28f * maxV)
-
-        // ---- 1. segment --------------------------------------------------
-        val mask = BooleanArray(d.size) { d[it] >= thr }
-        val comps = components(mask, cell.w, cell.h)
-            .filter {
-                it.area >= MIN_AREA && it.width >= MIN_WIDTH &&
-                    it.centroidY >= CENTROID_BAND_LO * cell.h &&
-                    it.centroidY <= CENTROID_BAND_HI * cell.h
-            }
-            .sortedBy { it.centroidX }
-        if (comps.size != 10) return null
-        val bigs = comps.filter { it.height >= BIG_FRAC * cell.h }
-        if (bigs.size < 5) return null
-        val heights = bigs.map { it.height }.sorted()
-        val ref = heights[heights.size / 2].toFloat()
-
-        // ---- 2. ten slots ------------------------------------------------
-        val slots = ArrayList<Slot>(10)
-        for (c in comps) {
-            val isDot = c.height <= DOT_FRAC * ref
-            val isStroke = !isDot && abs(c.slant) >= SLANT_MIN &&
-                c.width <= SLANT_MAX_WIDTH_FRAC * ref
-            slots.add(
-                when {
-                    isDot -> Slot.Rule('0')
-                    isStroke -> if (c.slant > 0) Slot.Slash else Slot.Rule('1')
-                    else -> Slot.Glyph(c)
-                }
-            )
-        }
+        val ink = CellPreparer.stripBorderRules(
+            CellPreparer.inkMap(cell), cell.w, cell.h
+        )
+        val slots = slotsOf(cell, ink) ?: return null
         if (slots[4] !is Slot.Slash || slots[7] !is Slot.Slash) return null
 
-        // ---- 3. glyphs through both engines ------------------------------
+        // ---- glyphs through both engines ------------------------------
         val digits = CharArray(10)
-        var unchecked = 0
         val uncertainSlots = ArrayList<Int>()
         var pos = 0
         for (s in slots) {
@@ -192,11 +159,10 @@ object DateSkeleton {
                 is Slot.Rule -> { digits[pos++] = s.digitAscii }
                 is Slot.Slash -> { digits[pos++] = '/' }
                 is Slot.Glyph -> {
-                    val crnn = readCrnn(s.component, d, cell.w, recognizer)
-                    val tess = readTess(s.component, cell, d, singleChar)
+                    val crnn = readCrnn(s.component, ink, cell.w, recognizer)
+                    val tess = readTess(s.component, cell, ink, singleChar)
                     val decision = decide(crnn, tess) ?: return null
                     if (decision.flagged) uncertainSlots.add(digitSlot(pos))
-                    if (!decision.flagged) unchecked++
                     digits[pos++] = decision.digit
                 }
             }
@@ -230,6 +196,74 @@ object DateSkeleton {
         0, 1, 2, 3 -> "سال"
         4, 5 -> "ماه"
         else -> "روز"
+    }
+
+    /**
+     * Segment the cell into its ten skeleton slots, or null when the ink does
+     * not form the 4-2-2 layout this reader relies on.
+     *
+     * This is the part that must never bend: a cell with nine or eleven
+     * components is not this form's date cell (a partial crop, a stray mark, a
+     * machine-printed date), and letting it through would shift every glyph to
+     * the right of the defect and produce a plausible-looking wrong date.
+     */
+    private fun slotsOf(cell: Gray, ink: FloatArray): List<Slot>? {
+        var maxV = 0f
+        for (v in ink) if (v > maxV) maxV = v
+        if (maxV <= 1f) return null
+        val thr = max(10f, 0.28f * maxV)
+        val mask = BooleanArray(ink.size) { ink[it] >= thr }
+        val comps = components(mask, cell.w, cell.h)
+            .filter {
+                it.area >= MIN_AREA && it.width >= MIN_WIDTH &&
+                    it.centroidY >= CENTROID_BAND_LO * cell.h &&
+                    it.centroidY <= CENTROID_BAND_HI * cell.h
+            }
+            .sortedBy { it.centroidX }
+        if (comps.size != 10) return null
+        val bigs = comps.filter { it.height >= BIG_FRAC * cell.h }
+        if (bigs.size < 5) return null
+        val heights = bigs.map { it.height }.sorted()
+        val ref = heights[heights.size / 2].toFloat()
+
+        val slots = ArrayList<Slot>(10)
+        for (c in comps) {
+            val isDot = c.height <= DOT_FRAC * ref
+            val isStroke = !isDot && abs(c.slant) >= SLANT_MIN &&
+                c.width <= SLANT_MAX_WIDTH_FRAC * ref
+            slots.add(
+                when {
+                    isDot -> Slot.Rule('0')
+                    isStroke -> if (c.slant > 0) Slot.Slash else Slot.Rule('1')
+                    else -> Slot.Glyph(c)
+                }
+            )
+        }
+        return slots
+    }
+
+    /**
+     * The segmentation as text, for tests: `0` for a dot-zero, `1` for a
+     * left-leaning stroke, `/` for a separator and `?` for a glyph that needs
+     * an engine.  Returns null when the cell is not a ten-slot skeleton.
+     *
+     * Exposed because the rule half of this reader is exactly what the
+     * reference page proves (all 38 cells: dot-zeros and separators are
+     * decided by measurement alone, never by an engine), and it is testable
+     * without a model.
+     */
+    fun outline(cell: Gray): String? {
+        val ink = CellPreparer.stripBorderRules(CellPreparer.inkMap(cell), cell.w, cell.h)
+        val slots = slotsOf(cell, ink) ?: return null
+        return buildString(10) {
+            for (s in slots) append(
+                when (s) {
+                    is Slot.Rule -> s.digitAscii
+                    is Slot.Slash -> '/'
+                    is Slot.Glyph -> '?'
+                }
+            )
+        }
     }
 
     // ----------------------------------------------------------- engines
