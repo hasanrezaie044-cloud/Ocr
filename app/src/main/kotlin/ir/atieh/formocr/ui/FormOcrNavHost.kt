@@ -46,6 +46,12 @@ fun FormOcrNavHost(
     val scope = rememberCoroutineScope()
     // Both intake paths honour the same switch: «خودکار» goes straight to the
     // engine, «دستی» stops at the crop screen for a manual frame first.
+    //
+    // When the automatic pass fails — no grid found in any orientation — the
+    // user is *not* dumped on a dead-end error.  The capture is routed to the
+    // manual corner editor, because "the detector could not outline this
+    // page" and "the user can" are different situations, and only the second
+    // one is actionable from inside the app.
     fun start(gray: ir.atieh.formocr.pipeline.Gray, label: String) {
         val app = context.applicationContext as ir.atieh.formocr.FormOcrApp
         if (app.prefs.getBoolean(ir.atieh.formocr.FormOcrApp.PREF_AUTO_PROCESS, true)) {
@@ -53,6 +59,12 @@ fun FormOcrNavHost(
                 if (id != null) {
                     vm.open(id)
                     nav.navigate(Routes.review(id)) { popUpTo(Routes.HOME) }
+                } else {
+                    ir.atieh.formocr.pipeline.AppLog.add(
+                        "پردازش ناموفق بود؛ تنظیم دستی گوشه‌ها پیشنهاد می‌شود"
+                    )
+                    vm.setPendingCapture(gray, label)
+                    nav.navigate(Routes.CROP)
                 }
             }
         } else {

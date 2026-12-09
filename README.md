@@ -103,14 +103,14 @@ and publishes a release APK artifact. Locally you need JDK 17 and the Android
 SDK 35:
 
 ```bash
-./gradlew testDebugUnitTest assembleRelease
+./gradlew testDebugUnitTest testReleaseUnitTest assembleRelease
 ```
 
 `assembleRelease` is signed with the standard debug key unless
 `RELEASE_KEYSTORE_PATH`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS` and
-`RELEASE_KEY_PASSWORD` are set, in which case the release keystore is used. The
-installable build is `assembleSideload`, which always uses the standard debug
-key and needs no secret.
+`RELEASE_KEY_PASSWORD` are set, in which case the release keystore is used.
+There is no sideload or debug build anymore — the release APK is the only
+installable artifact CI produces (and the only one it publishes).
 
 CI verifies every APK it publishes with `apksigner verify`, and fails if
 `libtesseract.so`, `libleptonica.so` or `libonnxruntime.so` are absent for

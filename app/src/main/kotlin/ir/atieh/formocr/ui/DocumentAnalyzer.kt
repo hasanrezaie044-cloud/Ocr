@@ -139,11 +139,12 @@ class DocumentAnalyzer(
         }
         lastRunAt = now
         try {
+            val rotation = image.imageInfo.rotationDegrees
             val gray = toGray(image) ?: run {
                 listener(ScanOverlay(smoothed, smoothedTable, lastStage))
                 return
             }
-            analyzeGray(gray)
+            analyzeGray(gray, rotation)
         } catch (t: Throwable) {
             // A crash here would take the preview down with it.  The analysis
             // path is best-effort by design: the shutter still works without it.
@@ -155,8 +156,9 @@ class DocumentAnalyzer(
         }
     }
 
-    private fun analyzeGray(gray: Gray) {
-        // Same two-stage cascade the still-image pipeline runs, so what the
+    private fun analyzeGray(gray: Gray, rotation: Int = 0) {
+        logMappingOnce(gray.w, gray.h, rotation)
+        // Same cascade the still-image pipeline runs, so what the
         // outline promises and what the capture delivers cannot diverge.
         val docResult = DocumentDetector.locate(gray)
         val docRaw = docResult.quad
@@ -172,6 +174,19 @@ class DocumentAnalyzer(
             logReasonThrottled(docResult.reason)
             listener(ScanOverlay(null, null, lastStage))
             return
+        }
+
+        // A fresh lock out of the lost state gets one log line with the four
+        // corner coordinates; while it stays locked the identical message is
+        // not repeated per frame (state-change logging, not frame logging).
+        if (lastStage == ScanStage.SEARCHING_DOCUMENT) {
+            AppLog.add(
+                "دوربین: برگه قفل شد — گوشه‌ها= " +
+                    "TL(${doc[0].toInt()},${doc[1].toInt()}) " +
+                    "TR(${doc[2].toInt()},${doc[3].toInt()}) " +
+                    "BR(${doc[4].toInt()},${doc[5].toInt()}) " +
+                    "BL(${doc[6].toInt()},${doc[7].toInt()})"
+            )
         }
 
         // ---- table inside the document -----------------------------------
@@ -437,6 +452,30 @@ class DocumentAnalyzer(
         loggedReason = reason
         loggedAt = now
         AppLog.add("دوربین: $reason")
+    }
+
+    /**
+     * Log the preview-to-frame coordinate mapping once per distinct
+     * (frame, widget, rotation) tuple.  A stale scale factor draws the green
+     * box a few centimetres away from the paper; having the numbers in the
+     * event log is what makes a misaligned overlay diagnosable without the
+     * developer in the room.
+     */
+    private var loggedMapping: String = ""
+    private fun logMappingOnce(frameW: Int, frameH: Int, rotation: Int) {
+        val vw = widgetWidth
+        val vh = widgetHeight
+        if (vw <= 0 || vh <= 0 || frameW <= 0 || frameH <= 0) return
+        val key = "${frameW}x${frameH}-r$rotation->${vw}x${vh}"
+        if (key == loggedMapping) return
+        loggedMapping = key
+        val s = max(vw.toFloat() / frameW, vh.toFloat() / frameH)
+        val dx = (vw - frameW * s) / 2f
+        val dy = (vh - frameH * s) / 2f
+        AppLog.add(
+            "دوربین: نگاشت پیش‌نمایش — فریم=${frameW}x${frameH} چرخش=${rotation}° " +
+                "کادر=${vw}x${vh} مقیاس=${"%.2f".format(s)} جابه‌جایی=(${"%.0f".format(dx)},${"%.0f".format(dy)})"
+        )
     }
 
     @Volatile

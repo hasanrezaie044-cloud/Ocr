@@ -221,13 +221,13 @@ object DocumentDetector {
             val candidates = quadsOf(bright, small.w, small.h, 0.10f, MAX_AREA_FRACTION)
             for (q in candidates) {
                 if (hasBrightnessStep(small, q)) {
-                    return Result(q.scaled(inv), "برگه: روشنایی (تباین با پس‌زمینه)")
+                    return Result(q.scaled(inv), "برگه: روشنایی (مرز روشنایی=${"%.2f".format(lastStep)})")
                 }
             }
-            // Fall through to stage 2 rather than giving up: a bright region
-            // whose outline failed does not prove there is no page with a
-            // visible seam somewhere else.
-            AppLog.add("برگه: ناحیهٔ روشن چهارگوشهٔ معتبر نداد؛ رفتن به لبهٔ گام")
+            // A bright region whose outline failed does not prove there is no
+            // page with a visible seam elsewhere.  Fall through to stage 2;
+            // the fall-through is reported through the returned reason, which
+            // callers log throttled (analyser) or once (capture).
         }
 
         // ---- stage 2: closed step edge ------------------------------------

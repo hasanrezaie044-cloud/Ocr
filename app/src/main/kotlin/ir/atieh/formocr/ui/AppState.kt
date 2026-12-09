@@ -266,6 +266,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         sb.append(" | تطابق خطوط جدول: ").append(d.ruleHits)
         sb.append(" | اعتماد شبکه: ").append("%.2f".format(d.gridConfidence))
         sb.append(" | نامطمئن: ").append(uncertain).append('/').append(doc.meta.totalFields)
+        // Honesty line: when the sheet could not be cut out (the whole frame
+        // was used as the page), the record says so instead of presenting the
+        // result as a cleanly rectified scan.
+        if (!d.sheetFound) sb.append(" | ⚠ برگه از فریم جدا نشد؛ نتیجه از کل تصویر است")
         if (!d.digitModel) sb.append(" | مدل ارقام بارگذاری نشد: ").append(d.digitError ?: "?")
         if (!d.textEngine) sb.append(" | موتور متن بارگذاری نشد: ").append(d.textError ?: "?")
         return sb.toString()

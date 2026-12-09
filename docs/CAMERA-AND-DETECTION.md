@@ -375,3 +375,72 @@ Root causes, both in the page-versus-frame geometry, not in the OCR engines
   UI letterboxing or a capture that really contains a black half is still
   unknown without the raw file; if it is the latter, stage 3 crops the black
   half away, and if the former there is nothing to fix in the pipeline.
+
+---
+
+## 6. The formal fix round (2026-12-09, v1.1.0)
+
+### What changed, requirement by requirement
+
+1. **Document detection.** Stages 1 (bright-region Otsu + brightness step),
+   2 (closed step-edge loop) and 3 (extent crop of the largest bright
+   component, added in §5) are all complementary methods behind one entry
+   point, `DocumentDetector.locate`.  Gray, off-white and shadowed paper are
+   handled by stage 3 (Otsu floor 60, morphological re-join, near-convex
+   fill and aspect guards); white-on-white is still refused by design (it
+   has no measurable boundary anywhere) and now ends in the manual corner
+   editor instead of a dead-end error.  False quadrilaterals are rejected
+   by the brightness-step, corner-angle and border-corner tests unchanged.
+   Perspective correction runs only when a genuine quad is found.
+2. **Live analysis.** 640x480 analysis with KEEP_ONLY_LATEST, one analysis
+   in flight, 160 ms throttle, FILL_CENTER mapping to the widget (logged
+   once per distinct tuple: frame, rotation, widget size, scale, offset —
+   `نگاشت پیش‌نمایش`).  Overlay→widget mapping math was audited and is
+   correct; the capture path re-detects from the full-resolution frame and
+   never consumes analysis coordinates.  Fresh locks are logged with corner
+   coordinates; steady-state frames are not.
+3. **False table detection.** Grid plausibility (rows in 22..46, derived
+   from this 38-row form) gates every capture; below the gate all four
+   orientations are tried and the attempt with the best score wins.  If no
+   orientation is plausible the engine *refuses* (new explicit "جدول رد
+   شد" line) instead of exporting the partial table.  The 38-row/11-column
+   happy path is unchanged; "38" is not hardcoded as a pass/fail — the band
+   is the plausibility tolerance for this form family.
+4. **Workflow.** camera → analyse → stable overlay → (manual corners when
+   the user wants them, or when the automatic pass fails — the capture is
+   routed to the crop editor) → full-resolution capture → orientation
+   correction → perspective transform → grid → Persian digit/text engines →
+   review with per-cell corrections.  The working image is scaled to the
+   1700 px pipeline width on purpose: every threshold downstream (pitch,
+   rule length, inset) is tuned and measured at that scale.  Reducing it
+   further would invalidate the published accuracy figures.
+5. **Diagnostics.** Per-capture lines now include the four corner
+   coordinates and the brightness step; the analyser logs the
+   preview→frame mapping once per tuple and the corner set on each fresh
+   lock; identical per-frame failures are emitted through the throttled
+   reason path only.
+6. **Regression tests.** `RightAngleRotationTest` (exact transpositions),
+   `ExtentFallbackTest` (bright rectangle found; non-quad-able bright sheet
+   still cropped by stage 3; frame-filling paper returns null so gallery
+   imports are untouched), `OrientationRulesTest` (plausibility window,
+   upside-down penalty, rule-hit cap, header/footer ink ratio).  Gallery
+   recognition itself is regression-checked by the `evaluate` CI job
+   (reference scans must still produce 38 rows / 11 columns).
+7. **Build.** versionName 1.1.0 / versionCode 2; application id unchanged;
+   CI builds **only** the minified release APK and publishes it (the
+   sideload and debug variants were removed); `testDebugUnitTest` and
+   `testReleaseUnitTest` both run; the published asset is verified with
+   apksigner and native-library presence checks.
+
+### What is verified vs not
+
+* Verified in CI: compile, unit tests, reference-scan accuracy unchanged.
+* Verified by simulation only: stage-3 crop on a synthetic dark scene with
+  a ruler and hand across the page (byte-identical to the page-only crop);
+  header/footer ink ratio 1.52/1.30 (upright) vs 0.63/0.72 (inverted).
+* **Not verified: any physical capture on a phone with this build.**  The
+  failing 12:43 frames never existed outside the device; the fix is
+  reasoned from the device log, the exported PDF's 138x185 thumbnail and
+  synthetic equivalence — not from running this build on the form.  The
+  next capture's event log (lines starting `برگه:`, `چرخش صفحه:`, `جدول`)
+  is the evidence required to close this out.

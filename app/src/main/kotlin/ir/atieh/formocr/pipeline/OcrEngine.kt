@@ -25,14 +25,6 @@ import kotlin.math.abs
  */
 class OcrEngine(context: Context) {
 
-    /**
-     * Row count that plausibly belongs to this 38-row form.  Used to pick the
-     * right-angle orientation on captures whose rules run vertical: a lattice
-     * with far fewer rows than the form can only be a misread, in any
-     * orientation, and refusing it is better than exporting it.
-     */
-    private val PLAUSIBLE_ROWS = 22..46
-
     private val recognizer = DigitRecognizer(context)
     private val numericReader = NumericReader(recognizer)
     private val tessdataDir: String? = installTraineddata(context)
@@ -71,7 +63,9 @@ class OcrEngine(context: Context) {
         val ruleHits: Int,
         val columnsSeen: Int,
         val rowsSeen: Int,
-        val millis: Long
+        val millis: Long,
+        /** False when no page outline/crop was found and the whole frame was used. */
+        val sheetFound: Boolean = true
     )
 
     /**
@@ -111,6 +105,15 @@ class OcrEngine(context: Context) {
         // they need different fixes from the user.  Without this line the log
         // could only ever say "not found".
         AppLog.add("برگه: ${sheetResult.reason}")
+        if (sheet != null) {
+            AppLog.add(
+                "برگه: گوشه‌ها= " +
+                    "TL(${sheet.x[0].toInt()},${sheet.y[0].toInt()}) " +
+                    "TR(${sheet.x[1].toInt()},${sheet.y[1].toInt()}) " +
+                    "BR(${sheet.x[2].toInt()},${sheet.y[2].toInt()}) " +
+                    "BL(${sheet.x[3].toInt()},${sheet.y[3].toInt()})"
+            )
+        }
         val upright: Gray = if (sheet != null) {
             val rectified = Perspective.rectify(page, sheet)
             if (rectified != null && rectified.w >= 200 && rectified.h >= 200) {
@@ -167,33 +170,8 @@ class OcrEngine(context: Context) {
         //
         // Cost is zero in the happy path: a plausible 0° grid is accepted and
         // the three extra orientations are never produced.
-        fun topRatio(page: Gray): Float {
-            // The form's header (title, date block, «صفحه: … از …») carries
-            // more ink than its footer.  Upside-down, the ratio flips; the
-            // rule lattice itself looks identical, so this is the cheapest
-            // thing that separates "right way up" from "upside down".
-            val small = ImageOps.downscale(page, 600)
-            val ink = ImageOps.adaptiveInk(small, window = 41, k = 0.50)
-            val h = ink.h
-            val band = (h * 0.15).toInt().coerceAtLeast(1)
-            var top = 0.0
-            var bottom = 0.0
-            for (y in 0 until band) {
-                for (x in 0 until ink.w) if (ink[x, y] != 0) top += 1.0
-            }
-            for (y in h - band until h) {
-                for (x in 0 until ink.w) if (ink[x, y] != 0) bottom += 1.0
-            }
-            if (bottom < 8.0) return 2f
-            return (top / bottom).toFloat()
-        }
-
-        fun scoreOf(grid: FormGridDetector.Grid?, ratio: Float): Float {
-            if (grid == null) return 0f
-            val plausible = if (grid.rows in PLAUSIBLE_ROWS) 1000f else 0f
-            val upsideDown = if (ratio < 0.9f) -500f else 0f
-            return plausible + grid.confidence * 100f + grid.ruleHits.coerceAtMost(80) + upsideDown
-        }
+        fun scoreOf(grid: FormGridDetector.Grid?, ratio: Float): Float =
+            OrientationRules.score(grid?.rows, grid?.confidence ?: 0f, grid?.ruleHits ?: 0, ratio)
 
         data class Attempt(val page: Gray, val grid: FormGridDetector.Grid?, val topRatio: Float)
 
@@ -204,12 +182,12 @@ class OcrEngine(context: Context) {
                     AppLog.add("تشخیص جدول ناموفق", t)
                     null
                 }
-            return Attempt(des, grid, topRatio(des))
+            return Attempt(des, grid, OrientationRules.headerFooterInkRatio(des))
         }
 
         var best = attempt(upright)
         var bestScore = scoreOf(best.grid, best.topRatio)
-        if (bestScore < 1000f) {
+        if (bestScore < OrientationRules.PLAUSIBLE_BONUS) {
             for (deg in intArrayOf(90, 180, 270)) {
                 val cand = attempt(ImageOps.rotateRightAngle(upright, deg))
                 val s = scoreOf(cand.grid, cand.topRatio)
@@ -222,11 +200,15 @@ class OcrEngine(context: Context) {
         }
         val deskewed = best.page
         val grid = best.grid
-        if (grid == null || grid.rows !in PLAUSIBLE_ROWS) {
+        if (grid == null || !OrientationRules.isPlausible(grid.rows)) {
+            val why = if (grid == null) {
+                "خطوط افقی/عمودی کافی تشخیص داده نشد (همهٔ چرخش‌های ۰/۹۰/۱۸۰/۲۷۰ آزموده شد)"
+            } else {
+                "${grid.rows} ردیف بیرون از محدودهٔ فرم (۲۲ تا ۴۶) — اسکن ناقص بود؛ خروجی ناقص صادر نشد"
+            }
             AppLog.add(
-                "جدول پیدا نشد (${deskewed.w}x${deskewed.h}); " +
-                    "خطوط افقی/عمودی کافی تشخیص داده نشد " +
-                    "(همهٔ چرخش‌های ۰/۹۰/۱۸۰/۲۷۰ آزموده شد)"
+                "جدول رد شد (${deskewed.w}x${deskewed.h}): $why — " +
+                    "برای رفع: کادر را گرد برگه بگیرید یا از حالت دستی تنظیم گوشه استفاده کنید"
             )
             return null
         }
@@ -355,7 +337,8 @@ class OcrEngine(context: Context) {
                 ruleHits = grid.ruleHits,
                 columnsSeen = grid.columns.size,
                 rowsSeen = grid.rows,
-                millis = doc.meta.durationMillis
+                millis = doc.meta.durationMillis,
+                sheetFound = sheet != null
             ),
             page = deskewed
         )
