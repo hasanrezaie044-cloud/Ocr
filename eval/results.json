@@ -1,9 +1,13 @@
 {
  "model": "app/src/main/assets/models/digits_crnn.onnx",
  "dataset": "five supplied reference scans (A, C, D and E are the same page)",
- "numeric_cells": 471,
- "numeric_exact": 0.8068,
- "digit_exact": 0.8885,
+ "numeric_cells": 329,
+ "numeric_exact": 0.8784,
+ "digit_exact": 0.9292,
+ "rownum_derived": {
+  "n": 142,
+  "correct": 142
+ },
  "per_column": {
   "serial": {
    "n": 109,
@@ -16,12 +20,6 @@
    "correct": 139,
    "exact": 0.9789,
    "digit_accuracy": 0.9915
-  },
-  "rownum": {
-   "n": 142,
-   "correct": 91,
-   "exact": 0.6408,
-   "digit_accuracy": 0.7218
   },
   "highway": {
    "n": 14,
@@ -39,25 +37,26 @@
  "per_form": {
   "A": {
    "rows": 38,
-   "cells": 304
+   "cells": 266
   },
   "C": {
    "rows": 33,
-   "cells": 132
+   "cells": 99
   },
   "D": {
    "rows": 33,
-   "cells": 264
+   "cells": 231
   },
   "E": {
    "rows": 38,
-   "cells": 304
+   "cells": 266
   }
  },
  "caveats": [
   "A, C, D and E are four photographs of the same document; treat them as one session.",
   "A is the reference session in the set; C, D and E are re-photographs of it.",
   "Figures are within-dataset only and are not a claim of general accuracy.",
-  "Text columns are read by Tesseract + closed-vocabulary snapping and are reported separately; see eval/REPORT.md."
+  "Text columns are read by Tesseract + closed-vocabulary snapping and are reported separately; see eval/REPORT.md.",
+  "rownum is derived from layout order (the printed form numbers its rows 1..N), not recognised; it is reported under rownum_derived and excluded from the recognition figures."
  ]
 }

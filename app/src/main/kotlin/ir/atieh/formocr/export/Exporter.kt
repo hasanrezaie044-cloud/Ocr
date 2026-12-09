@@ -174,11 +174,12 @@ object Exporter {
         val rowCount = cells.map { it.rowIndex }.distinct().size.coerceAtLeast(1)
         val available = pageHeight - 2 * margin - 18f - headerH - 40f
         val rowH = (available / rowCount).coerceIn(14f, 22f)
-        // The row-index gutter used to share the first column's cell, which is
-        // why «ردیف» printed on top of the nearest column label.  It now has its
-        // own fixed-width cell and its own vertical rules.
-        val rowIndexW = 34f
-        val usableW = pageWidth - 2 * margin - rowIndexW
+        // No separate row-index gutter: the form already has a «ردیف» column,
+        // and printing a second one beside it only confused the reader.  The
+        // grid knows the row order, so that column prints the layout index
+        // (always right) instead of the OCR reading (often wrong for the tiny
+        // printed Persian digits, which scored ~64 % exact).
+        val usableW = pageWidth - 2 * margin
 
         val baseWeight = widthsOf(columns)
         val totalWeight = baseWeight.sum()
@@ -235,7 +236,11 @@ object Exporter {
             val scale = min(maxW.toFloat() / scanBitmap.width, maxH.toFloat() / scanBitmap.height)
             val dw = (scanBitmap.width * scale).toInt().coerceAtLeast(1)
             val dh = (scanBitmap.height * scale).toInt().coerceAtLeast(1)
-            val scaled = android.graphics.Bitmap.createScaledBitmap(scanBitmap, dw, dh, true)
+            var scaled = android.graphics.Bitmap.createScaledBitmap(scanBitmap, dw, dh, true)
+            // A dark rectified page (dim capture, aggressively flattened) used
+            // to print as a near-black rectangle; lift it so the thumbnail is
+            // actually legible.  Display-only: the stored page is untouched.
+            if (meanLuma(scaled) < 110) scaled = lift(scaled, 1.65f)
             canvas.drawBitmap(scaled, (pageWidth - margin - dw).toFloat(), y, null)
             y += dh + 10f
             if (scaled !== scanBitmap) scaled.recycle()
@@ -244,11 +249,14 @@ object Exporter {
 
         // print columns right-to-left, as a Persian reader expects
         fun drawHeaderRow(c: Canvas, top: Float) {
-            var x = pageWidth - margin - rowIndexW
-            c.drawText("ردیف", pageWidth - margin - 4f, top + 15f, bodyPaint)
+            var x = pageWidth - margin
             for (i in columns.indices.reversed()) {
                 x -= colW[i]
-                c.drawText(columns[i].labelFa, x + colW[i] - 4f, top + 15f, bodyPaint)
+                // Header labels are Persian and some are long («عوارض بزرگراه»);
+                // right-aligned at full paint size they bled into the neighbour
+                // and two cells read as one word.  Shrink to fit, never clip.
+                val label = paintFor(bodyPaint, columns[i].labelFa, colW[i] - 6f)
+                c.drawText(columns[i].labelFa, x + colW[i] - 4f, top + 15f, label)
             }
             c.drawLine(margin, top + headerH - 6f, pageWidth - margin, top + headerH - 6f, linePaint)
             // Vertical rules.
@@ -260,8 +268,7 @@ object Exporter {
             // producing.  `fit()` also silently truncates into a column whose
             // edges are not drawn, so a value that overflowed looked like it
             // belonged to the neighbour.
-            var vx = pageWidth - margin - rowIndexW
-            c.drawLine(pageWidth - margin, top, pageWidth - margin, top + headerH, linePaint)
+            var vx = pageWidth - margin
             for (i in 0..columns.size) {
                 c.drawLine(vx, top, vx, top + headerH, linePaint)
                 if (i < columns.size) vx -= colW[i]
@@ -288,8 +295,7 @@ object Exporter {
                 y += headerH
             }
             val byCol = rowCells.associateBy { it.columnKey }
-            var x = pageWidth - margin - rowIndexW
-            canvas.drawText(rowIdx.toString(), pageWidth - margin - 4f, y + 15f, bodyPaint)
+            var x = pageWidth - margin
             for (i in columns.indices.reversed()) {
                 x -= colW[i]
                 val cell = byCol[columns[i].key]
@@ -301,15 +307,17 @@ object Exporter {
                     cell.confidence >= Confidence.MEDIUM.threshold -> medPaint
                     else -> warnPaint
                 }
+                // The «ردیف» column prints the row's position, which is known
+                // with certainty from the grid; the OCR value is ignored here.
+                val raw = if (columns[i].key == "rownum") rowIdx.toString() else text
                 // Latin digits in the PDF so a consuming system (or Ctrl-F) can
                 // read the numbers; Persian rendering is for the XLSX/review UI.
-                val shown = PersianText.digitsToLatin(text)
+                val shown = PersianText.digitsToLatin(raw)
                 val drawPaint = paintFor(paint, shown, colW[i] - 6f)
                 canvas.drawText(shown, x + colW[i] - 4f, y + 15f, drawPaint)
             }
             canvas.drawLine(margin, y + rowH - 5f, pageWidth - margin, y + rowH - 5f, linePaint)
-            var vxRow = pageWidth - margin - rowIndexW
-            canvas.drawLine(pageWidth - margin, y, pageWidth - margin, y + rowH, linePaint)
+            var vxRow = pageWidth - margin
             for (i in 0..columns.size) {
                 canvas.drawLine(vxRow, y, vxRow, y + rowH, linePaint)
                 if (i < columns.size) vxRow -= colW[i]
@@ -408,6 +416,35 @@ object Exporter {
      * cannot fit the cell we keep the original (the border contains it
      * visually) rather than dropping trailing digits.
      */
+    private fun meanLuma(bmp: android.graphics.Bitmap): Int {
+        var sum = 0L
+        var n = 0
+        val px = IntArray(bmp.width * bmp.height)
+        bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        for (p in px) {
+            sum += (((p shr 16) and 0xFF) * 299 + ((p shr 8) and 0xFF) * 587 + (p and 0xFF) * 114) / 1000
+            n++
+        }
+        return if (n == 0) 255 else (sum / n).toInt()
+    }
+
+    private fun lift(bmp: android.graphics.Bitmap, gain: Float): android.graphics.Bitmap {
+        val out = android.graphics.Bitmap.createBitmap(bmp.width, bmp.height, bmp.config ?: android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(out)
+        val p = android.graphics.Paint().apply {
+            colorFilter = android.graphics.ColorMatrixColorFilter(
+                android.graphics.ColorMatrix(floatArrayOf(
+                    gain, 0f, 0f, 0f, 18f,
+                    0f, gain, 0f, 0f, 18f,
+                    0f, 0f, gain, 0f, 18f,
+                    0f, 0f, 0f, 1f, 0f
+                ))
+            )
+        }
+        c.drawBitmap(bmp, 0f, 0f, p)
+        return out
+    }
+
     private fun paintFor(base: TextPaint, text: String, width: Float): TextPaint {
         if (text.isEmpty() || base.measureText(text) <= width) return base
         val out = TextPaint(base)

@@ -111,16 +111,20 @@ object Enhancer {
     /**
      * Contrast target: the paper level is mapped to this value.
      *
-     * 236 rather than 255 on purpose.  Perceived contrast is the *difference*
-     * between paper and ink, and pushing paper to pure white clips every
-     * anti-aliased edge into the same value, which is exactly the information
-     * the recognisers use.  Leaving 19 levels of headroom keeps the stroke edges
-     * smooth and looks no different on screen.
+     * 246, not 255: pushing paper to pure white clips every anti-aliased edge
+     * into the same value, and the recognisers use exactly those edges.  246
+     * keeps nine levels of headroom and still reads as "white" to the eye; the
+     * previous 236 was actually *darker* than an already-bright capture, which
+     * is why «اسکن هوشمند» looked identical to the original (or duller) on
+     * good photos.
      */
-    private const val PAPER_TARGET = 236
+    private const val PAPER_TARGET = 246
 
     /** Maximum unsharp strength; beyond about this, strokes gain haloes. */
-    private const val SHARPEN = 0.55
+    private const val SHARPEN = 0.65
+
+    /** Mild sharpening for the gentle mode; invisible on paper, visible on ink. */
+    private const val SHARPEN_SOFT = 0.40
 
     /**
      * Focus threshold on [ImageOps.laplacianVariance].
@@ -137,7 +141,7 @@ object Enhancer {
     fun present(page: Gray, mode: ScanMode, params: CustomParams = CustomParams.DEFAULT): Gray = when (mode) {
         ScanMode.ORIGINAL -> page
         ScanMode.GRAYSCALE -> page
-        ScanMode.SMART -> normalise(page, sharpen = false, radiusDivisor = BACKGROUND_DIVISOR)
+        ScanMode.SMART -> normalise(page, sharpen = true, radiusDivisor = BACKGROUND_DIVISOR, soft = true)
         ScanMode.MAGIC_COLOR -> normalise(page, sharpen = true, radiusDivisor = BACKGROUND_DIVISOR)
         ScanMode.DOCUMENT -> normalise(page, sharpen = true, radiusDivisor = 12)
         ScanMode.HIGH_CONTRAST -> highContrast(page)
@@ -201,7 +205,7 @@ object Enhancer {
      * Stretching so that the modal paper value lands on [PAPER_TARGET] fixes both
      * without touching the dark end, where the handwriting is.
      */
-    private fun normalise(page: Gray, sharpen: Boolean, radiusDivisor: Int): Gray {
+    private fun normalise(page: Gray, sharpen: Boolean, radiusDivisor: Int, soft: Boolean = false): Gray {
         val radius = max(8, min(page.w, page.h) / radiusDivisor)
         val flattened = ImageOps.flattenBackground(page, radius)
         val paper = modalHighValue(flattened)
@@ -220,7 +224,7 @@ object Enhancer {
             }
             out.data[i] = scaled.coerceIn(0, 255).toByte()
         }
-        return if (sharpen) unsharp(out, SHARPEN) else out
+        return if (sharpen) unsharp(out, if (soft) SHARPEN_SOFT else SHARPEN) else out
     }
 
     private fun highContrast(page: Gray): Gray {

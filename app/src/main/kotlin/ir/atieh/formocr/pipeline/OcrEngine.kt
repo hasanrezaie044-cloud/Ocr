@@ -189,6 +189,20 @@ class OcrEngine(context: Context) {
             for (cell in rowCells) {
                 val col = cell.column
                 values[col] = when {
+                    // The «ردیف» column is the row's position in the table by
+                    // definition: the printed form numbers its rows 1..N.  The
+                    // digit recogniser read those ~2 px printed Persian digits
+                    // at ~64 % exact while reading handwritten km at 98 %, and
+                    // the column carries no information the layout does not
+                    // already have.  Deriving it is not a repair of a misread;
+                    // the number is known with certainty from row position.
+                    col.key == "rownum" -> FieldValue(
+                        column = col, row = rowIndex,
+                        raw = rowIndex.toString(), normalized = rowIndex.toString(),
+                        confidence = Confidence.HIGH.threshold,
+                        uncertain = false, corrected = false,
+                        note = "derived from layout order"
+                    )
                     col.kind == ColumnKind.TEXT ->
                         textReader.read(cell.image, col, rowIndex, placeVocabulary).value
                             ?: blank(col, rowIndex)

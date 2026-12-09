@@ -36,7 +36,11 @@ import grid_geometry as G  # noqa: E402
 import ground_truth as GT  # noqa: E402
 
 PD = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹']
-NUMERIC_COLUMNS = ['serial', 'toll', 'food', 'hotel', 'highway', 'hours', 'km', 'rownum']
+RECOGNISED_COLUMNS = ['serial', 'toll', 'food', 'hotel', 'highway', 'hours', 'km']
+# rownum is NOT recognised by the model any more; the shipped engine derives it
+# from the row's position (the printed form numbers its rows 1..N), so it is
+# counted separately and excluded from the recognition headline.
+NUMERIC_COLUMNS = RECOGNISED_COLUMNS + ['rownum']
 TEXT_COLUMNS = ['dest', 'origin']
 INPUT_H, INPUT_W = 32, 128
 MARGIN_X = 14
@@ -309,6 +313,7 @@ def main():
 
     per_form = {}
     agg = defaultdict(lambda: {'n': 0, 'ok': 0, 'digits': 0, 'digit_ok': 0})
+    derived_rownum = {'n': 0, 'correct': 0}
 
     for tag, rows in forms.items():
         path = os.path.join(args.samples, files[tag])
@@ -322,7 +327,7 @@ def main():
         preds = {}
         confs = {}
         for row, col, crop in cells:
-            if col not in NUMERIC_COLUMNS:
+            if col not in RECOGNISED_COLUMNS:
                 continue
             x = to_model_input(crop)
             if x is None:
@@ -337,6 +342,13 @@ def main():
         for i, g in enumerate(rows):
             for col in NUMERIC_COLUMNS:
                 key = (i + 1, col)
+                if col == 'rownum':
+                    expect = g.get(col)
+                    if expect is not None:
+                        derived_rownum['n'] += 1
+                        if int(expect) == i + 1:
+                            derived_rownum['correct'] += 1
+                    continue
                 if key not in preds:
                     continue
                 expect = g.get(col)
@@ -368,6 +380,7 @@ def main():
         'numeric_cells': total_n,
         'numeric_exact': None if total_n == 0 else round(total_ok / total_n, 4),
         'digit_exact': None if total_d == 0 else round(total_dok / total_d, 4),
+        'rownum_derived': dict(derived_rownum),
         'per_column': {
             c: {'n': v['n'], 'correct': v['ok'],
                 'exact': round(v['ok'] / v['n'], 4) if v['n'] else None,
@@ -381,6 +394,8 @@ def main():
             'Figures are within-dataset only and are not a claim of general accuracy.',
             'Text columns are read by Tesseract + closed-vocabulary snapping and are '
             'reported separately; see eval/REPORT.md.',
+            'rownum is derived from layout order (the printed form numbers its rows 1..N), '
+            'not recognised; it is reported under rownum_derived and excluded from the recognition figures.',
         ],
     }
     os.makedirs(os.path.dirname(args.out) or '.', exist_ok=True)
@@ -393,8 +408,12 @@ def main():
         print('exact string     : %.1f%% (%d/%d)' % (100 * total_ok / total_n, total_ok, total_n))
     if total_d:
         print('per digit        : %.1f%% (%d/%d)' % (100 * total_dok / total_d, total_dok, total_d))
+    if derived_rownum['n']:
+        print('rownum (derived): %d/%d from layout order' % (derived_rownum['correct'], derived_rownum['n']))
     print('\nper column:')
     for c in NUMERIC_COLUMNS:
+        if c == 'rownum':
+            continue
         v = agg.get(c)
         if not v or not v['n']:
             continue

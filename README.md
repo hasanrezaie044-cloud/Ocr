@@ -42,18 +42,21 @@ emulators and cost 25 MB of the download.
 
 ## Accuracy — read this before the number
 
-**471 hand-verified numeric cells** across the five supplied reference scans,
-measured by running the shipped model through the shipped geometry (border-rule
-stripping and clip-aware crop widening included; CI reproduces these numbers):
+**329 hand-verified recognised numeric cells** across the five supplied
+reference scans, measured by running the shipped model through the shipped
+geometry (border-rule stripping and clip-aware crop widening included; CI
+reproduces these numbers). The printed «ردیف» column is derived from the row's
+position — the form numbers its rows 1..N — and is reported separately
+(142/142), not recognised:
 
 | column | cells | exact string | per digit |
 |---|---:|---:|---:|
 | کیلومتر (km) | 142 | **97.9 %** | 99.2 % |
 | ساعات (hours) | 64 | **100 %** | 100 % |
 | سری (serial) | 109 | 69.7 % | 85.8 % |
-| ردیف (rownum) | 142 | 64.1 % | 72.2 % |
 | عوارض بزرگراه (highway) | 14 | 71.4 % | 92.0 % |
-| **all numeric** | **471** | **80.7 %** | **88.9 %** |
+| ردیف (rownum, derived) | 142 | by construction | — |
+| **total recognised** | **329** | **87.8 %** | **92.9 %** |
 
 *Sample E is the same page photographed again through CamScanner; image-quality
 failures that used to zero out the serial column (4/38 exact) now read 22/38,
@@ -74,10 +77,11 @@ crop edge (see `EDGE_PAD` in `tools/training/evaluate.py`, mirrored by
   ONNX file that is in the APK and the same cell geometry `CellExtractor.kt`
   implements, so the figures describe the product rather than a side
   experiment. CI re-runs it on every push.
-* **The weak columns are known and structural.** `rownum` is the smallest cell
-  on the sheet, where a thick stroke fills most of the box. `highway` amounts
-  are eight digits with leading zeros, which CTC can collapse (`15000000` reads
-  as `50000`). Neither is hidden behind an average.
+* **The weak columns are known and structural.** `highway` amounts are eight
+  digits with leading zeros, which CTC can collapse (`15000000` reads as
+  `50000`). `serial` is small rubber-stamped Persian digits; its residual
+  confusions are pair-wise digit swaps. Neither is hidden behind an average.
+  `rownum` is not recognised at all — it is assigned from row position.
 * **Text columns are not in the table.** مبداء/مقصد are read by Tesseract against
   a closed vocabulary of six route names, which is a different problem with a
   different failure mode; see [docs/ACCURACY.md](docs/ACCURACY.md).
