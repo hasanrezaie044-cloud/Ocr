@@ -8,6 +8,7 @@ import android.text.TextPaint
 import ir.atieh.formocr.data.Cell
 import ir.atieh.formocr.data.Record
 import ir.atieh.formocr.pipeline.TableColumn
+import ir.atieh.formocr.pipeline.Confidence
 import ir.atieh.formocr.pipeline.PersianText
 import java.io.OutputStream
 import java.text.SimpleDateFormat
@@ -21,8 +22,9 @@ import kotlin.math.min
  * All three honour the same contract: the value that is written is
  * [Cell.effectiveText] -- the human correction when one exists, otherwise the
  * OCR reading.  Cells that the engine flagged as uncertain are additionally
- * marked in a dedicated column and, in the PDF, rendered in amber, so a person
- * receiving the export can see which numbers were verified by a human.
+ * marked in a dedicated column and, in the PDF, rendered in graded ink
+ * (black = confident, green = corrected by the user, amber = medium, orange =
+ * low), so a person receiving the export can see which numbers were not.
  */
 object Exporter {
 
@@ -171,7 +173,11 @@ object Exporter {
         val rowCount = cells.map { it.rowIndex }.distinct().size.coerceAtLeast(1)
         val available = pageHeight - 2 * margin - 18f - headerH - 40f
         val rowH = (available / rowCount).coerceIn(14f, 22f)
-        val usableW = pageWidth - 2 * margin
+        // The row-index gutter used to share the first column's cell, which is
+        // why «ردیف» printed on top of the nearest column label.  It now has its
+        // own fixed-width cell and its own vertical rules.
+        val rowIndexW = 34f
+        val usableW = pageWidth - 2 * margin - rowIndexW
 
         val baseWeight = widthsOf(columns)
         val totalWeight = baseWeight.sum()
@@ -182,10 +188,12 @@ object Exporter {
             textAlign = Paint.Align.RIGHT
         }
         val bodyPaint = TextPaint().apply {
-            color = Color.BLACK; textSize = 11f; isAntiAlias = true
+            color = Color.BLACK; textSize = 9.5f; isAntiAlias = true
             textAlign = Paint.Align.RIGHT
         }
-        val warnPaint = TextPaint(bodyPaint).apply { color = Color.rgb(150, 90, 0) }
+        val warnPaint = TextPaint(bodyPaint).apply { color = Color.rgb(176, 84, 0) }
+        val medPaint = TextPaint(bodyPaint).apply { color = Color.rgb(120, 96, 0) }
+        val okPaint = TextPaint(bodyPaint).apply { color = Color.rgb(0, 110, 60) }
         val linePaint = Paint().apply {
             color = Color.LTGRAY; strokeWidth = 0.7f; style = Paint.Style.STROKE
         }
@@ -230,8 +238,8 @@ object Exporter {
 
         // print columns right-to-left, as a Persian reader expects
         fun drawHeaderRow(c: Canvas, top: Float) {
-            var x = pageWidth - margin
-            c.drawText("ردیف", x, top + 15f, bodyPaint)
+            var x = pageWidth - margin - rowIndexW
+            c.drawText("ردیف", pageWidth - margin - 4f, top + 15f, bodyPaint)
             for (i in columns.indices.reversed()) {
                 x -= colW[i]
                 c.drawText(columns[i].labelFa, x + colW[i] - 4f, top + 15f, bodyPaint)
@@ -246,7 +254,8 @@ object Exporter {
             // producing.  `fit()` also silently truncates into a column whose
             // edges are not drawn, so a value that overflowed looked like it
             // belonged to the neighbour.
-            var vx = pageWidth - margin
+            var vx = pageWidth - margin - rowIndexW
+            c.drawLine(pageWidth - margin, top, pageWidth - margin, top + headerH, linePaint)
             for (i in 0..columns.size) {
                 c.drawLine(vx, top, vx, top + headerH, linePaint)
                 if (i < columns.size) vx -= colW[i]
@@ -273,20 +282,28 @@ object Exporter {
                 y += headerH
             }
             val byCol = rowCells.associateBy { it.columnKey }
-            var x = pageWidth - margin
-            canvas.drawText(rowIdx.toString(), x, y + 15f, bodyPaint)
+            var x = pageWidth - margin - rowIndexW
+            canvas.drawText(rowIdx.toString(), pageWidth - margin - 4f, y + 15f, bodyPaint)
             for (i in columns.indices.reversed()) {
                 x -= colW[i]
                 val cell = byCol[columns[i].key]
                 val text = cell?.effectiveText ?: ""
-                val paint = if (cell?.uncertain == true && cell.wasCorrected.not()) warnPaint else bodyPaint
+                val paint = when {
+                    cell == null -> bodyPaint
+                    cell.wasCorrected -> okPaint
+                    cell.confidence >= Confidence.HIGH.threshold -> bodyPaint
+                    cell.confidence >= Confidence.MEDIUM.threshold -> medPaint
+                    else -> warnPaint
+                }
                 // Latin digits in the PDF so a consuming system (or Ctrl-F) can
                 // read the numbers; Persian rendering is for the XLSX/review UI.
-                val shown = fit(PersianText.digitsToLatin(text), colW[i] - 6f, paint)
-                canvas.drawText(shown, x + colW[i] - 4f, y + 15f, paint)
+                val shown = PersianText.digitsToLatin(text)
+                val drawPaint = paintFor(paint, shown, colW[i] - 6f)
+                canvas.drawText(shown, x + colW[i] - 4f, y + 15f, drawPaint)
             }
             canvas.drawLine(margin, y + rowH - 5f, pageWidth - margin, y + rowH - 5f, linePaint)
-            var vxRow = pageWidth - margin
+            var vxRow = pageWidth - margin - rowIndexW
+            canvas.drawLine(pageWidth - margin, y, pageWidth - margin, y + rowH, linePaint)
             for (i in 0..columns.size) {
                 canvas.drawLine(vxRow, y, vxRow, y + rowH, linePaint)
                 if (i < columns.size) vxRow -= colW[i]
@@ -297,10 +314,14 @@ object Exporter {
         // legend
         y += 10f
         if (y < pageHeight - margin) {
-            canvas.drawText(
-                "رنگ نارنجی: مقدار نامطمئن که توسط کاربر اصلاح نشده است",
-                pageWidth - margin, y + 12f, warnPaint
-            )
+            var legendX = pageWidth - margin
+            canvas.drawText("مشکی: مطمئن    ", legendX, y + 12f, bodyPaint)
+            legendX -= bodyPaint.measureText("مشکی: مطمئن    ")
+            canvas.drawText("سبز: اصلاح‌شده    ", legendX, y + 12f, okPaint)
+            legendX -= okPaint.measureText("سبز: اصلاح‌شده    ")
+            canvas.drawText("کهربایی: احتمالی    ", legendX, y + 12f, medPaint)
+            legendX -= medPaint.measureText("کهربایی: احتمالی    ")
+            canvas.drawText("نارنجی: نامطمئن اصلاح‌نشده", legendX, y + 12f, warnPaint)
         }
         doc.finishPage(pageInfo)
         doc.writeTo(out)
@@ -373,12 +394,23 @@ object Exporter {
         }
 
     /** Trim text with an ellipsis so it never bleeds into the next column. */
-    private fun fit(text: String, width: Float, paint: TextPaint): String {
-        if (text.isEmpty()) return text
-        if (paint.measureText(text) <= width) return text
-        var s = text
-        while (s.length > 1 && paint.measureText("$s…") > width) s = s.dropLast(1)
-        return "$s…"
+    /**
+     * Return a paint scaled down so [text] fits [width] without losing a
+     * single glyph.  Truncating into a cell whose edges are drawn made a
+     * long number look like it belonged to the neighbour; scaling the type
+     * down keeps every digit visible and honest.  When even the floor size
+     * cannot fit the cell we keep the original (the border contains it
+     * visually) rather than dropping trailing digits.
+     */
+    private fun paintFor(base: TextPaint, text: String, width: Float): TextPaint {
+        if (text.isEmpty() || base.measureText(text) <= width) return base
+        val out = TextPaint(base)
+        var size = base.textSize
+        while (size > 6.5f && out.measureText(text) > width) {
+            size -= 0.5f
+            out.textSize = size
+        }
+        return out
     }
 
     private fun fmt(millis: Long): String =
