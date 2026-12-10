@@ -12,8 +12,10 @@ import ir.atieh.formocr.pipeline.DocumentDetector
 import ir.atieh.formocr.pipeline.ImageLoader
 import ir.atieh.formocr.pipeline.Enhancer
 import ir.atieh.formocr.pipeline.OcrEngine
+import ir.atieh.formocr.pipeline.ImageOps
 import ir.atieh.formocr.pipeline.Perspective
 import ir.atieh.formocr.pipeline.ScanMode
+import ir.atieh.formocr.pipeline.ScanPipeline
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -81,6 +83,199 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val _scanMode = MutableStateFlow(ScanMode.SMART)
     val scanMode: StateFlow<ScanMode> = _scanMode.asStateFlow()
+
+    // =====================================================================
+    //  Scanner session (v1.5.0)
+    // =====================================================================
+    //
+    //  The capture no longer goes straight to OCR.  It goes through
+    //  [ScanPipeline] — measure, locate, snap corners, rectify at full
+    //  resolution, choose the OCR input by measurement — and the user then
+    //  sees *that result* before anything is recognised.  This is the whole
+    //  point: on the device report, the camera photo that failed was a photo
+    //  in which no page outline was found, and the app silently read the desk
+    //  around the form.  A review step that shows the corrected page makes
+    //  that failure visible instead of exporting it.
+
+    /** One page of the current multi-page scan. */
+    data class SessionPage(
+        val index: Int,
+        val file: java.io.File,
+        val recordId: Long?,
+        val label: String,
+        val note: String
+    )
+
+    private val _pendingScan = MutableStateFlow<ScanPipeline.Result?>(null)
+    val pendingScan: StateFlow<ScanPipeline.Result?> = _pendingScan.asStateFlow()
+
+    /** Presentation mode for the pending page (never the OCR input). */
+    private val _pendingMode = MutableStateFlow(ScanMode.SMART)
+    val pendingMode: StateFlow<ScanMode> = _pendingMode.asStateFlow()
+
+    /** The pending page rendered in [pendingMode], rotated for display. */
+    private val _pendingDisplay = MutableStateFlow<Gray?>(null)
+    val pendingDisplay: StateFlow<Gray?> = _pendingDisplay.asStateFlow()
+
+    /** 0/90/180/270 applied on top of the pipeline's own upright decision. */
+    private val _pendingRotation = MutableStateFlow(0)
+    val pendingRotation: StateFlow<Int> = _pendingRotation.asStateFlow()
+
+    /** Non-null while the pipeline runs; the Persian stage text. */
+    private val _scanning = MutableStateFlow<String?>(null)
+    val scanning: StateFlow<String?> = _scanning.asStateFlow()
+
+    private val _sessionPages = MutableStateFlow<List<SessionPage>>(emptyList())
+    val sessionPages: StateFlow<List<SessionPage>> = _sessionPages.asStateFlow()
+
+    /** Where the pending page came from; also the record label. */
+    private var pendingLabel: String = ""
+    private var pendingAllowExtent: Boolean = true
+
+    /**
+     * Run the scan pipeline on a capture and show the result for review.
+     *
+     * @param hint the quad the live preview was tracking, in [gray] coordinates
+     */
+    fun beginScan(gray: Gray, label: String, hint: DocumentDetector.Quad? = null, allowExtent: Boolean = true) {
+        pendingLabel = label
+        pendingAllowExtent = allowExtent
+        viewModelScope.launch {
+            _scanning.value = "در حال پیدا کردن برگه و اصلاح پرسپکتیو…"
+            val result = withContext(Dispatchers.Default) {
+                runCatching { ScanPipeline.run(gray, hint = hint, allowExtent = allowExtent) }
+                    .getOrElse { t ->
+                        ir.atieh.formocr.pipeline.CrashLog.record("خط لولهٔ اسکن شکست خورد", t)
+                        null
+                    }
+            }
+            _scanning.value = null
+            if (result == null) {
+                reportError("آماده‌سازی اسکن ناموفق بود؛ از گالری یا دوربین دوباره تلاش کنید.")
+                return@launch
+            }
+            _pendingRotation.value = result.displayRotation
+            _pendingScan.value = result
+            _pendingMode.value = ScanMode.SMART
+            renderPending()
+        }
+    }
+
+    /** Re-run the pipeline using corners the user pulled by hand. */
+    fun rescanWithQuad(quad: DocumentDetector.Quad?) {
+        val source = _pendingScan.value?.source ?: return
+        beginScan(source, pendingLabel, hint = quad, allowExtent = pendingAllowExtent)
+    }
+
+    fun setPendingMode(mode: ScanMode) {
+        if (_pendingMode.value == mode) return
+        _pendingMode.value = mode
+        viewModelScope.launch { renderPending() }
+    }
+
+    /** Rotate the pending page a quarter turn clockwise. */
+    fun rotatePending() {
+        _pendingRotation.value = (_pendingRotation.value + 90) % 360
+        viewModelScope.launch { renderPending() }
+    }
+
+    fun clearPendingScan() {
+        _pendingScan.value = null
+        _pendingDisplay.value = null
+        _pendingRotation.value = 0
+        _sessionPages.value = emptyList()
+    }
+
+    /**
+     * Render the pending page in [pendingMode] with the current rotation, off
+     * the main thread.  Cache-free by design: a page is shown once and then
+     * confirmed, so caching would only hold two 4 MB images per mode.
+     */
+    private suspend fun renderPending() {
+        val scan = _pendingScan.value ?: return
+        val mode = _pendingMode.value
+        val rotation = _pendingRotation.value
+        val rendered = withContext(Dispatchers.Default) {
+            val base = if (mode == ScanMode.ORIGINAL) scan.rectified else {
+                runCatching { ir.atieh.formocr.pipeline.Enhancer.present(scan.rectified, mode) }
+                    .getOrElse { scan.rectified }
+            }
+            if (rotation == 0) base else ImageOps.rotateRightAngle(base, rotation)
+        }
+        _pendingDisplay.value = rendered
+    }
+
+    /**
+     * Accept the pending page: OCR it, store the scan image, and add it to the
+     * session so that several pages can become one PDF.
+     */
+    fun confirmScan(onDone: (Long?) -> Unit) {
+        val scan = _pendingScan.value ?: run { onDone(null); return }
+        val label = pendingLabel
+        val rotation = _pendingRotation.value
+        val corrected = _pendingDisplay.value ?: scan.corrected
+        viewModelScope.launch {
+            _progress.value = Progress(stage = "آماده‌سازی صفحه")
+            val ocrPage = withContext(Dispatchers.Default) {
+                if (rotation == 0) scan.ocr else ImageOps.rotateRightAngle(scan.ocr, rotation)
+            }
+            // The page image kept for the session PDF: the corrected version,
+            // which is what the user approved on screen.
+            val file = withContext(Dispatchers.IO) {
+                runCatching { ImageLoader.saveJpeg(appCtx, corrected, "scan_${System.currentTimeMillis()}.jpg") }
+                    .getOrNull()
+            }
+            process(ocrPage, label, alreadyRectified = true) { id ->
+                // A failed reading keeps the page on screen: the corners can
+                // still be adjusted and the page retried, which is exactly what
+                // the old flow got wrong by dropping the user on the home
+                // screen with a banner.
+                if (id != null) {
+                    if (file != null) {
+                        _sessionPages.value = _sessionPages.value + SessionPage(
+                            index = _sessionPages.value.size + 1,
+                            file = file,
+                            recordId = id,
+                            label = label,
+                            note = scan.summary()
+                        )
+                    }
+                    _pendingScan.value = null
+                    _pendingDisplay.value = null
+                    _pendingRotation.value = 0
+                } else if (file != null) {
+                    // The page image was written before OCR ran; drop it so a
+                    // failed attempt does not leave orphans in filesDir.
+                    runCatching { file.delete() }
+                }
+                onDone(id)
+            }
+        }
+    }
+
+    /** Write the session's pages as one multipage PDF into a user-picked Uri. */
+    suspend fun exportSessionPdf(uri: android.net.Uri) = withContext(Dispatchers.IO) {
+        val files = _sessionPages.value.map { it.file }
+        if (files.isEmpty()) throw IllegalStateException("صفحه‌ای برای خروجی نیست")
+        appCtx.contentResolver.openOutputStream(uri)?.use { out ->
+            ir.atieh.formocr.pipeline.ScanPdf.writeFiles(files, out)
+        } ?: error("cannot open output stream")
+    }
+
+    /** Share the session PDF through the system sheet. */
+    suspend fun shareSessionPdf() = withContext(Dispatchers.IO) {
+        val files = _sessionPages.value.map { it.file }
+        if (files.isEmpty()) throw IllegalStateException("صفحه‌ای برای خروجی نیست")
+        ir.atieh.formocr.pipeline.ScanPdf.share(appCtx, files, "اسکن ${_sessionPages.value.size} صفحه")
+    }
+
+    fun clearSessionPages() {
+        _sessionPages.value = emptyList()
+    }
+
+    fun removeSessionPage(index: Int) {
+        _sessionPages.value = _sessionPages.value.filterNot { it.index == index }
+    }
 
     /**
      * A captured photo waiting for the crop screen.

@@ -568,3 +568,28 @@ template should match as it did on the first import.
   If the form is genuinely flipped in the frame, expect `داوری جهت با متن`
   to choose 180° — if it does not, the character counts in the log will
   show why.
+
+---
+
+## 5. v1.5.0: the scanner that replaced this screen's assumptions
+
+The measurements above are still true, but they describe a camera screen whose
+only job was to hand a frame to the OCR engine.  Version 1.5.0 puts a real
+scanner between the two, and the reasons are in the device report that opened
+that work: the same form read **29 of 38 dates as a CamScanner scan and 0 of 38
+as a camera capture**, because (a) the page outline was never found and the desk
+went to the grid detector, and (b) the page reached the recognisers at 1734 px
+instead of 2410 px, where the hand-written dates stop segmenting.
+
+See [`SCANNER.md`](SCANNER.md) for the pipeline, the measurements behind each
+stage, and an explicit list of what is still unproven without a physical device.
+The short version:
+
+* the capture is no longer thrown away: 2600 px working width, rectified at the
+  capture's own scale, then area-averaged to a 2400 px page;
+* the preview's locked quad is handed to the still, and if no outline is found
+  the paper's extent is used — but only with a measured brightness step;
+* a review screen shows the *actual* corrected page before anything is read, so
+  a mis-framed shot costs a tap instead of a wrong document;
+* the OCR input is chosen per page from stroke energy, ink mass, clipping and
+  contrast, instead of being forced to the untouched page.

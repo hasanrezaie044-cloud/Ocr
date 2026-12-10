@@ -51,10 +51,23 @@ object Perspective {
      * Rectify [src] so the region inside [quad] becomes an upright rectangle.
      *
      * @param quad four corners in TL, TR, BR, BL order, in [src] coordinates
+     * @param targetLongEdge long edge of the *page* before the white margin.
+     *   Defaults to [TARGET_LONG_EDGE], which is the scale every accuracy
+     *   figure in this project was measured at.  [ScanPipeline] passes a larger
+     *   value when the capture holds more detail than that: a 12 MP photo of a
+     *   page filling the frame has ~3000 px across the sheet, and throwing that
+     *   away before the grid detector sees it is what left the hand-written
+     *   dates unreadable on camera captures (measured: date cell 171x54 px on a
+     *   1700x2410 CamScanner page, 135x37 px on a rectified camera capture --
+     *   and the 4-2-2 skeleton needs the former).
      * @return the rectified page, or null when the quad is degenerate or the
      *   resulting page would be implausibly small
      */
-    fun rectify(src: Gray, quad: DocumentDetector.Quad): Gray? {
+    fun rectify(
+        src: Gray,
+        quad: DocumentDetector.Quad,
+        targetLongEdge: Int = TARGET_LONG_EDGE
+    ): Gray? {
         val wTop = hypot(quad.x[1] - quad.x[0], quad.y[1] - quad.y[0])
         val wBot = hypot(quad.x[2] - quad.x[3], quad.y[2] - quad.y[3])
         val hLeft = hypot(quad.x[3] - quad.x[0], quad.y[3] - quad.y[0])
@@ -66,7 +79,8 @@ object Perspective {
         // Keep the measured aspect ratio: the form is 1:1.414 and a warp that
         // flattens it to a square would squash every digit vertically.
         val longEdge = max(srcW, srcH)
-        val k = TARGET_LONG_EDGE / longEdge
+        val target = targetLongEdge.coerceIn(600, 4000)
+        val k = target / longEdge
         var outW = (srcW * k).roundToInt()
         var outH = (srcH * k).roundToInt()
         if (outW < 120) outW = 120

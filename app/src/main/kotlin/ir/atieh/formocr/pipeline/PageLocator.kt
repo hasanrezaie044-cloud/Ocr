@@ -1,0 +1,226 @@
+package ir.atieh.formocr.pipeline
+
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Finds the sheet in a camera frame, with a fallback ladder that is honest
+ * about what it could and could not measure.
+ *
+ * [DocumentDetector] answers "is there a quadrilateral outline of a sheet?"
+ * That is the right question for a gallery scan and for a well-framed photo.
+ * It is not the only question: the device report shows the exact frame where
+ * the answer was "لبه پیدا شد ولی چهارگوشهٔ معتبر نبود" (8 consecutive live
+ * frames, then the capture), and the pipeline then fed the desk, the shadow
+ * and the page to the grid detector as one image.  The grid detector cannot
+ * recover from that: measured in the same log, the ink region spans 100 % of
+ * the frame width and only two horizontal rules survive.
+ *
+ * So this locator tries, in order:
+ *
+ *  1. **a hint** — the quad the live preview was already tracking when the
+ *     shutter was pressed.  It was measured on a frame of the same scene a
+ *     fraction of a second earlier, so it is the best starting point there is;
+ *     it is still validated (brightness step + convexity) before use.
+ *  2. **the outline detector** — unchanged, so gallery behaviour cannot move.
+ *  3. **the paper's extent** — the largest bright blob's bounding box, accepted
+ *     with looser limits than [DocumentDetector]'s internal fallback, but
+ *     *only* when a real brightness step separates it from what surrounds it.
+ *     A bbox crop loses the keystone correction; it keeps the printed rules,
+ *     which is what the grid needs.
+ *
+ * Every result carries its [Source] and, for the extent path, whether the page
+ * ran off the frame ([clipped]).  The review screen shows both, so a page that
+ * was cut by the frame edge is never presented as a complete scan.
+ */
+object PageLocator {
+
+    /** Where the returned quad came from.  Ordered by how much it is trusted. */
+    enum class Source(val labelFa: String) {
+        HINT("از پیش‌نمایش دوربین"),
+        OUTLINE("از لبهٔ برگه"),
+        EXTENT("از ناحیهٔ روشن برگه"),
+        NONE("برگه پیدا نشد")
+    }
+
+    data class Page(
+        val quad: DocumentDetector.Quad?,
+        val source: Source,
+        val reason: String,
+        /** True when the sheet runs off at least one edge of the frame. */
+        val clipped: Boolean = false
+    )
+
+    /**
+     * Locate the sheet.
+     *
+     * @param gray the upright capture
+     * @param hint a quad measured on the preview, in [gray]'s coordinates
+     * @param allowExtent whether the extent fallback may run.  Gallery scans
+     *   must pass false: a scan has paper all round, its "bright blob" is the
+     *   whole page plus its own background, and cropping to it is at best a
+     *   no-op and at worst a crop of the printed frame.
+     */
+    fun locate(
+        gray: Gray,
+        hint: DocumentDetector.Quad? = null,
+        allowExtent: Boolean = true
+    ): Page {
+        // ---- 1. preview hint -------------------------------------------
+        if (hint != null && isPlausible(gray, hint)) {
+            val refined = runCatching { CornerRefiner.refine(gray, hint) }.getOrDefault(hint)
+            if (ImageOps.isConvexQuad(refined.x, refined.y)) {
+                return Page(
+                    refined, Source.HINT,
+                    "برگه: از پیش‌نمایش دوربین (جابه‌جایی اصلاح " +
+                        "${"%.1f".format(CornerRefiner.maxDisplacement(hint, refined))}px)"
+                )
+            }
+        }
+
+        // ---- 2. the outline detector ------------------------------------
+        val result = DocumentDetector.locate(gray)
+        val quad = result.quad
+        if (quad != null) {
+            val refined = runCatching { CornerRefiner.refine(gray, quad) }.getOrDefault(quad)
+            val out = if (ImageOps.isConvexQuad(refined.x, refined.y)) refined else quad
+            return Page(
+                out, Source.OUTLINE,
+                result.reason + "؛ گوشه‌ها با گرادیان لبه تنظیم شدند " +
+                    "(${"%.1f".format(CornerRefiner.maxDisplacement(quad, out))}px)"
+            )
+        }
+        if (!allowExtent) return Page(null, Source.NONE, result.reason)
+
+        // ---- 3. the paper's extent ---------------------------------------
+        val extent = extentQuad(gray)
+        if (extent != null) {
+            return Page(
+                extent.quad, Source.EXTENT,
+                "برگه: ناحیهٔ روشن (${result.reason})" +
+                    (if (extent.clipped) " — لبهٔ برگه از کادر بیرون زده" else "")
+            )
+        }
+        return Page(null, Source.NONE, result.reason)
+    }
+
+    /**
+     * Sanity check for a hint or a detected outline: it must be a convex quad
+     * of a plausible size whose outside really is darker than its inside.  The
+     * brightness check is what stops a preview lock on the *table* (which the
+     * analyser also outlines) from being used as the page.
+     */
+    fun isPlausible(gray: Gray, q: DocumentDetector.Quad): Boolean {
+        val area = ImageOps.quadArea(q.x, q.y)
+        val frame = gray.w.toDouble() * gray.h
+        if (area < frame * 0.08 || area > frame * 1.02) return false
+        if (!ImageOps.isConvexQuad(q.x, q.y, minEdge = max(24.0, gray.w * 0.10))) return false
+        val step = brightnessStep(gray, q)
+        // A hint that covers essentially the whole frame has no outside to
+        // compare with; accept it, because it is then the frame itself.
+        if (step == null) return area >= frame * 0.90
+        return step >= 0.06
+    }
+
+    /**
+     * Mean luminance inside the quad minus outside, relative to the inside
+     * level.  Null when there is not enough of either to compare.
+     */
+    private fun brightnessStep(gray: Gray, q: DocumentDetector.Quad): Double? {
+        var inSum = 0.0
+        var inN = 0
+        var outSum = 0.0
+        var outN = 0
+        for (e in 0 until 4) {
+            val a = e
+            val b = (e + 1) % 4
+            val dx = (q.x[b] - q.x[a]).toDouble()
+            val dy = (q.y[b] - q.y[a]).toDouble()
+            val len = hypot(dx, dy).coerceAtLeast(1e-6)
+            val nx = (dy / len).toFloat()
+            val ny = (-dx / len).toFloat()
+            var k = 0
+            while (k <= 24) {
+                val t = k / 24f
+                val x = q.x[a] + (q.x[b] - q.x[a]) * t
+                val y = q.y[a] + (q.y[b] - q.y[a]) * t
+                for (d in 3..7) {
+                    val ix = (x - nx * d).toInt()
+                    val iy = (y - ny * d).toInt()
+                    if (ix in 0 until gray.w && iy in 0 until gray.h) {
+                        inSum += gray[ix, iy]
+                        inN++
+                    }
+                    val ox = (x + nx * d).toInt()
+                    val oy = (y + ny * d).toInt()
+                    if (ox in 0 until gray.w && oy in 0 until gray.h) {
+                        outSum += gray[ox, oy]
+                        outN++
+                    }
+                }
+                k++
+            }
+        }
+        if (inN < 160 || outN < 160) return null
+        val inner = inSum / inN
+        if (inner < 1.0) return null
+        return (inner - outSum / outN) / inner
+    }
+
+    private class Extent(val quad: DocumentDetector.Quad, val clipped: Boolean)
+
+    /**
+     * The largest bright blob's bounding box, with the checks that make it
+     * safe.  Deliberately more permissive than [DocumentDetector]'s fallback
+     * on size (that one refuses anything above 80 % of the frame, which is
+     * precisely the close-up case that fails on device) and stricter on
+     * evidence (a brightness step must exist).
+     */
+    private fun extentQuad(gray: Gray): Extent? {
+        if (gray.w < 120 || gray.h < 120) return null
+        val small = ImageOps.resizeToWidth(gray, 600)
+        val w = small.w
+        val h = small.h
+        val t = ImageOps.otsu(small)
+        val bin = Gray.of(w, h, 0)
+        for (i in bin.data.indices) {
+            if ((small.data[i].toInt() and 0xFF) > t) bin.data[i] = 255.toByte()
+        }
+        // Join a page broken by print, a hand or a shadow line -- but with a
+        // smaller kernel than the outline stage, so two pages side by side do
+        // not fuse into one.
+        val closed = ImageOps.close(bin, 7)
+        val regions = Components.labelled(closed, minArea = (w * h * 0.10).toInt())
+        if (regions.isEmpty()) return null
+        val r = regions.maxByOrNull { it.area } ?: return null
+        val bw = (r.maxX - r.minX + 1).toFloat()
+        val bh = (r.maxY - r.minY + 1).toFloat()
+        if (bw < w * 0.25f || bh < h * 0.25f) return null
+        val bboxArea = bw * bh
+        // A blob that is a thin L or a scatter of bright spots is not paper.
+        if (r.area < bboxArea * 0.45f) return null
+        val touchesL = r.minX <= 1
+        val touchesR = r.maxX >= w - 2
+        val touchesT = r.minY <= 1
+        val touchesB = r.maxY >= h - 2
+        val touches = listOf(touchesL, touchesR, touchesT, touchesB).count { it }
+        if (touches >= 4) return null                  // the frame *is* the page
+        if (bboxArea >= w * h * 0.985f) return null    // no useful crop
+
+        val k = gray.w.toFloat() / w
+        val quad = DocumentDetector.Quad(
+            floatArrayOf(r.minX * k, r.maxX * k, r.maxX * k, r.minX * k),
+            floatArrayOf(r.minY * k, r.minY * k, r.maxY * k, r.maxY * k)
+        )
+        // Evidence: the strip inside the bbox must be brighter than the strip
+        // outside it, otherwise this is a lighting gradient, not a sheet.
+        val step = brightnessStep(gray, quad)
+        if (step == null || step < 0.10) return null
+        return Extent(quad, clipped = touches >= 1)
+    }
+
+    /** Was a quad produced by a path that can carry corner geometry? */
+    fun carriesCorners(source: Source): Boolean =
+        source == Source.HINT || source == Source.OUTLINE
+}

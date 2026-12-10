@@ -17,6 +17,7 @@ object Routes {
     const val CAMERA = "camera"
     const val IMPORT = "import"
     const val CROP = "crop"
+    const val SCAN_REVIEW = "scan-review"
     const val REVIEW = "review/{id}"
     const val SETTINGS = "settings"
     const val DIAGNOSTICS = "diagnostics"
@@ -38,6 +39,12 @@ fun FormOcrNavHost(
     val displayImage by vm.displayImage.collectAsStateWithLifecycle()
     val scanMode by vm.scanMode.collectAsStateWithLifecycle()
     val pendingCapture by vm.pendingCapture.collectAsStateWithLifecycle()
+    val pendingScan by vm.pendingScan.collectAsStateWithLifecycle()
+    val pendingDisplay by vm.pendingDisplay.collectAsStateWithLifecycle()
+    val pendingMode by vm.pendingMode.collectAsStateWithLifecycle()
+    val pendingRotation by vm.pendingRotation.collectAsStateWithLifecycle()
+    val scanning by vm.scanning.collectAsStateWithLifecycle()
+    val sessionPages by vm.sessionPages.collectAsStateWithLifecycle()
     // Exporting writes to a content:// Uri through the ContentResolver, so it
     // needs a Context -- and it is suspend, because the write is IO.  The
     // handlers below are click callbacks, which are not coroutines, so they
@@ -52,33 +59,17 @@ fun FormOcrNavHost(
             vm.reportError("خروجی $label ناموفق بود: ${t.javaClass.simpleName}: ${t.message ?: ""}")
         }
     }
-    // Both intake paths honour the same switch: «خودکار» goes straight to the
-    // engine, «دستی» stops at the crop screen for a manual frame first.
-    //
-    // When the automatic pass fails — no grid found in any orientation — the
-    // user is *not* dumped on a dead-end error.  The capture is routed to the
-    // manual corner editor, because "the detector could not outline this
-    // page" and "the user can" are different situations, and only the second
-    // one is actionable from inside the app.
-    fun start(gray: ir.atieh.formocr.pipeline.Gray, label: String) {
-        val app = context.applicationContext as ir.atieh.formocr.FormOcrApp
-        if (app.prefs.getBoolean(ir.atieh.formocr.FormOcrApp.PREF_AUTO_PROCESS, true)) {
-            vm.process(gray, label) { id ->
-                if (id != null) {
-                    vm.open(id)
-                    nav.navigate(Routes.review(id)) { popUpTo(Routes.HOME) }
-                } else {
-                    ir.atieh.formocr.pipeline.AppLog.add(
-                        "پردازش ناموفق بود؛ تنظیم دستی گوشه‌ها پیشنهاد می‌شود"
-                    )
-                    vm.setPendingCapture(gray, label)
-                    nav.navigate(Routes.CROP)
-                }
-            }
-        } else {
-            vm.setPendingCapture(gray, label)
-            nav.navigate(Routes.CROP)
-        }
+    /**
+     * Every capture — camera or gallery — enters the scanner here.
+     *
+     * The old flow handed a camera frame straight to the OCR engine and only
+     * offered the corner editor *after* the engine had already failed.  The
+     * scan review screen in between is what turns "the app read the desk"
+     * into "the app showed me the page it found, and I fixed it".
+     */
+    fun start(gray: ir.atieh.formocr.pipeline.Gray, label: String, hint: ir.atieh.formocr.pipeline.DocumentDetector.Quad?, fromCamera: Boolean) {
+        vm.beginScan(gray, label, hint = hint, allowExtent = fromCamera)
+        nav.navigate(Routes.SCAN_REVIEW)
     }
 
     NavHost(navController = nav, startDestination = Routes.HOME) {
@@ -95,12 +86,15 @@ fun FormOcrNavHost(
                 onSettings = { nav.navigate(Routes.SETTINGS) },
                 onDelete = { vm.deleteRecord(it) },
                 onSearch = { q -> vm.search(q) },
-                onDismissProgress = { vm.clearProgress() }
+                onDismissProgress = { vm.clearProgress() },
+                sessionCount = sessionPages.size,
+                onSessionShare = { export("PDF اسکن") { vm.shareSessionPdf() } },
+                onSessionClear = { vm.clearSessionPages() }
             )
         }
         composable(Routes.CAMERA) {
             CameraScreen(
-                onCaptured = { gray -> start(gray, "دوربین") },
+                onCaptured = { gray, hint -> start(gray, "دوربین", hint, fromCamera = true) },
                 onError = { message -> vm.reportError(message) },
                 onImport = { nav.navigate(Routes.IMPORT) },
                 onBack = { nav.popBackStack() }
@@ -108,27 +102,71 @@ fun FormOcrNavHost(
         }
         composable(Routes.IMPORT) {
             ImportScreen(
-                onPicked = { gray, label -> start(gray, label) },
+                onPicked = { gray, label -> start(gray, label, null, fromCamera = false) },
                 onBack = { nav.popBackStack() }
+            )
+        }
+        composable(Routes.SCAN_REVIEW) {
+            val app = context.applicationContext as ir.atieh.formocr.FormOcrApp
+            val autoProcess = app.prefs.getBoolean(ir.atieh.formocr.FormOcrApp.PREF_AUTO_PROCESS, true)
+            // Manual mode keeps its old meaning: go straight to the corner
+            // editor once the pipeline has produced its first guess.
+            androidx.compose.runtime.LaunchedEffect(pendingScan, autoProcess) {
+                if (!autoProcess && pendingScan != null) {
+                    nav.navigate(Routes.CROP) { launchSingleTop = true }
+                }
+            }
+            ScanReviewScreen(
+                scan = pendingScan,
+                display = pendingDisplay,
+                mode = pendingMode,
+                rotation = pendingRotation,
+                scanning = scanning,
+                sessionCount = sessionPages.size,
+                onMode = { vm.setPendingMode(it) },
+                onRotate = { vm.rotatePending() },
+                onCrop = { nav.navigate(Routes.CROP) { launchSingleTop = true } },
+                onRetake = {
+                    vm.clearPendingScan()
+                    nav.popBackStack()
+                },
+                onConfirm = {
+                    vm.confirmScan { id ->
+                        if (id != null) {
+                            vm.open(id)
+                            nav.navigate(Routes.review(id)) { popUpTo(Routes.HOME) }
+                        }
+                    }
+                },
+                onAddPage = {
+                    vm.confirmScan { id ->
+                        if (id != null) {
+                            vm.open(id)
+                            nav.popBackStack()
+                        }
+                    }
+                },
+                onSessionPdf = { export("PDF اسکن") { vm.shareSessionPdf() } },
+                onBack = {
+                    vm.clearPendingScan()
+                    nav.popBackStack()
+                },
+                confirming = progress?.finished == false,
+                error = progress?.takeIf { it.finished }?.error
             )
         }
         composable(Routes.CROP) {
             CropScreen(
-                image = pendingCapture,
+                image = pendingScan?.source ?: pendingCapture,
                 onConfirm = { quad ->
-                    vm.confirmCrop(quad) { id ->
-                        if (id != null) {
-                            vm.open(id)
-                            nav.navigate(Routes.review(id)) {
-                                popUpTo(Routes.HOME)
-                            }
-                        } else {
-                            nav.popBackStack(Routes.HOME, inclusive = false)
-                        }
-                    }
+                    // The corners now feed the scanner, not the OCR engine:
+                    // the page is re-rectified and re-reviewed before anything
+                    // is recognised.
+                    vm.rescanWithQuad(quad)
+                    nav.popBackStack()
                 },
                 onRetake = {
-                    vm.clearPendingCapture()
+                    vm.clearPendingScan()
                     nav.popBackStack()
                 }
             )

@@ -397,6 +397,56 @@ object ImageOps {
         return out
     }
 
+    /**
+     * 3x3 median.  The one denoiser that is safe for thin strokes: it removes
+     * isolated speckle (sensor noise at high ISO, JPEG ringing) without
+     * shifting an edge or thinning a 1 px stroke, which is why it is used
+     * instead of a Gaussian or a bilateral filter.  Stems of «۱» and the dots
+     * of Persian letters are exactly the features a blur would destroy.
+     */
+    fun median3(src: Gray): Gray {
+        val w = src.w
+        val h = src.h
+        if (w < 3 || h < 3) return src
+        val out = Gray.of(w, h)
+        // The border is copied: a median over a partially-filled window would
+        // darken the page edge and the grid detector reads the outer rule there.
+        for (x in 0 until w) {
+            out[x, 0] = src[x, 0]
+            out[x, h - 1] = src[x, h - 1]
+        }
+        for (y in 0 until h) {
+            out[0, y] = src[0, y]
+            out[w - 1, y] = src[w - 1, y]
+        }
+        val v = IntArray(9)
+        for (y in 1 until h - 1) {
+            val row = y * w
+            for (x in 1 until w - 1) {
+                var i = 0
+                for (dy in -1..1) {
+                    val r = row + dy * w
+                    for (dx in -1..1) {
+                        v[i++] = src.data[r + x + dx].toInt() and 0xFF
+                    }
+                }
+                // Insertion sort of nine values: branch-predictable and faster
+                // than a generic sort for this fixed size.
+                for (a in 1 until 9) {
+                    val key = v[a]
+                    var b = a - 1
+                    while (b >= 0 && v[b] > key) {
+                        v[b + 1] = v[b]
+                        b--
+                    }
+                    v[b + 1] = key
+                }
+                out.data[row + x] = v[4].toByte()
+            }
+        }
+        return out
+    }
+
     fun boxBlur(src: Gray, radius: Int): Gray {
         val w = src.w; val h = src.h
         val tmp = IntArray(w * h)

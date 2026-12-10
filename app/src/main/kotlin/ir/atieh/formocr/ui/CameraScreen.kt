@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.CameraState
@@ -15,6 +16,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +53,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import ir.atieh.formocr.pipeline.DocumentDetector
+import ir.atieh.formocr.pipeline.ScanQuality
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -80,7 +88,7 @@ import ir.atieh.formocr.pipeline.PersianText
  */
 @Composable
 fun CameraScreen(
-    onCaptured: (Gray) -> Unit,
+    onCaptured: (Gray, DocumentDetector.Quad?) -> Unit,
     onError: (String) -> Unit,
     onImport: () -> Unit,
     onBack: () -> Unit
@@ -129,6 +137,20 @@ fun CameraScreen(
     // nothing because the camera was not ready would be worse than none.
     var torchOn by remember { mutableStateOf(false) }
     var cameraRef by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
+    /** Tap-to-focus ring: where it was placed (widget px) and whether it shows. */
+    var focusPoint by remember { mutableStateOf<Offset?>(null) }
+    /** Current zoom ratio; CameraX clamps it to what the lens supports. */
+    var zoomRatio by remember { mutableStateOf(1f) }
+    /**
+     * Exposure compensation already applied.
+     *
+     * Auto-exposure aims the *scene* at mid-grey; a white form on a dark desk is
+     * then underexposed by a stop or more, and the measured darkness in the
+     * device log (mean 138, 34.5 % of pixels below 100) is exactly that.  One
+     * step of positive compensation is applied when the analyser reports a dark
+     * frame, and never more than the hardware allows.
+     */
+    var evApplied by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(torchOn, cameraRef) {
         try {
             cameraRef?.cameraControl?.enableTorch(torchOn)
@@ -137,6 +159,7 @@ fun CameraScreen(
             torchOn = false
         }
     }
+
 
     /**
      * The stage the shutter is at, shown under the button.
@@ -163,6 +186,50 @@ fun CameraScreen(
     var overlay by remember { mutableStateOf(ScanOverlay.EMPTY) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val analyzer = remember { DocumentAnalyzer { overlay = it } }
+
+    // Applied once, as soon as the analyser reports a dark frame.
+    /**
+     * Exposure compensation for a dark scene.
+     *
+     * Auto-exposure measures the whole frame.  A white form that fills most of
+     * it in dim light is metered down, and the capture arrives at mean 138 with
+     * a third of its pixels under 100 — measured, in the report that opened this
+     * work.  One positive step (half of what the device allows, at most +2)
+     * lifts the paper without blowing out the print.  Applied once per screen:
+     * re-applying it on every dark frame would hunt.
+     */
+    LaunchedEffect(overlay.quality?.isTooDark, cameraRef) {
+        val q = overlay.quality ?: return@LaunchedEffect
+        val camera = cameraRef ?: return@LaunchedEffect
+        if (evApplied != null || !q.isTooDark) return@LaunchedEffect
+        try {
+            val state = camera.cameraInfo.exposureState
+            if (!state.isExposureCompensationSupported) return@LaunchedEffect
+            val range = state.exposureCompensationRange
+            val step = (state.exposureCompensationStep.toFloat())
+            if (step <= 0f) return@LaunchedEffect
+            // Aim for +0.75 EV, clamped to the supported index range.
+            val wanted = (0.75f / step).toInt().coerceIn(range.lower, range.upper)
+            if (wanted <= 0) return@LaunchedEffect
+            camera.cameraControl.setExposureCompensationIndex(wanted)
+            evApplied = wanted
+            AppLog.add("دوربین: نور کم اندازه‌گیری شد؛ جبران نوردهی روی $wanted تنظیم شد")
+        } catch (t: Throwable) {
+            AppLog.add("دوربین: تنظیم جبران نوردهی ناموفق", t)
+        }
+    }
+
+    /**
+     * The focus ring fades by itself: it marks a measurement that was just
+     * taken, and leaving it on screen would suggest a lock that may have
+     * expired (CameraX cancels the action after three seconds).
+     */
+    LaunchedEffect(focusPoint) {
+        if (focusPoint != null) {
+            delay(900)
+            focusPoint = null
+        }
+    }
 
     /**
      * Re-check the permission when the screen comes back to the foreground.
@@ -297,6 +364,48 @@ fun CameraScreen(
             factory = { previewView },
             modifier = Modifier
                 .fillMaxSize()
+                // Tap-to-focus (AF + AE at the tapped point).  This is the
+                // control a user reaches for when the form is sharp in the
+                // middle and soft at the edge of the sheet, and it did not
+                // exist: the camera only ever focused at its own centre point,
+                // on the desk.
+                .pointerInput(Unit) {
+                    detectTapGestures { at ->
+                        val camera = cameraRef ?: return@detectTapGestures
+                        try {
+                            val point = previewView.meteringPointFactory.createPoint(at.x, at.y)
+                            val action = FocusMeteringAction.Builder(
+                                point,
+                                FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                            ).setAutoCancelDuration(3, java.util.concurrent.TimeUnit.SECONDS).build()
+                            camera.cameraControl.startFocusAndMetering(action)
+                            focusPoint = at
+                            AppLog.add(
+                                "دوربین: فوکوس دستی در (${at.x.toInt()},${at.y.toInt()})"
+                            )
+                        } catch (t: Throwable) {
+                            AppLog.add("دوربین: فوکوس دستی ناموفق", t)
+                        }
+                    }
+                }
+                // Pinch to zoom.  A form on a desk is often 30 % of the frame
+                // when the user cannot lean over it; without zoom the only way
+                // to fill the frame is to hold the phone where the page cannot
+                // be lit evenly.
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, _, zoom, _ ->
+                        val camera = cameraRef ?: return@detectTransformGestures
+                        val state = camera.cameraInfo.zoomState.value ?: return@detectTransformGestures
+                        val next = (zoomRatio * zoom).coerceIn(state.minZoomRatio, state.maxZoomRatio)
+                        if (kotlin.math.abs(next - zoomRatio) < 0.01f) return@detectTransformGestures
+                        zoomRatio = next
+                        try {
+                            camera.cameraControl.setZoomRatio(next)
+                        } catch (t: Throwable) {
+                            AppLog.add("دوربین: تغییر بزرگ‌نمایی ناموفق", t)
+                        }
+                    }
+                }
                 // The analyser needs the widget's pixel size to scale frame
                 // coordinates into it; without this the outlines are drawn at
                 // the wrong scale entirely.
@@ -396,6 +505,17 @@ fun CameraScreen(
                 )
             }
 
+            // ---- tap-to-focus ring ----------------------------------------
+            focusPoint?.let { p ->
+                drawCircle(
+                    color = Color(0xFF34C759),
+                    radius = 30f,
+                    center = p,
+                    style = Stroke(width = 3f)
+                )
+                drawCircle(color = Color(0x8834C759), radius = 4f, center = p)
+            }
+
             // A horizon line that actually reflects the roll, so the correction
             // is visible rather than a number to interpret.
             if (level.available) {
@@ -476,6 +596,43 @@ fun CameraScreen(
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 100.dp, start = 24.dp, end = 24.dp)
         )
 
+        // ---- measured capture quality, in words --------------------------
+        //
+        // The level sensor was the only quality signal this screen had.  A
+        // frame can be level and still be unusable, and each defect needs a
+        // different action from the user, so each is named separately rather
+        // than folded into one score.
+        val q = overlay.quality
+        val qualityHint = when {
+            overlay.motion > ScanQuality.MOTION_MEAN -> "گوشی حرکت می‌کند؛ ثابت نگه دارید"
+            q == null -> null
+            q.isBlurry -> q.hintFa
+            q.isTooDark -> q.hintFa
+            q.hasGlare -> q.hintFa
+            q.isUneven -> q.hintFa
+            q.paperShare > 0.93 -> "برگه کل کادر را پر کرده؛ کمی عقب‌تر بگیرید"
+            else -> null
+        }
+        if (qualityHint != null) {
+            Text(
+                qualityHint,
+                color = Color(0xFFFFC785),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 124.dp, start = 24.dp, end = 24.dp)
+            )
+        }
+        if (zoomRatio > 1.05f) {
+            Text(
+                "بزرگ‌نمایی ${"%.1f".format(zoomRatio)}×",
+                color = Color(0xCCFFFFFF),
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 148.dp)
+            )
+        }
+
         // What the shutter is doing, or why it is unavailable.  Placed under
         // the button because that is where the user is looking when they press
         // it, and shown even when idle so a failure is never a silent no-op.
@@ -519,6 +676,16 @@ fun CameraScreen(
                     Icon(Icons.Default.PhotoLibrary, contentDescription = "از گالری", tint = Color.White)
                 }
             }
+            // Readiness is the analyser's measured quality (focus, light,
+            // glare, shadow, structure), not the level sensor alone: the ring
+            // turns green when the frame the OCR pipeline would receive is a
+            // good one.
+            val readiness = overlay.quality?.readiness ?: 0f
+            val readyColor = when {
+                readiness >= 0.55f && overlay.motion <= ScanQuality.MOTION_MEAN -> Color(0xFF34C759)
+                readiness >= 0.25f -> Color(0xFFFFD60A)
+                else -> Color(0x33FFFFFF)
+            }
             Box(
                 Modifier
                     .size(76.dp)
@@ -526,6 +693,11 @@ fun CameraScreen(
                     .padding(8.dp),
                 contentAlignment = Alignment.Center
             ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .border(3.dp, readyColor, CircleShape)
+                )
                 IconButton(
                     // DISABLED ONLY WHILE A CAPTURE IS IN FLIGHT.
                     //
@@ -590,28 +762,29 @@ fun CameraScreen(
                                                 bitmap, 0, 0, bitmap.width, bitmap.height, m, true
                                             ).also { if (it !== bitmap) bitmap.recycle() }
                                         } else bitmap
-                                        // Same scaling the gallery path applies:
-                                        // a 12 MP capture is 36 MB of ARGB and
-                                        // the pipeline only runs at
-                                        // ImageLoader.TARGET_WIDTH anyway.
-                                        val scaled = ImageLoader.toWorkingWidth(
-                                            upright, ImageLoader.TARGET_WIDTH
-                                        )
-                                        val gray = with(scaled) {
-                                            val argb = IntArray(width * height)
-                                            getPixels(argb, 0, width, 0, 0, width, height)
-                                            val g = ImageOps.fromArgb(argb, width, height)
-                                            recycle()
-                                            g
-                                        }
+                                        // Keep far more of the sensor than the
+                                        // old 1700 px width did.  The page is
+                                        // ~85 % of a 4080 px frame, so 2600 px
+                                        // leaves the sheet at ~2200 px before
+                                        // rectification -- the size at which the
+                                        // hand-written dates segment.  The old
+                                        // 1700 px width produced 135x37 px date
+                                        // cells and read 0 of 38.
+                                        val gray = bitmapToGray(upright, CAPTURE_WORKING_WIDTH)
                                         AppLog.add(
                                             "عکس: موفق در ${AppLog.since(started)} — " +
                                                 "خام=${bitmapWH} چرخش=${rotation}° " +
                                                 "پردازش=${gray.w}x${gray.h}"
                                         )
+                                        // The quad the preview locked onto, in
+                                        // capture coordinates.  Handing it to
+                                        // the scanner means the still does not
+                                        // have to re-detect a page the preview
+                                        // was already tracking.
+                                        val hint = hintQuad(overlay, gray.w, gray.h)
                                         busy = false
                                         captureStage = null
-                                        onCaptured(gray)
+                                        onCaptured(gray, hint)
                                     } catch (t: Throwable) {
                                         busy = false
                                         captureStage = null
@@ -669,6 +842,7 @@ fun CameraScreen(
                             )
                     )
                 }
+                }
             }
             // Spacer keeps the shutter optically centered while the gallery
             // button anchors the opposite corner.
@@ -692,4 +866,82 @@ fun CameraScreen(
             )
         }
     }
+}
+
+/** Working width a camera capture is reduced to before the scanner sees it. */
+private const val CAPTURE_WORKING_WIDTH = 2600
+
+/**
+ * Convert a captured bitmap to luminance at a bounded width.
+ *
+ * Bitmap -> ARGB int array -> Gray is the obvious route and it allocates
+ * 4 bytes per pixel for the whole frame (36 MB at 2600x3466 on top of the
+ * 50 MB capture): three of those alive at once is how an 8 GB phone still runs
+ * out of heap.  This walks the bitmap a row at a time with one reusable row
+ * buffer, so the peak is the bitmap plus the output.
+ *
+ * Width is bounded rather than height because the form is portrait: the width
+ * is what the recognisers see as the table's extent.
+ */
+private fun bitmapToGray(src: android.graphics.Bitmap, targetWidth: Int): Gray {
+    var work = src
+    var owned = false
+    if (src.width > targetWidth) {
+        val f = targetWidth.toDouble() / src.width
+        val nw = targetWidth
+        val nh = (src.height * f).toInt().coerceAtLeast(1)
+        work = try {
+            android.graphics.Bitmap.createScaledBitmap(src, nw, nh, true).also { owned = true }
+        } catch (t: Throwable) {
+            AppLog.add("عکس: کوچک‌سازی ناموفق؛ اندازهٔ اصلی استفاده شد", t)
+            src
+        }
+    }
+    val w = work.width
+    val h = work.height
+    val out = ByteArray(w * h)
+    val row = IntArray(w)
+    for (y in 0 until h) {
+        work.getPixels(row, 0, w, 0, y, w, 1)
+        val base = y * w
+        for (x in 0 until w) {
+            val p = row[x]
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            out[base + x] = ((r * 299 + g * 587 + b * 114) / 1000).toByte()
+        }
+    }
+    if (owned && work !== src) work.recycle()
+    src.recycle()
+    return Gray(w, h, out)
+}
+
+/**
+ * The preview's locked quad in capture coordinates, or null.
+ *
+ * The analyser works on a rotated, downscaled copy of the same scene, so the
+ * mapping is a pure scale: both are upright and both have the sensor's aspect
+ * ratio.  A hint whose frame is a different aspect (a future 16:9 analysis
+ * stream) is dropped rather than stretched — a wrong hint is worse than none,
+ * because the scanner validates it against the pixels and a bad one only costs
+ * a rejected candidate.
+ */
+private fun hintQuad(
+    overlay: ScanOverlay,
+    captureW: Int,
+    captureH: Int
+): DocumentDetector.Quad? {
+    val q = overlay.frameQuad ?: return null
+    if (overlay.frameW <= 0 || overlay.frameH <= 0) return null
+    if (overlay.stage == ScanStage.SEARCHING_DOCUMENT) return null
+    val arFrame = overlay.frameW.toDouble() / overlay.frameH
+    val arCapture = captureW.toDouble() / captureH
+    if (kotlin.math.abs(arFrame - arCapture) > 0.02) return null
+    val sx = captureW.toFloat() / overlay.frameW
+    val sy = captureH.toFloat() / overlay.frameH
+    val x = FloatArray(4) { (q[it * 2] * sx).coerceIn(0f, captureW - 1f) }
+    val y = FloatArray(4) { (q[it * 2 + 1] * sy).coerceIn(0f, captureH - 1f) }
+    if (!ir.atieh.formocr.pipeline.ImageOps.isConvexQuad(x, y)) return null
+    return DocumentDetector.Quad(x, y)
 }

@@ -9,6 +9,7 @@ import ir.atieh.formocr.pipeline.DocumentDetector
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageOps
 import ir.atieh.formocr.pipeline.LiveDocumentGuard
+import ir.atieh.formocr.pipeline.ScanQuality
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -45,7 +46,20 @@ data class ScanOverlay(
     val tableQuad: FloatArray?,      // 8 floats, TL TR BR BL, or null
     val stage: ScanStage,
     val tableRows: Int = 0,
-    val tableCols: Int = 0
+    val tableCols: Int = 0,
+    /**
+     * The page quad in *analysis-frame* coordinates, together with that
+     * frame's size.  The camera converts it to capture coordinates and hands it
+     * to [ir.atieh.formocr.pipeline.ScanPipeline] as a hint, so the still is not
+     * detected from scratch after a lock the preview already had.
+     */
+    val frameQuad: FloatArray? = null,
+    val frameW: Int = 0,
+    val frameH: Int = 0,
+    /** Measured capture quality of this frame (blur, light, glare, shadow). */
+    val quality: ScanQuality.Quality? = null,
+    /** Mean frame-to-frame difference; a large value means the phone moves. */
+    val motion: Double = 0.0
 ) {
     /** True when the document outline has locked onto something stable. */
     val documentStable: Boolean get() = documentQuad != null
@@ -128,6 +142,14 @@ class DocumentAnalyzer(
     private var lastTableRows = 0
     private var lastTableCols = 0
 
+    /** Previous analysis frame, for the motion measurement. */
+    private var previousFrame: Gray? = null
+
+    /** Latest quality measurement, kept so the camera can read it on demand. */
+    @Volatile
+    var lastQuality: ScanQuality.Quality? = null
+        private set
+
     override fun analyze(image: ImageProxy) {
         val now = System.currentTimeMillis()
         if (now - lastRunAt < MIN_INTERVAL_MS) {
@@ -142,7 +164,12 @@ class DocumentAnalyzer(
         try {
             val rotation = image.imageInfo.rotationDegrees
             val gray = toGray(image) ?: run {
-                listener(ScanOverlay(smoothed, smoothedTable, lastStage))
+                listener(
+                    ScanOverlay(
+                        smoothed, smoothedTable, lastStage,
+                        quality = lastQuality
+                    )
+                )
                 return
             }
             analyzeGray(gray, rotation)
@@ -159,6 +186,14 @@ class DocumentAnalyzer(
 
     private fun analyzeGray(gray: Gray, rotation: Int = 0) {
         logMappingOnce(gray.w, gray.h, rotation)
+        // Measure the frame before looking for the page: a blurred or dark
+        // frame explains a detection failure, and the camera needs the numbers
+        // to tell the user what to change.
+        val quality = runCatching { ScanQuality.analyze(gray) }.getOrNull()
+        lastQuality = quality
+        val motion = previousFrame?.let { runCatching { ScanQuality.motionScore(it, gray) }.getOrDefault(0.0) }
+            ?: 0.0
+        previousFrame = gray
         // Same cascade the still-image pipeline runs, so what the
         // outline promises and what the capture delivers cannot diverge.
         val docResult = DocumentDetector.locate(gray)
@@ -180,7 +215,12 @@ class DocumentAnalyzer(
             agreement = 0
             lastStage = ScanStage.SEARCHING_DOCUMENT
             logReasonThrottled(reason)
-            listener(ScanOverlay(null, null, lastStage))
+            listener(
+                ScanOverlay(
+                    documentQuad = null, tableQuad = null, stage = lastStage,
+                    quality = quality, motion = motion
+                )
+            )
             return
         }
 
@@ -219,7 +259,12 @@ class DocumentAnalyzer(
                 tableQuad = smoothedTable?.let { toWidget(it, gray.w, gray.h) },
                 stage = stage,
                 tableRows = lastTableRows,
-                tableCols = lastTableCols
+                tableCols = lastTableCols,
+                frameQuad = doc.copyOf(),
+                frameW = gray.w,
+                frameH = gray.h,
+                quality = quality,
+                motion = motion
             )
         )
     }

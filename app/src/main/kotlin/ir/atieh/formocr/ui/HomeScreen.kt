@@ -106,7 +106,10 @@ fun HomeScreen(
     onSettings: () -> Unit,
     onDelete: (Long) -> Unit,
     onSearch: suspend (String) -> List<Record>,
-    onDismissProgress: () -> Unit
+    onDismissProgress: () -> Unit,
+    sessionCount: Int = 0,
+    onSessionShare: () -> Unit = {},
+    onSessionClear: () -> Unit = {}
 ) {
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<Record>?>(null) }
@@ -143,6 +146,28 @@ fun HomeScreen(
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
             HeroScanCard(onCamera = onCamera, onImport = onImport)
+
+            // Scan session banner.  The scanner can hold several accepted pages
+            // before they are filed; without this the pages would be invisible
+            // until the user found the PDF button somewhere else.
+            if (sessionCount > 0) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${ir.atieh.formocr.pipeline.PersianText.toPersianDigits(sessionCount.toString())} صفحهٔ اسکن‌شده آمادهٔ PDF است",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onSessionShare) { Text("PDF") }
+                    TextButton(onClick = onSessionClear) { Text("پاک کردن") }
+                }
+            }
 
             OutlinedTextField(
                 value = query,
