@@ -103,7 +103,9 @@ class RealCaptureBenchmarkTest {
         val dateCells: Int,
         val skeletons: Int,
         val cellHeight: Int,
-        val elapsedMs: Long
+        val elapsedMs: Long,
+        /** Best generic column by date-shaped ink: "c5 38/38", or "—". */
+        val genericBest: String
     ) {
         /** Fraction of date cells whose ink segmented into ten date slots. */
         val skeletonRate: Double get() = if (dateCells == 0) 0.0 else skeletons.toDouble() / dateCells
@@ -111,29 +113,49 @@ class RealCaptureBenchmarkTest {
         fun row(): String = "| $label | ${pageW}x$pageH | $rows | ${columns.size} | " +
             "$dateCells | $skeletons | ${(skeletonRate * 100).toInt()}% | ${cellHeight}px | " +
             "${elapsedMs}ms | " +
-            if (columns.isEmpty()) "—" else columns.joinToString("،") { it.key }
+            (if (columns.isEmpty()) "—" else columns.joinToString("،") { it.key }) +
+            " | " + genericBest
     }
 
     private fun header(): String =
-        "| image | page | rows | columns | date cells | skeletons | rate | cell height | time | columns found |\n" +
-            "|---|---|---|---|---|---|---|---|---|---|"
+        "| image | page | rows | columns | date cells | skeletons | rate | cell height | time | " +
+            "columns found | best generic date column |\n" +
+            "|---|---|---|---|---|---|---|---|---|---|---|"
+
+    private fun looksLikeDate(cell: Gray): Boolean =
+        runCatching { DateSkeleton.outline(cell) }.getOrNull()
+            ?.let { it.length == 10 && it[4] == '/' && it[7] == '/' } == true
 
     private fun measure(label: String, page: Gray, elapsed: Long): Measurement {
         val grid = runCatching { FormGridDetector().detect(page) }.getOrNull()
-            ?: return Measurement(label, page.w, page.h, 0, emptyList(), -1, 0, 0, 0, elapsed)
+            ?: return Measurement(label, page.w, page.h, 0, emptyList(), -1, 0, 0, 0, elapsed, "—")
         val cells = runCatching { CellExtractor.extract(grid, page) }.getOrDefault(emptyList())
         val dateCells = cells.filter { it.column.kind == ColumnKind.DATE }
         var ok = 0
         for (c in dateCells) {
-            val outline = runCatching { DateSkeleton.outline(c.image) }.getOrNull()
-            if (outline != null && outline.length == 10 && outline[4] == '/' && outline[7] == '/') ok++
+            if (looksLikeDate(c.image)) ok++
         }
         val medianH = dateCells.map { it.image.h }.sorted().let {
             if (it.isEmpty()) 0 else it[it.size / 2]
         }
+
+        // A generic table has no typed date column, but the production path
+        // still finds its dates: a text cell that reads empty is re-read by the
+        // date reader when `looksLikeDate` accepts it, and that is *only*
+        // `DateSkeleton.outline`.  So the same model-free signal can be counted
+        // per column here — this is what a cropped scan has to fall back on, and
+        // without it "0 date cells" would read as "no dates were recoverable".
+        val genericBest = if (grid.columns.any { it.isGeneric }) {
+            cells.groupBy { it.column.key }
+                .mapValues { (_, list) -> list.count { looksLikeDate(it.image) } }
+                .maxByOrNull { it.value }
+                ?.let { (key, n) -> "$key ${n}/${cells.count { c -> c.column.key == key }}" }
+                ?: "—"
+        } else "—"
+
         return Measurement(
             label, page.w, page.h, grid.rows, grid.columns, grid.firstVisibleColumn,
-            dateCells.size, ok, medianH, elapsed
+            dateCells.size, ok, medianH, elapsed, genericBest
         )
     }
 
@@ -245,8 +267,18 @@ class RealCaptureBenchmarkTest {
               named when it read 0 of 38 dates from a camera capture; the device
               measurement that started this work was 171x54 px cells reading
               29/38 dates and 135x37 px cells reading 0/38.
-            * *columns found* — the columns the template fit actually placed,
-              which is what decides whether a date column exists at all.
+            * *columns found* — the columns that were placed.  `date`, `origin`,
+              … mean the eleven-column template of this form matched; `c0`,
+              `c1`, … mean it did not (a page with columns cut off, or an image
+              too small for the rules), and the table fell back to the printed
+              vertical rules — a generic table with no typed columns.
+            * *best generic date column* — for a generic table, the column with
+              the most cells whose ink segments into the 4-2-2 skeleton
+              (`DateSkeleton.outline`, which is exactly what
+              `CellReaders.looksLikeDate` tests).  This is the production
+              fallback for a cropped page, and it is the number that says
+              whether the dates in such a scan are still *recoverable* even
+              when the template did not fit.
             """.trimIndent()
         )
 
