@@ -428,20 +428,44 @@ private fun HeroScanCard(onCamera: () -> Unit, onImport: () -> Unit) {
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // The one action the app exists for, at full contrast.  A flat fill
+        // read as just another card; a gradient makes it the obvious target on
+        // a screen that also carries two import routes and a record list.
         Card(
             onClick = onCamera,
-            shape = RoundedCornerShape(22.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF004B59)),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(58.dp).background(Color(0xFF247C8A), CircleShape), contentAlignment = Alignment.Center) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.linearGradient(listOf(Color(0xFF0B7A85), Color(0xFF00323C)))
+                    )
+                    .padding(20.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(58.dp).background(Color(0x33FFFFFF), CircleShape), contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
                 }
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text("اسکن فرم جدید", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                    Text("دوربین را باز کنید و فرم را اسکن کنید", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE0F1F0))
+                    Text(
+                        "دوربین را باز کنید و فرم را اسکن کنید",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFCFEDEA)
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier
+                        .background(Color(0x33FFFFFF), CircleShape)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text("شروع", style = MaterialTheme.typography.labelLarge, color = Color.White)
                 }
             }
         }

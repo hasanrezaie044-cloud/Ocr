@@ -536,7 +536,9 @@ cells now appear under «فقط نامطمئن‌ها» and in the confidence re
   with the fraction it came from, three colour-coded count cards, and the caveat
   in its own panel, because "trust 0.62" is not a number anyone can act on;
 * the data table gained a colour legend (مطمئن / احتمالی / نامطمئن / اصلاح), since
-  the cell colours were the only explanation of the colours.
+  the cell colours were the only explanation of the colours;
+* the home screen's primary action is a gradient card with an explicit «شروع»
+  pill instead of a flat fill that read as one more list item.
 
 ### 9.5 What is still open
 
