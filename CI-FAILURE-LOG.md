@@ -1,6 +1,6 @@
 # Build log (failure)
 
-Commit 93defe3fcdac1aa8b3c9e798d760d69129362d4f, run 48585891447.
+Commit a6d90f859cce0d73b87417f61aa0de8d73075d2b, run 48586904990.
 
 ```
 
@@ -39,8 +39,8 @@ Daemon will be stopped at the end of the build
 > Task :app:preDebugUnitTestBuild UP-TO-DATE
 > Task :app:javaPreCompileDebugUnitTest FROM-CACHE
 > Task :app:processDebugJavaRes
-> Task :app:bundleDebugClassesToRuntimeJar
 > Task :app:bundleDebugClassesToCompileJar
+> Task :app:bundleDebugClassesToRuntimeJar
 > Task :app:buildKotlinToolingMetadata
 > Task :app:preReleaseBuild UP-TO-DATE
 > Task :app:generateReleaseBuildConfig FROM-CACHE
@@ -64,29 +64,25 @@ Daemon will be stopped at the end of the build
 > Task :app:preReleaseUnitTestBuild UP-TO-DATE
 > Task :app:javaPreCompileReleaseUnitTest FROM-CACHE
 > Task :app:processReleaseJavaRes
-> Task :app:bundleReleaseClassesToRuntimeJar
 > Task :app:bundleReleaseClassesToCompileJar
+> Task :app:bundleReleaseClassesToRuntimeJar
 > Task :app:kspDebugUnitTestKotlin
 > Task :app:kspReleaseUnitTestKotlin
 
 > Task :app:compileDebugUnitTestKotlin FAILED
-e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:3:17 Unresolved reference 'image'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:5:14 Unresolved reference 'imageio'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:62:18 Unresolved reference 'BufferedImage'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:62:34 Unresolved reference 'ImageIO'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:64:21 Unresolved reference 'width'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:65:21 Unresolved reference 'height'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:67:13 Unresolved reference 'getRGB'.
+e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:149:51 Cannot infer type for this parameter. Please specify it explicitly.
+e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:149:55 Cannot infer type for this parameter. Please specify it explicitly.
+e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:149:57 Unresolved reference 'File'.
+e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:150:13 Unresolved reference 'File'.
+e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:152:20 Unresolved reference 'File'.
 
 > Task :app:compileReleaseUnitTestKotlin FAILED
-e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:3:17 Unresolved reference 'image'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:5:14 Unresolved reference 'imageio'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:62:18 Unresolved reference 'BufferedImage'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:62:34 Unresolved reference 'ImageIO'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:64:21 Unresolved reference 'width'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:65:21 Unresolved reference 'height'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:67:13 Unresolved reference 'getRGB'.
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_6-1796918071997.json
+e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:149:51 Cannot infer type for this parameter. Please specify it explicitly.
+e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:149:55 Cannot infer type for this parameter. Please specify it explicitly.
+e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:149:57 Unresolved reference 'File'.
+e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:150:13 Unresolved reference 'File'.
+e: file:///home/runner/work/Ocr/Ocr/app/src/test/kotlin/ir/atieh/formocr/pipeline/RealCaptureBenchmarkTest.kt:152:20 Unresolved reference 'File'.
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_7-1796918386107.json
 
 FAILURE: Build completed with 2 failures.
 
