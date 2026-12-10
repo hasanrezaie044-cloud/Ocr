@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -62,6 +63,7 @@ import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageOps
 import ir.atieh.formocr.pipeline.training.CellSpan
 import ir.atieh.formocr.pipeline.training.LayoutAnnotator
+import ir.atieh.formocr.ui.theme.ReviewColors
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
