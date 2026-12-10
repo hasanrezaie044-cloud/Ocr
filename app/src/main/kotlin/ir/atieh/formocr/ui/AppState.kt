@@ -17,6 +17,8 @@ import ir.atieh.formocr.pipeline.Perspective
 import ir.atieh.formocr.pipeline.ScanMode
 import ir.atieh.formocr.pipeline.ScanPipeline
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -149,6 +151,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val scanBusy = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    /** How long a page may spend in the pipeline before the gate is released. */
+    private val SCAN_TIMEOUT_MS = 60_000L
+
+    /** The running scan, so «لغو» can actually cancel it rather than ignore it. */
+    private var scanJob: Job? = null
+
     fun beginScan(gray: Gray, label: String, hint: DocumentDetector.Quad? = null, allowExtent: Boolean = true): Boolean {
         if (!scanBusy.compareAndSet(false, true)) {
             // Refusing silently is what made this look like a dead button: the
@@ -161,19 +169,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         pendingLabel = label
         pendingAllowExtent = allowExtent
-        viewModelScope.launch {
+        scanJob = viewModelScope.launch {
             try {
             _scanning.value = "در حال پیدا کردن برگه و اصلاح پرسپکتیو…"
-            val result = withContext(Dispatchers.Default) {
-                runCatching { ScanPipeline.run(gray, hint = hint, allowExtent = allowExtent) }
-                    .getOrElse { t ->
-                        ir.atieh.formocr.pipeline.CrashLog.record("خط لولهٔ اسکن شکست خورد", t)
-                        null
-                    }
-            }
+            // A page that never finishes used to hold `scanBusy` for the life of
+            // the process: every later capture was refused, and the only cure
+            // was to clear the app cache.  The timeout is the cure now.
+            var timedOut = false
+            val result = withTimeoutOrNull(SCAN_TIMEOUT_MS) {
+                withContext(Dispatchers.Default) {
+                    runCatching { ScanPipeline.run(gray, hint = hint, allowExtent = allowExtent) }
+                        .getOrElse { t ->
+                            ir.atieh.formocr.pipeline.CrashLog.record("خط لولهٔ اسکن شکست خورد", t)
+                            null
+                        }
+                }
+            } ?: run { timedOut = true; null }
             _scanning.value = null
             if (result == null) {
-                reportError("آماده‌سازی اسکن ناموفق بود؛ از گالری یا دوربین دوباره تلاش کنید.")
+                if (timedOut) {
+                    ir.atieh.formocr.pipeline.AppLog.add(
+                        "اسکن: پردازش پس از ${SCAN_TIMEOUT_MS / 1000} ثانیه رها شد؛ قفل اسکن آزاد است"
+                    )
+                    reportError(
+                        "پردازش این صفحه بیش از ${SCAN_TIMEOUT_MS / 1000} ثانیه طول کشید و رها شد. " +
+                            "دوباره تلاش کنید؛ اگر تکرار شد، تصویر را با نور بهتر بگیرید."
+                    )
+                } else {
+                    reportError("آماده‌سازی اسکن ناموفق بود؛ از گالری یا دوربین دوباره تلاش کنید.")
+                }
                 return@launch
             }
             _pendingRotation.value = result.displayRotation
@@ -185,6 +209,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         return true
+    }
+
+    /**
+     * Releases the scan gate.
+     *
+     * Two different dead ends end here: a pipeline that outlived its welcome,
+     * and a review screen the user wants out of.  Whatever was running is
+     * cancelled, the gate is opened and the spinner is cleared, so the next
+     * capture is accepted instead of being refused with «هنوز تمام نشده».
+     */
+    fun abortScan() {
+        val was = scanBusy.getAndSet(false)
+        scanJob?.cancel()
+        scanJob = null
+        _scanning.value = null
+        ir.atieh.formocr.pipeline.AppLog.add(
+            if (was) "اسکن: لغو شد؛ قفل اسکن آزاد شد" else "اسکن: لغو — چیزی در جریان نبود"
+        )
     }
 
     /** Re-run the pipeline using corners the user pulled by hand. */

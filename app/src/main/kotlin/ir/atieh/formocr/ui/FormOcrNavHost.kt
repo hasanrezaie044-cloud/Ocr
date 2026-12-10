@@ -156,7 +156,8 @@ fun FormOcrNavHost(
                     nav.popBackStack()
                 },
                 confirming = progress?.finished == false,
-                error = progress?.takeIf { it.finished }?.error
+                error = progress?.takeIf { it.finished }?.error,
+                onCancelScan = { vm.abortScan() }
             )
         }
         composable(Routes.CROP) {

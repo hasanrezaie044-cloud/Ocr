@@ -454,3 +454,95 @@ somewhere else. The build logs the heap budget, the decode width, the attempt
 count and the timings on every press, so the next report taken **immediately
 after a freeze** will name the stage. That is the one question this session
 cannot answer without the phone.
+
+---
+
+## 9. The 1.5.4 round: a freeze with no log, and dates that disagreed with the page
+
+The 1.5.3 report the user sent contains no camera event at all. It is worth
+stating why, because it explains every decision below: the report is built from
+the **in-memory** ring, the freeze happened **before** the 23:22:46 restart, and
+the ring died with the process that had to be force-closed. The evidence existed
+on disk (`diagnostics.log` is a rolling mirror) and was never read back.
+
+### 9.1 What a freeze looks like from the outside
+
+The screenshot is a live preview with a normal, enabled shutter, no stage text,
+no error, and — according to the user — taps do nothing until the app is killed.
+That combination has one structural reading: **the preview keeps drawing while
+the main thread is blocked**, because the camera feeds the `SurfaceView`
+directly. A blocked main thread cannot write its own obituary, which is why nine
+rounds of "add a log line" produced nothing.
+
+So a second thread does it: `MainThreadGuard` posts a heartbeat to the main
+looper every 400 ms and, when a beat is 2.5 s overdue (and an activity is
+visible), dumps the stack of every thread — `main` first — into `anr-log.txt`,
+logs one line in the rolling log, and repeats at most every 20 s. The copied
+diagnostics report now has a «قفل‌شدن رابط کاربری» section. If the freeze
+happens again, the next message names the frame.
+
+The event log itself is now seeded from the previous run: `AppLog.init` restores
+the tail (last 300 lines / 24 KB) before the new session appends, and a marker
+says «اجرای قبلی ناگهانی تمام شد». A report taken after a force-close therefore
+shows the *frozen* run, not just the run after it.
+
+### 9.2 Three structural changes to the capture path
+
+1. **The decode left CameraX's thread.** `onCaptureSuccess` used to decode the
+   JPEG, rotate it, convert to greyscale and run the preparation on the capture
+   executor. CameraX cannot deliver the next frame while that thread is busy, and
+   a blocked capture thread is a documented way for a camera to stop responding.
+   It now copies the bytes, closes the proxy and returns; a separate
+   `captureExecutor` decodes, and every Compose state write is posted to the main
+   handler.
+2. **Every state write is a main-thread write.** `busy`, `captureStage` and
+   `onCaptured` used to be written from the capture thread. That "works" most of
+   the time, which is worse than not working.
+3. **Cancellation, not patience.** At 6 s a capture shows «لغو انتظار»; at 20 s
+   the state is cleared unconditionally (it used to be 12 s with no way out).
+   The pipeline has a 60 s ceiling (`AppState`), after which the scan gate is
+   released and the user is told, instead of being refused with «هنوز تمام نشده»
+   forever. A failed camera bind now offers «راه‌اندازی دوبارهٔ دوربین» and rebinds
+   in place, instead of needing a process restart.
+
+### 9.3 Dates that contradict the page
+
+The export in the report is one month's sheet — thirty-eight rows of ۱۴۰۵/۰۷ —
+and it contains «۱۴۰۵/۰۲/۰۴» (row 3), «۱۴۰۹/۰۷/۱۴» (row 18) and a «۲۲» (row 33)
+sitting between rows that read ۲۷. All three left the reader as *confident*
+values: 59 of 418 cells were flagged, none of them these.
+
+`DateConsensus` now runs over the built rows and uses the page as evidence:
+
+* the **month** is the one most confident rows agree on; a date that says another
+  month is marked uncertain, and the note says which month the page is;
+* the rows are **chronological**, so a day that steps backwards is marked (only
+  the row that steps back — blaming the correct neighbour is how a review list
+  stops being read);
+* a date-shaped cell that cannot be a date (month 13, day 40) is marked on its
+  own, even on a page too short to have a month.
+
+It never rewrites a value. "The neighbours all say 27" is not evidence about
+*this* cell's ink, and a scanner that silently invents a date is worse than one
+that flags it. What it changes is where the reviewer's attention goes: these
+cells now appear under «فقط نامطمئن‌ها» and in the confidence report.
+
+### 9.4 The UI defects visible in the screenshots
+
+* the export row (PDF / اکسل / CSV / اشتراک) was drawn **under** the gesture bar
+  — `navigationBarsPadding()` was missing on the review screen's bottom bar, so
+  the buttons were half cut off;
+* the confidence report was five plain text rows; it is now a percentage card
+  with the fraction it came from, three colour-coded count cards, and the caveat
+  in its own panel, because "trust 0.62" is not a number anyone can act on;
+* the data table gained a colour legend (مطمئن / احتمالی / نامطمئن / اصلاح), since
+  the cell colours were the only explanation of the colours.
+
+### 9.5 What is still open
+
+* **The freeze is now diagnosable, not yet fixed.** The capture path changes
+  remove the two mechanisms most likely to stall it, but until a report arrives
+  with an `anr-log.txt` section there is no proof of the cause.
+* **Handwritten digits at ~46 px are still misread about a third of the time.**
+  Consensus catches the dates that contradict the page; it cannot recover a ۷
+  read as a ۲ when the neighbours are consistent.

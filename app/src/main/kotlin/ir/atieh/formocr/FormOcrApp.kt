@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import ir.atieh.formocr.data.FormDatabase
 import ir.atieh.formocr.pipeline.CrashLog
+import ir.atieh.formocr.pipeline.MainThreadGuard
 import ir.atieh.formocr.pipeline.OcrEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +67,10 @@ class FormOcrApp : Application() {
         // Before anything else: capture crashes with their stack trace, so a
         // user who only has the phone in hand can still hand us evidence.
         CrashLog.install(this)
+        // A frozen main thread cannot record anything itself; a second thread
+        // can.  See MainThreadGuard -- this is what turns "the app hangs and
+        // shows nothing" into a stack trace.
+        MainThreadGuard.start(filesDir)
         appScope.launch {
             try {
                 engine()

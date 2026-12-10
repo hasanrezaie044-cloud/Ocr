@@ -15,6 +15,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import ir.atieh.formocr.pipeline.AppLog
 import ir.atieh.formocr.pipeline.ImageLoader
+import ir.atieh.formocr.pipeline.MainThreadGuard
 import ir.atieh.formocr.ui.AppViewModel
 import ir.atieh.formocr.ui.FormOcrNavHost
 import ir.atieh.formocr.ui.theme.FormOcrTheme
@@ -32,6 +33,18 @@ import kotlinx.coroutines.withContext
  * digits in Persian text.
  */
 class MainActivity : ComponentActivity() {
+
+    override fun onStart() {
+        super.onStart()
+        // The stall guard only watches while something is on screen: a
+        // backgrounded process is allowed to have a quiet main thread.
+        MainThreadGuard.setForeground(true)
+    }
+
+    override fun onStop() {
+        MainThreadGuard.setForeground(false)
+        super.onStop()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

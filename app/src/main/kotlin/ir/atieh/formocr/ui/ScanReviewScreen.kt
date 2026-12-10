@@ -35,6 +35,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -90,7 +91,13 @@ fun ScanReviewScreen(
     onSessionPdf: () -> Unit,
     onBack: () -> Unit,
     confirming: Boolean,
-    error: String? = null
+    error: String? = null,
+    /**
+     * Releases a scan that outlived its welcome.  Optional so the screen can be
+     * previewed without a view model; when present the "still working" state
+     * always has a way out and never needs the app to be closed.
+     */
+    onCancelScan: (() -> Unit)? = null
 ) {
     Box(Modifier.fillMaxSize().background(Color(0xFF0B0E0D))) {
         when {
@@ -103,6 +110,12 @@ fun ScanReviewScreen(
                     CircularProgressIndicator(color = Color(0xFF00E0B8))
                     Spacer(Modifier.height(16.dp))
                     Text(scanning, color = Color.White, textAlign = TextAlign.Center)
+                    if (onCancelScan != null) {
+                        Spacer(Modifier.height(20.dp))
+                        TextButton(onClick = onCancelScan) {
+                            Text("لغو و بازگشت", color = Color(0xFF7CE7D2))
+                        }
+                    }
                 }
             }
             scan == null -> {

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -208,6 +209,10 @@ fun ReviewScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        // Without this the export buttons are drawn *under* the
+                        // gesture bar on a full-screen phone: the 1.5.3
+                        // screenshot shows «PDF / اکسل / CSV» cut in half.
+                        .navigationBarsPadding()
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -330,11 +335,20 @@ private fun DataTable(
                 }
             )
             Spacer(Modifier.width(10.dp))
-            Text(
-                "برای اصلاح، روی هر خانه بزنید",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "برای اصلاح، روی هر خانه بزنید",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LegendDot("مطمئن", ReviewColors.confident)
+                    LegendDot("احتمالی", Color(0xFF6B8E00))
+                    LegendDot("نامطمئن", ReviewColors.uncertain)
+                    LegendDot("اصلاح", ReviewColors.corrected)
+                }
+            }
         }
         Divider()
 
@@ -457,6 +471,16 @@ private fun CellBox(cell: Cell?, width: androidx.compose.ui.unit.Dp, onClick: ()
                 modifier = Modifier.align(Alignment.TopEnd).size(10.dp)
             )
         }
+    }
+}
+
+/** A colour and what it means, for the table header. */
+@Composable
+private fun LegendDot(label: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(7.dp).background(color, RoundedCornerShape(2.dp)))
+        Spacer(Modifier.width(4.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -680,43 +704,139 @@ private fun ConfidenceReport(cells: List<Cell>, record: Record?) {
     }
     val low = total - high - medium
     val corrected = cells.count { it.wasCorrected }
-    Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
-        Text("گزارش اطمینان", style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(12.dp))
+    val share = if (total == 0) 0f else high.toFloat() / total
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // The one number that matters, first and large.  A list of five counts
+        // makes the reader do the arithmetic; a percentage plus the fraction it
+        // came from does not.
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(18.dp)) {
+                Text(
+                    "گزارش اطمینان",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        fa((share * 100).toInt()) + "٪",
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "${fa(high)} خانه از ${fa(total)} با اطمینان بالا خوانده شد",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                // Hand-drawn bar rather than a progress indicator: the colour
+                // has to be the theme's, and one Box is one less API to keep
+                // compatible across Compose versions.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(share.coerceIn(0f, 1f))
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatPill("مطمئن", high, ReviewColors.confident, Modifier.weight(1f))
+            StatPill("احتمالی", medium, Color(0xFF6B8E00), Modifier.weight(1f))
+            StatPill("نامطمئن", low, ReviewColors.uncertain, Modifier.weight(1f))
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(10.dp).background(ReviewColors.corrected, RoundedCornerShape(3.dp)))
+                Spacer(Modifier.width(10.dp))
+                Text("اصلاح‌شده توسط کاربر", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Text(fa(corrected), style = MaterialTheme.typography.titleMedium)
+            }
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                "این گزارش فقط می‌گوید موتور تا چه حد به خوانده‌های خودش اطمینان دارد؛ " +
+                    "معیار صحت واقعی، مقایسه با دادهٔ مرجع (ground truth) است که جداگانه " +
+                    "در پوشهٔ eval گزارش شده است. اعتماد بالا به‌معنای صحت صددرصدی نیست.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp)
+            )
+        }
+
         Text(
-            "این گزارش فقط می‌گوید موتور تا چه حد به خوانده‌های خودش اطمینان دارد؛ " +
-                "معیار صحت واقعی، مقایسه با دادهٔ مرجع (ground truth) است که جداگانه " +
-                "در پوشهٔ eval گزارش شده است. اعتماد بالا به‌معنای صحت صددرصدی نیست.",
-            style = MaterialTheme.typography.bodyMedium
+            "نکات موتور",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 4.dp)
         )
-        Spacer(Modifier.height(16.dp))
-        StatRow("کل خانه‌ها", total)
-        StatRow("مطمئن", high, ReviewColors.confident)
-        StatRow("احتمالی", medium, Color(0xFF6B8E00))
-        StatRow("نامطمئن", low, ReviewColors.uncertain)
-        StatRow("اصلاح‌شده توسط کاربر", corrected, ReviewColors.corrected)
-        Spacer(Modifier.height(16.dp))
-        Text("نکات موتور", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(6.dp))
-        Text(record?.engineNotes ?: "—", style = MaterialTheme.typography.bodyMedium)
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                record?.engineNotes ?: "—",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(16.dp)
+            )
+        }
     }
 }
 
+/** Persian digits for a count; the UI never shows Latin numerals. */
+private fun fa(n: Int): String = PersianText.toPersianDigits(n.toString())
+
+/** One of the three confidence counts, as a card rather than a table row. */
 @Composable
-private fun StatRow(label: String, value: Int, color: Color = Color.Unspecified) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(10.dp).background(
-                if (color == Color.Unspecified) MaterialTheme.colorScheme.outline else color,
-                RoundedCornerShape(2.dp)
-            )
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        Text(
-            PersianText.toPersianDigits(value.toString()),
-            style = MaterialTheme.typography.titleMedium
-        )
+private fun StatPill(label: String, value: Int, color: Color, modifier: Modifier = Modifier) {
+    Surface(
+        color = color.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+    ) {
+        Column(Modifier.padding(vertical = 14.dp, horizontal = 12.dp)) {
+            Text(fa(value), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = color)
+            Spacer(Modifier.height(2.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, color = color)
+        }
     }
 }
 

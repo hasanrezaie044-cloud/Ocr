@@ -402,6 +402,16 @@ class OcrEngine(context: Context) {
             rowsOut.add(FormRow(index = rowIndex, fields = values))
         }
 
+        // Cross-cell date check, in place: a page is one month and one
+        // chronology, and a date that contradicts the rest of the sheet is
+        // marked uncertain here instead of being exported as fact.  It never
+        // rewrites a value -- see DateConsensus.
+        val consensus = runCatching { DateConsensus.run(rowsOut) }.getOrElse { t ->
+            AppLog.add("هم‌سنجی تاریخ شکست خورد", t)
+            null
+        }
+        consensus?.lineFa()?.let { AppLog.add(it) }
+
         val textCellsRead = rowsOut.sumOf { r ->
             r.values.values.count { it.column.kind == ColumnKind.TEXT && it.normalized.isNotBlank() }
         }

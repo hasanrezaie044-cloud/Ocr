@@ -36,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -129,6 +130,22 @@ fun CameraScreen(
 
     val previewView = remember { PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
     val executor = remember { Executors.newSingleThreadExecutor() }
+    /**
+     * Decoding queue, deliberately *not* the CameraX executor.
+     *
+     * A capture callback that does the decode itself blocks CameraX's own
+     * thread, and a blocked capture thread is one of the documented ways a
+     * camera stops delivering frames — which from the outside is "the shutter
+     * does nothing until I restart the app".
+     */
+    val captureExecutor = remember { Executors.newSingleThreadExecutor() }
+    /**
+     * Every Compose state write that originates on a background thread is
+     * posted here.  Writing `mutableStateOf` from the capture or decode thread
+     * works most of the time, which is worse than not working: the failure is a
+     * stale screen nobody can reproduce.
+     */
+    val main = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val imageCapture = remember {
         ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
@@ -266,7 +283,13 @@ fun CameraScreen(
         AppLog.add("دوربین: صفحهٔ عکس‌برداری باز شد (مجوز=${if (hasPermission) "دارد" else "ندارد"})")
     }
 
-    DisposableEffect(Unit) {
+    // Bumped by «راه‌اندازی دوبارهٔ دوربین».  A camera that was taken by another
+    // app, or whose sensor failed to open, used to be dead until the process
+    // restarted; re-running this effect rebinds without leaving the screen.
+    var rebindTick by remember { mutableStateOf(0) }
+    var bindFailed by remember { mutableStateOf(false) }
+
+    DisposableEffect(rebindTick) {
         val providerFuture = ProcessCameraProvider.getInstance(ctx)
         providerFuture.addListener({
             try {
@@ -289,6 +312,7 @@ fun CameraScreen(
                     lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture, analysis
                 )
                 cameraRef = camera
+                bindFailed = false
                 // Binding succeeded but the sensor may still fail to open, which
                 // CameraX reports as a state transition rather than an
                 // exception.  Without this the preview is simply black.
@@ -314,6 +338,7 @@ fun CameraScreen(
             } catch (t: Throwable) {
                 // Binding fails when the camera is in use by another app or the
                 // device has none; the preview then stays black forever.
+                bindFailed = true
                 AppLog.add("راه‌اندازی دوربین ناموفق", t)
                 onError("دوربین در دسترس نیست: ${t.message ?: t.javaClass.simpleName}")
             }
@@ -323,26 +348,55 @@ fun CameraScreen(
                 if (providerFuture.isDone) providerFuture.get().unbindAll()
             } catch (_: Throwable) {
             }
-            executor.shutdown()
-            analysisExecutor.shutdown()
         }
     }
 
+    // The queues outlive a rebind and die with the screen.
+    DisposableEffect(Unit) {
+        onDispose {
+            executor.shutdown()
+            analysisExecutor.shutdown()
+            captureExecutor.shutdown()
+        }
+    }
+
+    /**
+     * True once a capture has taken longer than a capture should.
+     *
+     * It does not clear [busy]: a slow decode is usually still going to finish,
+     * and cancelling a good capture to show a message would be its own bug.  It
+     * shows the way out instead — a «لغو» the user can press — so a slow phone
+     * never becomes a force-close.
+     */
+    var slowCapture by remember { mutableStateOf(false) }
+
     // A capture that never calls back would leave `busy` true forever and the
-    // shutter dead for the rest of the session.  No callback is expected to take
-    // this long, so treat exceeding it as a failure and re-arm the button.
+    // shutter dead for the rest of the session.  Two stages: at six seconds the
+    // user is offered a way out, at twenty the state is cleared unconditionally.
+    // Either way the button works again without restarting the app.
     LaunchedEffect(busy) {
+        if (!busy) {
+            slowCapture = false
+            return@LaunchedEffect
+        }
+        delay(6_000)
         if (busy) {
-            delay(12_000)
-            if (busy) {
-                busy = false
-                captureStage = null
-                AppLog.add(
-                    "عکس: پاسخ دوربین در ۱۲ ثانیه نرسید؛ دکمه دوباره فعال شد " +
-                        "(حالت=${cameraState.name})"
-                )
-                onError("دوربین پاسخ نداد. یک‌بار دیگر تلاش کنید.")
-            }
+            slowCapture = true
+            AppLog.add(
+                "عکس: ۶ ثانیه گذشت و مرحله «${captureStage ?: "?"}» تمام نشده " +
+                    "(حالت=${cameraState.name}) — دکمهٔ لغو نشان داده شد"
+            )
+        }
+        delay(14_000)
+        if (busy) {
+            busy = false
+            captureStage = null
+            slowCapture = false
+            AppLog.add(
+                "عکس: پس از ۲۰ ثانیه هیچ پاسخی نرسید؛ دکمه دوباره فعال شد " +
+                    "(حالت=${cameraState.name})"
+            )
+            onError("دوربین پاسخ نداد. یک‌بار دیگر تلاش کنید.")
         }
     }
 
@@ -660,6 +714,36 @@ fun CameraScreen(
                     )
                 }
             }
+            // The way out of a slow capture.  A button that stays disabled for
+            // twenty seconds on a phone that is merely slow is the reason
+            // people kill the app; this cancels the wait, not the photo.
+            if (slowCapture) {
+                Spacer(Modifier.size(6.dp))
+                TextButton(
+                    onClick = {
+                        AppLog.add("عکس: کاربر انتظار را لغو کرد (مرحله «${captureStage ?: "?"}»)")
+                        busy = false
+                        captureStage = null
+                        slowCapture = false
+                    }
+                ) {
+                    Text("لغو انتظار", color = Color(0xFFFFC785))
+                }
+            }
+            // A camera that failed to bind stays failed until the process is
+            // restarted, unless it is rebound.  This is that rebind.
+            if (bindFailed && !busy) {
+                Spacer(Modifier.size(6.dp))
+                TextButton(
+                    onClick = {
+                        AppLog.add("دوربین: راه‌اندازی دوباره به درخواست کاربر")
+                        bindFailed = false
+                        rebindTick++
+                    }
+                ) {
+                    Text("راه‌اندازی دوبارهٔ دوربین", color = Color(0xFF30D5C8))
+                }
+            }
         }
 
         Row(
@@ -741,54 +825,83 @@ fun CameraScreen(
                             executor,
                             object : ImageCapture.OnImageCapturedCallback() {
                                 override fun onCaptureSuccess(image: ImageProxy) {
-                                    try {
-                                        // Rotation must be read *before* close():
-                                        // ImageProxy rejects access afterwards.
-                                        val rotation = image.imageInfo.rotationDegrees
-                                        val rawWH = "${image.width}x${image.height}"
-                                        // The JPEG bytes are copied out of the
-                                        // proxy and the proxy is closed before
-                                        // the decode: holding a CameraX buffer
-                                        // while decoding a 12 MP frame is what
-                                        // makes the *camera* stall, not just the
-                                        // app.
-                                        val bytes = image.planes.firstOrNull()?.buffer?.let { buf ->
+                                    // THIS METHOD RETURNS IN MILLISECONDS.
+                                    //
+                                    // CameraX delivers the frame on the capture
+                                    // executor, and while that thread is busy it
+                                    // cannot deliver the next one.  The 1.5.3
+                                    // version decoded the 12 MP JPEG, rotated it
+                                    // and ran the whole preparation *here*, so
+                                    // the camera was blocked for the entire
+                                    // capture and the shutter looked dead on a
+                                    // second press.  Copying the bytes out and
+                                    // handing them to a decode thread keeps the
+                                    // camera free; the decode has its own queue
+                                    // and its own watchdog.
+                                    val rotation = runCatching { image.imageInfo.rotationDegrees }
+                                        .getOrDefault(0)
+                                    val rawWH = "${image.width}x${image.height}"
+                                    val bytes = try {
+                                        image.planes.firstOrNull()?.buffer?.let { buf ->
                                             val out = ByteArray(buf.remaining())
                                             buf.get(out)
                                             out
                                         } ?: ByteArray(0)
-                                        image.close()
-                                        // Decoded straight at the working width
-                                        // and rotated while it is converted to
-                                        // greyscale: no full-size ARGB bitmap and
-                                        // no second bitmap to rotate it (see
-                                        // CaptureBudget -- that pair was 98 MB
-                                        // on a 12 MP frame, and the device report
-                                        // for 1.5.1 shows the app stalling after
-                                        // a camera scan until the cache was
-                                        // cleared).
-                                        captureStage = "رمزگشایی عکس…"
-                                        val gray = jpegToGray(bytes, rotation)
-                                        captureStage = "آماده‌سازی صفحه…"
-                                        AppLog.add(
-                                            "عکس: موفق در ${AppLog.since(started)} — " +
-                                                "خام=$rawWH چرخش=${rotation}° " +
-                                                "پردازش=${gray.w}x${gray.h}"
-                                        )
-                                        // The quad the preview locked onto, in
-                                        // capture coordinates.  Handing it to
-                                        // the scanner means the still does not
-                                        // have to re-detect a page the preview
-                                        // was already tracking.
-                                        val hint = hintQuad(overlay, gray.w, gray.h)
-                                        busy = false
-                                        captureStage = null
-                                        onCaptured(gray, hint)
                                     } catch (t: Throwable) {
+                                        AppLog.add("عکس: خواندن بایت‌های تصویر ناموفق", t)
+                                        ByteArray(0)
+                                    } finally {
+                                        // Holding a CameraX buffer while decoding
+                                        // is what makes the *camera* stall, not
+                                        // just the app.
+                                        runCatching { image.close() }
+                                    }
+                                    if (bytes.isEmpty()) {
+                                        main.post {
+                                            busy = false
+                                            captureStage = null
+                                            onError("تصویر خام دوربین خالی بود؛ دوباره تلاش کنید.")
+                                        }
+                                        return
+                                    }
+                                    main.post { captureStage = "رمزگشایی عکس…" }
+                                    try {
+                                        captureExecutor.execute {
+                                            try {
+                                                // Decoded straight at the working
+                                                // width and rotated during the
+                                                // greyscale conversion: no
+                                                // full-size ARGB bitmap and no
+                                                // second bitmap to rotate it.
+                                                val gray = jpegToGray(bytes, rotation)
+                                                val hint = hintQuad(overlay, gray.w, gray.h)
+                                                AppLog.add(
+                                                    "عکس: موفق در ${AppLog.since(started)} — " +
+                                                        "خام=$rawWH چرخش=${rotation}° " +
+                                                        "پردازش=${gray.w}x${gray.h}"
+                                                )
+                                                main.post {
+                                                    busy = false
+                                                    captureStage = null
+                                                    onCaptured(gray, hint)
+                                                }
+                                            } catch (t: Throwable) {
+                                                AppLog.add("عکس: پردازش تصویر ناموفق", t)
+                                                main.post {
+                                                    busy = false
+                                                    captureStage = null
+                                                    onError(t.message ?: "پردازش عکس ناموفق بود")
+                                                }
+                                            }
+                                        }
+                                    } catch (t: Throwable) {
+                                        // The decode queue is shut down only when
+                                        // the screen goes away; a rejected task
+                                        // must still re-arm the shutter.
                                         busy = false
                                         captureStage = null
-                                        AppLog.add("عکس: پردازش تصویر ناموفق", t)
-                                        onError(t.message ?: "پردازش عکس ناموفق بود")
+                                        AppLog.add("عکس: صف رمزگشایی کار را نپذیرفت", t)
+                                        onError("دوربین آماده نیست؛ دوباره تلاش کنید.")
                                     }
                                 }
 

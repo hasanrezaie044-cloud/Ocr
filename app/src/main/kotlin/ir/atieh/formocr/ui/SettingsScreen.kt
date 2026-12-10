@@ -322,6 +322,9 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     // Crash evidence from disk: survives the process dying.  Re-read on refresh.
     var crashSummary by remember { mutableStateOf(ir.atieh.formocr.pipeline.CrashLog.lastCrashSummary()) }
     var crashTrail by remember { mutableStateOf(ir.atieh.formocr.pipeline.CrashLog.recent()) }
+    // Frozen-UI evidence: the stall guard writes the stack of every thread when
+    // the main one stops answering, so "the app hung" arrives with a frame name.
+    var stallTrail by remember { mutableStateOf(ir.atieh.formocr.pipeline.MainThreadGuard.recent()) }
 
     val report = buildString {
         appendLine("=== فرم‌خوان آتیه — گزارش تشخیص ===")
@@ -340,7 +343,14 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
         appendLine("--- آخرین خرابی (crash-log.txt) ---")
         appendLine(crashTrail)
         appendLine()
+        appendLine("--- قفل‌شدن رابط کاربری (anr-log.txt) ---")
+        appendLine(stallTrail)
+        appendLine()
         appendLine("--- گزارش رویدادها ---")
+        appendLine(
+            "(شروع این فهرست از اجرای قبلی است: اگر برنامه را بستید، خط‌های پیش از " +
+                "«اجرای فعلی» متعلق به همان اجرا است.)"
+        )
         if (log.isEmpty()) appendLine("(خالی)")
         log.forEach { appendLine(it) }
     }
@@ -379,6 +389,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                         log = AppLog.snapshot()
                         crashSummary = ir.atieh.formocr.pipeline.CrashLog.lastCrashSummary()
                         crashTrail = ir.atieh.formocr.pipeline.CrashLog.recent()
+                        stallTrail = ir.atieh.formocr.pipeline.MainThreadGuard.recent()
                         copied = false
                     }
                 ) {
@@ -490,6 +501,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                         ir.atieh.formocr.pipeline.CrashLog.clear()
                         crashSummary = null
                         crashTrail = ir.atieh.formocr.pipeline.CrashLog.recent()
+                        stallTrail = ir.atieh.formocr.pipeline.MainThreadGuard.recent()
                     }
                 ) { Text("پاک کردن") }
             }
