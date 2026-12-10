@@ -144,7 +144,7 @@ screen or from the home banner.
 
 Run by CI (`.github/workflows/android.yml`) on every push:
 
-* `./gradlew test` — the whole unit-test suite, including the new
+* `./gradlew test` — the whole unit-test suite (262 tests), including the new
   `ScannerPipelineTest.kt`:
   * `ScanQualityTest` — a flat frame is blurry, a noisy one is not; a dark frame
     is dark and is not called ready; glare is measured; motion is zero for
@@ -167,10 +167,68 @@ Run by CI (`.github/workflows/android.yml`) on every push:
     warped, `downscaleTo` never enlarges, and a hint drives the warp.
   * `PerspectiveTargetTest` — an explicit long edge is honoured (2400 → ~2448
     with the 1 % margins) and the default is still 1700 (±3 %).
-* `./gradlew assembleRelease` + the APK verification steps already in the
-  workflow (zip integrity, required assets, native libs, **no INTERNET
-  permission**, `apksigner verify`).
-* `git diff --check` before the commit.
+  * `RealCaptureBenchmarkTest` — the only test that runs on **real images**
+    rather than synthetic scenes; see §5.1.
+* `./gradlew assembleRelease` + the APK verification steps in the workflow, which
+  now include hard assertions on the artefact itself: zip integrity, the OCR
+  models and the three native libraries present for arm64, **no other ABI**, **no
+  INTERNET permission**, `apksigner verify`, and the built `versionCode` /
+  `versionName` matching `app/build.gradle.kts`. A green build writes the result
+  into `RELEASE-VERIFICATION.md` in the branch (version, signer certificate
+  SHA-256, APK size, unit-test counts), so the claim does not depend on a log
+  nobody can read.
+
+### 5.1 Measured on real scans, not on synthetic scenes
+
+`RealCaptureBenchmarkTest` runs the pipeline on the images the repository
+already ships — four scans of this form made by **two competing apps**
+(CamScanner and SnapScanner) — and on the one capture in the tree that is not a
+scan. The numbers are written to `eval/SCANNER-BENCHMARK.md` by CI, from the
+test run itself:
+
+| image | page | rows | columns | date cells | skeletons | rate |
+|---|---|---|---|---|---|---|
+| CamScanner 22.47 (reference) | 1693×2400 | 38 | 11 | 38 | 36 | **94 %** |
+| CamScanner 11.12 | 1700×2397 | 19 | 11 | 19 | 19 | **100 %** |
+| SnapScanner 18.51 | 1700×2373 | 38 | 11 | 38 | 36 | **94 %** |
+| SnapScanner 14.58 (cropped, 1104 px) | 1104×2066 | 32 | 5 (generic) | – | – | – |
+| the same, enlarged to 1700 px | 1283×2400 | 32 | 7 (generic) | – | – | – |
+| the app screenshot (not a scan) | 1109×2400 | 34 | 5 (generic) | – | – | – |
+
+"Skeletons" counts date cells whose ink segments into the ten slots the date
+reader needs — the stage the device log named when it read 0 of 38 dates. The
+measurement needs no recogniser (`DateSkeleton.outline` is pure geometry), which
+is why it runs on a JVM with no model.
+
+Three things come out of this table.
+
+1. **On a complete, upright scan of this form the pipeline reads the whole table
+   and almost every date shape**: 38×11 with 36/38 = 94 % on one CamScanner scan
+   and the same on a SnapScanner scan, 19/19 on the half-page scan. The 53 px
+   median date cell is the size that read 29/38 on the device — the pipeline
+   reproduces the reference geometry, so the calibration the accuracy figures
+   rest on has not moved.
+2. **A page with columns cut off is not misread, it is degrouped**: the
+   eleven-column template of the form no longer fits, so the detector falls back
+   to the printed vertical rules and reports a *generic* table (5 columns at
+   1104 px, 7 at 1700 px — `c0`, `c1`, … instead of `date`, `origin`, …). This
+   is by design and it is not a silent failure: the review screen shows generic
+   columns, and the confidence of such a grid is capped below 0.5.
+3. **The dates in that cropped scan are still recoverable, and the benchmark
+   measures it**: in the generic table, column `c3` has **32 of 32** cells whose
+   ink segments into a 4-2-2 date skeleton (`DateSkeleton.outline`), which is
+   exactly the test `CellReaders.looksLikeDate` applies when a generic cell's
+   text read comes back empty. So a cropped page loses the *typed* column, not
+   necessarily the values.
+
+The one non-scan capture in the tree (`samples/۲۰۲۶۱۱۱۲_۲۳۳۵۴۷.jpg`) is a phone
+screenshot taken mid-scan: a status bar, a progress bar, and the page turned
+ninety degrees with its left columns outside the frame. It is kept as a
+**robustness** input, not as a quality target: the pipeline must process it
+without an exception, must find the rows the old path found (34 = 34), and must
+not read fewer date skeletons than v1.4.0 did on the same pixels (0 = 0). It
+reads nothing from it, and nothing here claims otherwise — a rotated, cut-off
+screenshot is not a form.
 
 ## 6. What is **not** verified
 
@@ -185,11 +243,15 @@ Run by CI (`.github/workflows/android.yml`) on every push:
   * whether the new preview-hint path improves detection on real photographs
     (it cannot *hurt*: the hint is validated against the pixels and a rejected
     hint costs one candidate).
-* **The date-skeleton improvement is inferred, not yet measured end-to-end on
-  this build.** The evidence is the device log (24/38 % larger cells read
-  29/38 versus 0/38) and the fact that no threshold between the pipeline and the
-  recogniser is expressed in absolute pixels — but the honest statement is that
-  the next capture on the user's phone is the experiment that settles it.
+* **The date-skeleton improvement is measured on scans, not on a camera.** §5.1
+  now measures 94–100 % date skeletons on real competitor scans of this form,
+  and the device log explains the 0/38 (a page rectified to 1700 px gave 135×37
+  px cells). What is still unmeasured is the same number on a *camera* capture
+  made by this build: the repository contains no raw camera photograph of this
+  form, only scans and screenshots, so the next capture on the user's phone is
+  the experiment that settles it. Nothing in the pipeline is tuned to a specific
+  number of pixels between the capture and the recogniser for exactly that
+  reason.
 * **Curved pages are not corrected.** A single homography cannot uncurl a page
   that is physically bowed; the pipeline rectifies the four corners and nothing
   more. This is a deliberate limit, not an oversight.

@@ -327,6 +327,11 @@ class OcrEngine(context: Context) {
         // same frame when it draws.  (The app stores the rectified page as the
         // record photograph — see AppState.process.)
         val cells = CellExtractor.extract(grid, deskewed)
+        // A table the template did not match has untyped columns, and one of
+        // them may be the date column.  The cells decide it, not the header:
+        // see ColumnTyper for the measurement this is based on.
+        val promotion = ColumnTyper.promoteDateColumn(cells)
+        if (promotion != null) AppLog.add("ستون‌بندی: ${promotion.describeFa()}")
         val byRow = cells.groupBy { it.row }
 
         val rowsOut = ArrayList<FormRow>()
@@ -335,7 +340,14 @@ class OcrEngine(context: Context) {
         for ((rowIndex, rowCells) in byRow.toSortedMap()) {
             val values = LinkedHashMap<TableColumn, FieldValue>()
             for (cell in rowCells) {
-                val col = cell.column
+                // The re-typed view of a generic table's date column; the
+                // column's key is unchanged, so geometry and export ordering
+                // are untouched.
+                val col = if (promotion != null && cell.column == promotion.from) {
+                    promotion.to
+                } else {
+                    cell.column
+                }
                 values[col] = when {
                     // The «ردیف» column is the row's position in the table by
                     // definition: the printed form numbers its rows 1..N.  The

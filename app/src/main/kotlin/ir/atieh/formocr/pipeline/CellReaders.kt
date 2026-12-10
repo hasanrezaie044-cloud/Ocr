@@ -351,3 +351,75 @@ class DateReader(
         )
     }
 }
+
+/**
+ * Types the columns of a *generic* table — one the eleven-column template of
+ * the work form did not match, because the page had columns cut off or the
+ * rules were too small to resolve.
+ *
+ * A generic table's columns are all [ColumnKind.TEXT], and until now a date
+ * column in such a scan was read as text and exported blank.  The evidence for
+ * re-typing it is not the printed header (which is handwritten here too) but the
+ * cells themselves: a date is the only cell on this form whose ink segments into
+ * ten slots of 4-2-2 and yields a plausible `YYYY/MM/DD` from its digits alone
+ * ([DateSkeleton.outline], which is exactly what [DateReader.looksLikeDate]
+ * tests — `CellReaders` deliberately shares the one bar, so a text cell like
+ * "فولاد" cannot pass).
+ *
+ * Measured on the cropped SnapScanner scan in `samples/`: the template does not
+ * fit (5 columns instead of 11), and one generic column still has **32 of 32**
+ * cells with date geometry.  Without this step those dates are exported blank;
+ * with it they go through the date reader, which is the only reader that can
+ * produce the slashes a date needs.
+ *
+ * The promotion is deliberately conservative and deliberately singular: one
+ * column, at least [MIN_CELLS] cells, at least [MIN_SHARE] of them dated, and the
+ * page must be a generic table (a typed table already knows where its dates are).
+ */
+object ColumnTyper {
+
+    /** A column needs this many cells before a majority means anything. */
+    const val MIN_CELLS = 5
+
+    /** Share of a column's cells that must look like dates. */
+    const val MIN_SHARE = 0.6
+
+    /** The column that was re-typed, and the evidence for it. */
+    data class Promotion(val from: TableColumn, val to: TableColumn, val dated: Int, val cells: Int) {
+        val share: Double get() = if (cells == 0) 0.0 else dated.toDouble() / cells
+
+        fun describeFa(): String =
+            "ستون ${from.labelFa} به تاریخ ارتقا یافت — $dated از $cells سلول ساختار ۴-۲-۲ دارند " +
+                "(${(share * 100).toInt()}٪)"
+    }
+
+    /**
+     * @return the single column to re-type as a date, or null when nothing
+     *   qualifies (the common case for a hand-ruled table with no dates in it)
+     */
+    fun promoteDateColumn(cells: List<CellExtractor.Cell>): Promotion? {
+        if (cells.isEmpty()) return null
+        if (cells.none { it.column.isGeneric }) return null
+        var best: Promotion? = null
+        for ((column, list) in cells.groupBy { it.column }) {
+            if (!column.isGeneric) continue
+            var dated = 0
+            for (c in list) {
+                if (DateSkeleton.outline(c.image)?.let { it.length == 10 && it[4] == '/' && it[7] == '/' } == true) {
+                    dated++
+                }
+            }
+            if (list.size < MIN_CELLS) continue
+            val share = dated.toDouble() / list.size
+            if (share < MIN_SHARE) continue
+            val candidate = Promotion(
+                from = column,
+                to = TableColumn(column.key, column.labelFa + " (تاریخ)", ColumnKind.DATE),
+                dated = dated,
+                cells = list.size
+            )
+            if (best == null || candidate.share > best.share) best = candidate
+        }
+        return best
+    }
+}

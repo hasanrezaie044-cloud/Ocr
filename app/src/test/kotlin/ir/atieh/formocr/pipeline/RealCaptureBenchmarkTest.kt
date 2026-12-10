@@ -104,8 +104,10 @@ class RealCaptureBenchmarkTest {
         val skeletons: Int,
         val cellHeight: Int,
         val elapsedMs: Long,
-        /** Best generic column by date-shaped ink: "c5 38/38", or "—". */
-        val genericBest: String
+        /** The column `ColumnTyper` re-typed, "c3 (تاریخ) 32/32", or "—". */
+        val promoted: String,
+        /** Cells in that column that carry date geometry (0 when none). */
+        val promotedDated: Int
     ) {
         /** Fraction of date cells whose ink segmented into ten date slots. */
         val skeletonRate: Double get() = if (dateCells == 0) 0.0 else skeletons.toDouble() / dateCells
@@ -114,12 +116,12 @@ class RealCaptureBenchmarkTest {
             "$dateCells | $skeletons | ${(skeletonRate * 100).toInt()}% | ${cellHeight}px | " +
             "${elapsedMs}ms | " +
             (if (columns.isEmpty()) "—" else columns.joinToString("،") { it.key }) +
-            " | " + genericBest
+            " | " + promoted
     }
 
     private fun header(): String =
         "| image | page | rows | columns | date cells | skeletons | rate | cell height | time | " +
-            "columns found | best generic date column |\n" +
+            "columns found | generic date column |\n" +
             "|---|---|---|---|---|---|---|---|---|---|---|"
 
     private fun looksLikeDate(cell: Gray): Boolean =
@@ -128,9 +130,17 @@ class RealCaptureBenchmarkTest {
 
     private fun measure(label: String, page: Gray, elapsed: Long): Measurement {
         val grid = runCatching { FormGridDetector().detect(page) }.getOrNull()
-            ?: return Measurement(label, page.w, page.h, 0, emptyList(), -1, 0, 0, 0, elapsed, "—")
+            ?: return Measurement(label, page.w, page.h, 0, emptyList(), -1, 0, 0, 0, elapsed, "—", 0)
         val cells = runCatching { CellExtractor.extract(grid, page) }.getOrDefault(emptyList())
-        val dateCells = cells.filter { it.column.kind == ColumnKind.DATE }
+
+        // The production typing step: on a generic table the date column is
+        // discovered from the cells themselves (ColumnTyper), so the date cells
+        // counted below are the ones the engine would actually read as dates.
+        val promotion = runCatching { ColumnTyper.promoteDateColumn(cells) }.getOrNull()
+        val promotedKeys = promotion?.let { setOf(it.from) } ?: emptySet<TableColumn>()
+        val dateCells = cells.filter {
+            it.column.kind == ColumnKind.DATE || it.column in promotedKeys
+        }
         var ok = 0
         for (c in dateCells) {
             if (looksLikeDate(c.image)) ok++
@@ -138,24 +148,13 @@ class RealCaptureBenchmarkTest {
         val medianH = dateCells.map { it.image.h }.sorted().let {
             if (it.isEmpty()) 0 else it[it.size / 2]
         }
-
-        // A generic table has no typed date column, but the production path
-        // still finds its dates: a text cell that reads empty is re-read by the
-        // date reader when `looksLikeDate` accepts it, and that is *only*
-        // `DateSkeleton.outline`.  So the same model-free signal can be counted
-        // per column here — this is what a cropped scan has to fall back on, and
-        // without it "0 date cells" would read as "no dates were recoverable".
-        val genericBest = if (grid.columns.any { it.isGeneric }) {
-            cells.groupBy { it.column.key }
-                .mapValues { (_, list) -> list.count { looksLikeDate(it.image) } }
-                .maxByOrNull { it.value }
-                ?.let { (key, n) -> "$key ${n}/${cells.count { c -> c.column.key == key }}" }
-                ?: "—"
-        } else "—"
+        val promotedLabel = promotion?.let {
+            "${it.from.key} (تاریخ) ${it.dated}/${it.cells}"
+        } ?: "—"
 
         return Measurement(
             label, page.w, page.h, grid.rows, grid.columns, grid.firstVisibleColumn,
-            dateCells.size, ok, medianH, elapsed, genericBest
+            dateCells.size, ok, medianH, elapsed, promotedLabel, promotion?.dated ?: 0
         )
     }
 
@@ -272,13 +271,14 @@ class RealCaptureBenchmarkTest {
               `c1`, … mean it did not (a page with columns cut off, or an image
               too small for the rules), and the table fell back to the printed
               vertical rules — a generic table with no typed columns.
-            * *best generic date column* — for a generic table, the column with
-              the most cells whose ink segments into the 4-2-2 skeleton
+            * *generic date column* — for a generic table, the column
+              `ColumnTyper` re-typed as a date column, with the evidence: how
+              many of its cells segment into the 4-2-2 skeleton
               (`DateSkeleton.outline`, which is exactly what
-              `CellReaders.looksLikeDate` tests).  This is the production
-              fallback for a cropped page, and it is the number that says
-              whether the dates in such a scan are still *recoverable* even
-              when the template did not fit.
+              `CellReaders.looksLikeDate` tests, and what the engine uses to
+              type the column when the template did not fit).  The date cells and
+              skeletons in that row are counted *after* that promotion, i.e. as
+              the engine will read them.
             """.trimIndent()
         )
 
@@ -304,6 +304,15 @@ class RealCaptureBenchmarkTest {
             assertTrue("${m.label}: a page must be found", m.pageW >= 300 && m.pageH >= 300)
             assertTrue("${m.label}: no grid found", m.rows >= 15)
         }
+
+        // A cropped scan must still yield its dates: the template does not fit,
+        // so the only way there is the promotion, and it has to fire.
+        val cropped = measured.firstOrNull { it.promotedDated > 0 }
+        assertTrue(
+            "a cropped scan must still be typed as having a date column; " +
+                "measured: " + measured.joinToString("; ") { "${it.label}=${it.promoted}" },
+            cropped != null && cropped.promotedDated >= 15
+        )
 
         // The capture: processed, and not worse than the old path.
         assertTrue(
