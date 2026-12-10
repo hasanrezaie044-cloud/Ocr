@@ -7,13 +7,13 @@
 
                         | image | page | rows | columns | date cells | skeletons | rate | cell height | time | columns found | generic date column |
 |---|---|---|---|---|---|---|---|---|---|---|
-            | | اسکن 1 | 1693x2400 | 38 | 11 | 38 | 36 | 94% | 53px | 915ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
-| | اسکن 2 | 1700x2397 | 19 | 11 | 19 | 19 | 100% | 53px | 736ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
-| | اسکن 3 | 1700x2373 | 38 | 11 | 38 | 36 | 94% | 52px | 745ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
-| | اسکن 4 | 1104x2066 | 32 | 5 | 32 | 32 | 100% | 66px | 617ms | c0،c1،c2،c3،c4 | c3 (تاریخ) 32/32
-| | اسکن ۴ (بزرگ‌شده به ۱۷۰۰px) | 1283x2400 | 32 | 7 | 32 | 30 | 93% | 77px | 695ms | c0،c1،c2،c3،c4،c5،c6 | c5 (تاریخ) 30/32
-| | اسکرین‌شات اپ — خط لولهٔ جدید | 1109x2400 | 34 | 5 | 0 | 0 | 0% | 0px | 788ms | highway،hours،km،dest،origin | —
-| | همان تصویر — مسیر قدیمی (۱۷۰۰px) | 1700x3680 | 34 | 8 | 34 | 32 | 94% | 90px | 303ms | c0،c1،c2،c3،c4،c5،c6،c7 | c7 (تاریخ) 32/34
+            | | اسکن 1 | 1693x2400 | 38 | 11 | 38 | 36 | 94% | 53px | 1047ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
+| | اسکن 2 | 1700x2397 | 19 | 11 | 19 | 19 | 100% | 53px | 930ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
+| | اسکن 3 | 1700x2373 | 38 | 11 | 38 | 36 | 94% | 52px | 1042ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
+| | اسکن 4 | 1104x2066 | 32 | 5 | 32 | 32 | 100% | 66px | 788ms | c0،c1،c2،c3،c4 | c3 (تاریخ) 32/32
+| | اسکن ۴ (بزرگ‌شده به ۱۷۰۰px) | 1283x2400 | 32 | 7 | 32 | 30 | 93% | 77px | 818ms | c0،c1،c2،c3،c4،c5،c6 | c5 (تاریخ) 30/32
+| | اسکرین‌شات اپ — خط لولهٔ جدید | 1109x2400 | 34 | 5 | 0 | 0 | 0% | 0px | 858ms | highway،hours،km،dest،origin | —
+| | همان تصویر — مسیر قدیمی (۱۷۰۰px) | 1700x3680 | 34 | 8 | 34 | 32 | 94% | 90px | 245ms | c0،c1،c2،c3،c4،c5،c6،c7 | c7 (تاریخ) 32/34
 
             **What the columns mean**
 
