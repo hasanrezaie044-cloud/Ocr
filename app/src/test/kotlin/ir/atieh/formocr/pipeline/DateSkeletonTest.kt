@@ -279,6 +279,33 @@ class DateSkeletonSlotTest {
         }
     }
 
+    /**
+     * The leftmost stroke of the year, touching the crop edge.
+     *
+     * A cell cut a pixel too tight puts the year's first «۱» or «۴» against the
+     * border.  `stripBorderRules` then deletes it -- which is right for printed
+     * rule residue and wrong for a digit -- and the cell has nine slots instead
+     * of ten, so the reader logs «ساختار ۴-۲-۲ تشخیص نشد» and falls back.  That
+     * is the line the device report repeats.  Padding the crop before stripping
+     * has to recover the slot without moving any other one.
+     */
+    @Test
+    fun `a stroke touching the crop edge does not lose its slot`() {
+        val shifted = Gray.of(150, 44, 245)
+        // fullCell() shifted 12 px left: the first stroke now starts at x = 0.
+        stroke(shifted, 2, rightLeaning = false)
+        glyph(shifted, 18)
+        dot(shifted, 32)
+        glyph(shifted, 46)
+        stroke(shifted, 60, rightLeaning = true)
+        dot(shifted, 74)
+        glyph(shifted, 88)
+        stroke(shifted, 102, rightLeaning = true)
+        dot(shifted, 116)
+        glyph(shifted, 130)
+        assertEquals("1?0?/0?/0?", DateSkeleton.outline(shifted))
+    }
+
     @Test
     fun `a leading separator refuses the cell`() {
         val g = Gray.of(150, 44, 245)

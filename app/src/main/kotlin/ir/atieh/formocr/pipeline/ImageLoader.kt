@@ -41,8 +41,21 @@ import kotlin.math.min
  */
 object ImageLoader {
 
-    /** Working width the pipeline runs at.  Wider improves thin strokes. */
-    const val TARGET_WIDTH = 1700
+    /**
+     * Working width an imported page is decoded at.
+     *
+     * This must be the width the **camera** path uses, because the two entries
+     * feed the same pipeline and the recognisers' thresholds are in pixels.
+     * It used to be 1700 while the camera decoded at 2600: the same photograph
+     * picked from the gallery arrived 35 % smaller, date cells came out
+     * 135x37 px instead of 171x54 px, and the device report measures the result
+     * as 1 recognised date against 29 from the camera.  That was never a model
+     * difference — it was a resize.
+     *
+     * [CaptureBudget] still narrows it per device (heap and source size), so
+     * this is the ceiling, not a promise, exactly as on the capture path.
+     */
+    const val TARGET_WIDTH = ScanPipeline.CAPTURE_WORKING_WIDTH
     /** Refuse to allocate more than this many pixels. */
     private const val MAX_PIXELS = 16_000_000
 
@@ -196,6 +209,9 @@ object ImageLoader {
                             w = (w * scale).toInt().coerceAtLeast(1)
                             h = (h * scale).toInt().coerceAtLeast(1)
                         }
+                        val fitted = fitToHeap(w, h)
+                        w = fitted.first
+                        h = fitted.second
                         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                         // White first: a transparent PDF render would otherwise
                         // read as solid black ink over the whole page.
@@ -222,8 +238,11 @@ object ImageLoader {
                 val page = renderer.openPage(0)
                 try {
                     val aspect = page.height.toDouble() / max(1, page.width)
-                    val w = targetWidth
-                    val h = (w * aspect).toInt().coerceAtLeast(1)
+                    val plannedW = targetWidth
+                    val plannedH = (plannedW * aspect).toInt().coerceAtLeast(1)
+                    val fitted = fitToHeap(plannedW, plannedH)
+                    val w = fitted.first
+                    val h = fitted.second
                     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                     bmp.eraseColor(android.graphics.Color.WHITE)
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -245,7 +264,18 @@ object ImageLoader {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, opts)
         if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
-        val sample = sampleFor(opts.outWidth, opts.outHeight, targetWidth)
+        // Same heap-aware choice the capture path makes, from the same header
+        // size, so an import and a capture of one photograph decode to the same
+        // width on the same phone.
+        val width = CaptureBudget.workingWidth(
+            Runtime.getRuntime().maxMemory(), opts.outWidth, opts.outHeight, targetWidth
+        )
+        AppLog.add(
+            "گالری: " + CaptureBudget.describe(
+                Runtime.getRuntime().maxMemory(), opts.outWidth, opts.outHeight, width
+            )
+        )
+        val sample = sampleFor(opts.outWidth, opts.outHeight, width)
         val bmp = BitmapFactory.decodeFile(
             file.absolutePath,
             BitmapFactory.Options().apply {
@@ -254,7 +284,7 @@ object ImageLoader {
             }
         ) ?: return null
         val rotation = readExifRotationFile(file)
-        return finish(bmp, rotation, targetWidth)
+        return finish(bmp, rotation, width)
     }
 
     private fun sampleFor(w: Int, h: Int, targetWidth: Int): Int {
@@ -265,6 +295,29 @@ object ImageLoader {
             sample *= 2
         }
         return max(1, sample)
+    }
+
+    /**
+     * Shrinks a planned render until its ARGB buffer fits the heap share the
+     * decode path is held to.
+     *
+     * A PDF page is rendered at a size we choose, so unlike a JPEG it has no
+     * source pixels to sample down from — without this, a 2600 px render of an
+     * A4 page is a 38 MB allocation on a device whose whole heap may be 192 MB,
+     * and the app dies on an import that used to work at 1700 px.
+     */
+    private fun fitToHeap(w: Int, h: Int): Pair<Int, Int> {
+        var outW = w
+        var outH = h
+        val budget = Runtime.getRuntime().maxMemory() / CaptureBudget.HEAP_SHARE
+        while (outW > CaptureBudget.MIN_WIDTH &&
+            CaptureBudget.peakBytes(outW, outW, outH) > budget
+        ) {
+            outW = outW * 3 / 4
+            outH = outH * 3 / 4
+        }
+        if (outW != w) AppLog.add("گالری: رندر PDF از ${w}x$h به ${outW}x$outH کوچک شد (بودجهٔ حافظه)")
+        return outW to outH
     }
 
     private fun readExifRotationFile(file: File): Int = try {

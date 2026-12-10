@@ -573,8 +573,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // Honesty line: when the sheet could not be cut out (the whole frame
         // was used as the page), the record says so instead of presenting the
         // result as a cleanly rectified scan.
-        if (doc.geometry.columns.any { it.isGeneric }) {
-            sb.append(" | ⚠ قالب فرم شناسایی نشد؛ مرز و نوع ستون‌ها را بررسی کنید")
+        if (doc.geometry.columns.any { it.isGeneric } || !d.templateMatched) {
+            sb.append(" | ⚠ قالب فرم تطبیق نکرد؛ ستون‌ها اندازه‌گیری‌شده‌اند و «تاریخ/کیلومتر» برچسب نمی‌شوند — همه را بازبینی کنید")
         }
         if (!d.sheetFound) sb.append(" | ⚠ برگه از فریم جدا نشد؛ نتیجه از کل تصویر است")
         if (!d.digitModel) sb.append(" | مدل ارقام بارگذاری نشد: ").append(d.digitError ?: "?")

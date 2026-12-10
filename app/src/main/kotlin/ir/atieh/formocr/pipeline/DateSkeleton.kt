@@ -537,7 +537,21 @@ object DateSkeleton {
         Prepared(g, CellPreparer.stripBorderRules(CellPreparer.inkMap(g), g.w, g.h))
 
     private fun alternatives(cell: Gray): List<Prepared> {
-        val out = ArrayList<Prepared>(5)
+        val out = ArrayList<Prepared>(6)
+        /*
+         * 0. A cell whose ink touches the crop edge.
+         *
+         * [prepare] calls stripBorderRules, which removes ink on the outermost
+         * rows/columns — correct for printed rule residue and catastrophic for
+         * a digit the cell boundary clipped.  On this form the leftmost stroke
+         * of the year sits against the column rule often enough that the
+         * reviewer's report is full of «ساختار ۴-۲-۲ تشخیص نشد» on cells whose
+         * neighbours read fine.  Padding first makes the border blank, so the
+         * stripper has nothing to eat, and the stroke survives as a component.
+         * The pad is proportional: a fixed 4 px is a tenth of a narrow cell.
+         */
+        out.add(prepare(ImageOps.padWhite(cell, maxOf(3, cell.w / 24))))
+
         // 1. Size normalisation: the height at which the constants in this file
         //    were measured on the reference page (54 px cell, ~25 px glyphs).
         //    A very small cell gets a second, larger normalisation as well: at

@@ -158,7 +158,14 @@ class OcrEngine(context: Context) {
         val rowsSeen: Int,
         val millis: Long,
         /** False when no page outline/crop was found and the whole frame was used. */
-        val sheetFound: Boolean = true
+        val sheetFound: Boolean = true,
+        /**
+         * False when the columns are measured strokes of an unmodelled table
+         * rather than the printed form's own rules.  The review screen says so;
+         * a generic table is a reading, not a claim about which column is the
+         * date.
+         */
+        val templateMatched: Boolean = true
     )
 
     /**
@@ -385,8 +392,27 @@ class OcrEngine(context: Context) {
         }
         AppLog.add(
             "جدول: ${grid.rows} ردیف x ${grid.columns.size} ستون، " +
-                "خطوط=${grid.ruleHits}، اعتماد=${"%.2f".format(grid.confidence)}"
+                "خطوط=${grid.ruleHits}، اعتماد=${"%.2f".format(grid.confidence)}" +
+                (if (grid.templateMatched) "، قالب=تطبیق" else "، قالب=تطبیق نکرد (ستون‌ها اندازه‌گیری‌شده)")
         )
+        /*
+         * A measured-but-unmodelled table on a frame whose page was never cut
+         * out is not a table: it is the desk's edges and the page's border, and
+         * the app has already produced 14 invented columns and 287 cells from
+         * exactly that.  Refusing here is recoverable in one tap — the corner
+         * editor re-runs the pipeline with the page marked as cut — and it is
+         * the difference between "the app read a table" and "the app showed me
+         * what it thinks a table is".
+         */
+        val tableSpansFrame = grid.tableLeft <= deskewed.w / 20 &&
+            grid.tableRight >= deskewed.w - deskewed.w / 20
+        if (!grid.templateMatched && !alreadyRectified && sheet == null && tableSpansFrame) {
+            AppLog.add(
+                "جدول رد شد: ستون‌های اندازه‌گیری‌شده که تمام عرض فریمِ بدون برگه را " +
+                    "می‌گیرند (${grid.columns.size} ستون، ${grid.rows} ردیف) — خروجی صادر نشد"
+            )
+            return null
+        }
         // Geometry on its own line: when the grid is wrong, the *shape* of the
         // wrongness (pitch too small, table too narrow, first column wrong)
         // says immediately which stage failed.  Without it a bad result is
@@ -560,7 +586,8 @@ class OcrEngine(context: Context) {
                 columnsSeen = grid.columns.size,
                 rowsSeen = grid.rows,
                 millis = doc.meta.durationMillis,
-                sheetFound = alreadyRectified || sheet != null
+                sheetFound = alreadyRectified || sheet != null,
+                templateMatched = grid.templateMatched
             ),
             page = deskewed
         )

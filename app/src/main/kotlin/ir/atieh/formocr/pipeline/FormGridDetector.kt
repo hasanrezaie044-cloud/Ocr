@@ -91,7 +91,14 @@ class FormGridDetector(
         /** dy/dx of each horizontal rule, so cell warps follow the printed line. */
         val rowSlopes: FloatArray = FloatArray(rowTops.size),
         /** x where [rowTops] were sampled; slopes pivot about this column. */
-        val centreX: Float = tableLeft + (tableRight - tableLeft) / 2f
+        val centreX: Float = tableLeft + (tableRight - tableLeft) / 2f,
+        /**
+         * True when the columns came from the printed template and every
+         * boundary was checked against a real rule.  False means the columns
+         * are *measured* vertical strokes of some table we have no model of:
+         * usable, but not a claim about which column is the date.
+         */
+        val templateMatched: Boolean = true
     ) {
         val rows: Int get() = rowTops.size - 1
     }
@@ -366,6 +373,30 @@ class FormGridDetector(
             AppLog.add("تشخیص جدول: ${vRules.size - 1} ستون — بیش از ۲۰ ستون؛ رد شد")
             return null
         }
+        /*
+         * A table needs *evidence*, not just a couple of long black strokes.
+         *
+         * The old floor was two vertical rules, which a desk edge and a shadow
+         * boundary satisfy.  On the gallery import in the device report that is
+         * exactly what happened: the whole frame went in (page never located),
+         * four rules' worth of furniture was found, and the app cut a 38-row
+         * page of desk into fourteen invented columns and 287 cells.  A CSV
+         * with fourteen confident-looking columns is worse than a refusal.
+         *
+         * Four columns and four rows spanning a quarter of the page is the
+         * smallest thing that is still recognisably a table.  Below that the
+         * detector returns null, and the caller refuses the document instead of
+         * guessing.
+         */
+        val gSpan = (vRules.last() - vRules.first()).toFloat()
+        if (vRules.size < 5 || bodyTops.size < 5 || gSpan < gray.w * 0.25f) {
+            AppLog.add(
+                "تشخیص جدول: شواهد کافی برای جدول ژنریک نبود " +
+                    "(خط عمودی=${vRules.size}، خط افقی=${bodyTops.size + 1}، " +
+                    "پهنا=${gSpan.toInt()} از ${gray.w})"
+            )
+            return null
+        }
         AppLog.add(
             "تشخیص جدول: قالب تطبیق نکرد؛ استفاده از ${vRules.size - 1} ستون ژنریک " +
                 "(خطوط عمودی اندازه‌گیری‌شده)"
@@ -395,7 +426,8 @@ class FormGridDetector(
             pitch = pitch,
             ruleHits = best?.hits ?: 0,
             firstVisibleColumn = 0,
-            confidence = confidence
+            confidence = confidence,
+            templateMatched = false
         )
     }
 

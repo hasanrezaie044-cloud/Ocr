@@ -57,10 +57,14 @@ object PageLocator {
      *
      * @param gray the upright capture
      * @param hint a quad measured on the preview, in [gray]'s coordinates
-     * @param allowExtent whether the extent fallback may run.  Gallery scans
-     *   must pass false: a scan has paper all round, its "bright blob" is the
-     *   whole page plus its own background, and cropping to it is at best a
-     *   no-op and at worst a crop of the printed frame.
+     * @param allowExtent whether the extent fallback may run.  Both entries
+     *   pass true: a photo of a sheet on a desk picked from the gallery is the
+     *   same photograph the camera would have taken, and refusing to crop it
+     *   sent the desk, the shadow and the page to the grid detector as one
+     *   image — the reported "14 columns, 0 matched rules, 287 cells" import.
+     *   The fallback is still allowed to *refuse* (it does when the bright blob
+     *   is the whole frame, fills less than 45 % of its own box, or has no
+     *   brightness step), so a flat scan is still not cropped to itself.
      */
     fun locate(
         gray: Gray,

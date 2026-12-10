@@ -76,7 +76,16 @@ fun FormOcrNavHost(
         // Navigate only when the scan was actually accepted.  Navigating
         // regardless is how a refused request turned into an empty review page
         // (and, from the user's side, into "the app is stuck").
-        if (vm.beginScan(gray, label, hint = hint, allowExtent = fromCamera)) {
+        //
+        // The extent fallback is allowed for *both* entries now.  It used to be
+        // camera-only, on the theory that a gallery pick has paper all round —
+        // but a photo of a sheet on a desk picked from the gallery is pixel-wise
+        // the same photograph the camera would have taken, and refusing to crop
+        // it sent the desk, the shadow and the page to the grid detector as one
+        // image.  That is the reported failure: 14 invented columns, 287 cells,
+        // one date.  The crop is not trusted blindly any more — ScanPipeline
+        // validates it against the table inside it before use.
+        if (vm.beginScan(gray, label, hint = hint, allowExtent = true)) {
             nav.navigate(Routes.SCAN_REVIEW)
         }
     }
