@@ -1,5 +1,6 @@
 package ir.atieh.formocr.pipeline
 
+import java.io.File
 import java.io.InputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
