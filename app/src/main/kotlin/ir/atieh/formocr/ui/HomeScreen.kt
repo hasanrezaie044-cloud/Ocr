@@ -115,15 +115,30 @@ fun HomeScreen(
     var results by remember { mutableStateOf<List<Record>?>(null) }
     var confirmDelete by remember { mutableStateOf<Record?>(null) }
     val scope = rememberCoroutineScope()
+    // The bottom bar used to be decoration: "آخرین اسکن‌ها" reset the search box
+    // and left the user on the same screen, which is why the tab looked empty.
+    // The selection is real now, and each tab renders its own content.
+    var tab by remember { mutableStateOf(0) }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Column {
-                        Text("فرم‌خوان آتیه", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "سلام، خوش آمدید • آماده برای اسکن فرم جدید",
+                            when (tab) {
+                                1 -> "آخرین اسکن‌ها"
+                                2 -> "اعلان‌ها"
+                                else -> "فرم‌خوان آتیه"
+                            },
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Text(
+                            when (tab) {
+                                1 -> "${PersianText.toPersianDigits(records.size.toString())} فرم ذخیره‌شده"
+                                2 -> "هشدارها و وضعیت پردازش"
+                                else -> "سلام، خوش آمدید • آماده برای اسکن فرم جدید"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -138,87 +153,40 @@ fun HomeScreen(
         },
         bottomBar = {
             AppBottomBar(
-                onHome = {},
-                onRecent = { scope.launch { results = null; query = "" } },
-                onAccount = onSettings
+                selected = tab,
+                onSelect = { i ->
+                    if (i == 3) onSettings() else tab = i
+                }
             )
         }
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
-            HeroScanCard(onCamera = onCamera, onImport = onImport)
-
-            // Scan session banner.  The scanner can hold several accepted pages
-            // before they are filed; without this the pages would be invisible
-            // until the user found the PDF button somewhere else.
-            if (sessionCount > 0) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "${ir.atieh.formocr.pipeline.PersianText.toPersianDigits(sessionCount.toString())} صفحهٔ اسکن‌شده آمادهٔ PDF است",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = onSessionShare) { Text("PDF") }
-                    TextButton(onClick = onSessionClear) { Text("پاک کردن") }
-                }
-            }
-
-            OutlinedTextField(
-                value = query,
-                onValueChange = { q ->
-                    query = q
-                    scope.launch { results = if (q.isBlank()) null else onSearch(q) }
-                },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                label = { Text("جست‌وجو در مقصد، مبداء، ماه، شماره صفحه") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp)
-            )
-
-            if (progress != null && !progress.finished) {
-                ProcessingBanner(progress)
-            }
-            if (progress?.error != null) {
-                ErrorBanner(progress.error!!) { onDismissProgress() }
-            }
-
-            val list = results ?: records
-            if (results == null && records.isNotEmpty()) {
-                Text(
-                    "اسکن‌های اخیر",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 2.dp)
+            when (tab) {
+                1 -> RecentScansTab(records = results ?: records, onOpen = onOpen)
+                2 -> NotificationsTab(
+                    progress = progress,
+                    sessionCount = sessionCount,
+                    onDismiss = onDismissProgress,
+                    onOpenLast = { records.firstOrNull()?.let { onOpen(it.id) } }
                 )
-            }
-            if (list.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        "هنوز فرمی اسکن نشده است.\nبرای شروع یک عکس بگیرید یا از گالری انتخاب کنید.",
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(list, key = { it.id }) { rec ->
-                        RecordCard(
-                            rec = rec,
-                            onClick = { onOpen(rec.id) },
-                            onDelete = { confirmDelete = rec }
-                        )
-                    }
-                }
+                else -> HomeTab(
+                    records = records,
+                    results = results,
+                    query = query,
+                    onQuery = { q ->
+                        query = q
+                        scope.launch { results = if (q.isBlank()) null else onSearch(q) }
+                    },
+                    progress = progress,
+                    sessionCount = sessionCount,
+                    onCamera = onCamera,
+                    onImport = onImport,
+                    onOpen = onOpen,
+                    onDelete = { confirmDelete = it },
+                    onDismissProgress = onDismissProgress,
+                    onSessionShare = onSessionShare,
+                    onSessionClear = onSessionClear
+                )
             }
         }
     }
@@ -241,6 +209,210 @@ fun HomeScreen(
                 TextButton(onClick = { confirmDelete = null }) { Text("انصراف") }
             }
         )
+    }
+}
+
+/**
+ * Tab 0: the scan-first home screen.
+ *
+ * Kept as a separate composable so the tab switch above stays readable; the
+ * content is the one that was here before.
+ */
+@Composable
+private fun HomeTab(
+    records: List<Record>,
+    results: List<Record>?,
+    query: String,
+    onQuery: (String) -> Unit,
+    progress: AppViewModel.Progress?,
+    sessionCount: Int,
+    onCamera: () -> Unit,
+    onImport: () -> Unit,
+    onOpen: (Long) -> Unit,
+    onDelete: (Record) -> Unit,
+    onDismissProgress: () -> Unit,
+    onSessionShare: () -> Unit,
+    onSessionClear: () -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        HeroScanCard(onCamera = onCamera, onImport = onImport)
+
+        // Scan session banner.  The scanner can hold several accepted pages
+        // before they are filed; without this the pages would be invisible
+        // until the user found the PDF button somewhere else.
+        if (sessionCount > 0) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "${PersianText.toPersianDigits(sessionCount.toString())} صفحهٔ اسکن‌شده آمادهٔ PDF است",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onSessionShare) { Text("PDF") }
+                TextButton(onClick = onSessionClear) { Text("پاک کردن") }
+            }
+        }
+
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQuery,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            label = { Text("جست‌وجو در مقصد، مبدأ، ماه، شماره صفحه") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp)
+        )
+
+        if (progress != null && !progress.finished) {
+            ProcessingBanner(progress)
+        }
+        if (progress?.error != null) {
+            ErrorBanner(progress.error!!) { onDismissProgress() }
+        }
+
+        val list = results ?: records
+        if (results == null && records.isNotEmpty()) {
+            Text(
+                "اسکن‌های اخیر",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 2.dp)
+            )
+        }
+        RecordList(list = list, onOpen = onOpen, onDelete = onDelete, emptyHint = null)
+    }
+}
+
+/**
+ * Tab 1: the last scans, on their own screen.
+ *
+ * The device report says "in the last-scan tab there is nothing", and it was
+ * right: the tab did not render anything. This is that tab — the same records
+ * the home screen lists, with the count in the title bar and an empty state that
+ * explains what to do rather than a blank page.
+ */
+@Composable
+private fun RecentScansTab(records: List<Record>, onOpen: (Long) -> Unit) {
+    if (records.isEmpty()) {
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    Icons.Default.History,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(48.dp)
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "هنوز اسکنی ذخیره نشده است",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "هر فرمی که تأیید کنید اینجا با تاریخ، تعداد ردیف و تعداد تاریخ‌های خوانده‌شده فهرست می‌شود.",
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        return
+    }
+    LazyColumn(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(records, key = { it.id }) { rec ->
+            RecordCard(rec = rec, onClick = { onOpen(rec.id) }, onDelete = {})
+        }
+    }
+}
+
+/** Tab 2: what the app wants to tell the operator, in one place. */
+@Composable
+private fun NotificationsTab(
+    progress: AppViewModel.Progress?,
+    sessionCount: Int,
+    onDismiss: () -> Unit,
+    onOpenLast: () -> Unit
+) {
+    val items = ArrayList<Pair<String, String>>(3)
+    if (progress?.error != null) items.add("خطای آخرین پردازش" to progress.error!!)
+    if (progress != null && !progress.finished) items.add("در حال پردازش" to progress.stage)
+    if (sessionCount > 0) {
+        items.add(
+            "صفحه‌های تأییدشده" to
+                "${PersianText.toPersianDigits(sessionCount.toString())} صفحه در نشست جاری آمادهٔ PDF است."
+        )
+    }
+    if (items.isEmpty()) {
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Text(
+                "اعلانی نیست.\nخطاها و وضعیت پردازش اینجا نشان داده می‌شوند.",
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        for ((title, body) in items) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+                    .padding(14.dp)
+            ) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(4.dp))
+                Text(body, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        if (progress?.error != null) {
+            TextButton(onClick = onDismiss) { Text("پاک کردن اعلان") }
+        }
+        TextButton(onClick = onOpenLast) { Text("باز کردن آخرین اسکن") }
+    }
+}
+
+/**
+ * The list of records, shared by the home and recent tabs.
+ *
+ * @param emptyHint null hides the empty state entirely (the home tab has the
+ *   hero card above it and does not need a second "nothing here" message)
+ */
+@Composable
+private fun RecordList(
+    list: List<Record>,
+    onOpen: (Long) -> Unit,
+    onDelete: (Record) -> Unit,
+    emptyHint: String?
+) {
+    if (list.isEmpty()) {
+        if (emptyHint == null) return
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                emptyHint,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+    LazyColumn(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(list, key = { it.id }) { rec ->
+            RecordCard(rec = rec, onClick = { onOpen(rec.id) }, onDelete = { onDelete(rec) })
+        }
     }
 }
 
@@ -451,18 +623,16 @@ private fun fmt(millis: Long): String =
  */
 @Composable
 private fun AppBottomBar(
-    onHome: () -> Unit,
-    onRecent: () -> Unit,
-    onAccount: () -> Unit
+    selected: Int,
+    onSelect: (Int) -> Unit
 ) {
-    var selected by remember { mutableStateOf(0) }
     NavigationBar(
         containerColor = MaterialTheme.colorScheme.surface,
         tonalElevation = 8.dp
     ) {
         NavigationBarItem(
             selected = selected == 0,
-            onClick = { selected = 0; onHome() },
+            onClick = { onSelect(0) },
             icon = { Icon(Icons.Default.Home, contentDescription = "خانه") },
             label = { Text("خانه") },
             colors = NavigationBarItemDefaults.colors(
@@ -473,7 +643,7 @@ private fun AppBottomBar(
         )
         NavigationBarItem(
             selected = selected == 1,
-            onClick = { selected = 1; onRecent() },
+            onClick = { onSelect(1) },
             icon = { Icon(Icons.Default.History, contentDescription = "آخرین اسکن‌ها") },
             label = { Text("آخرین اسکن‌ها") },
             colors = NavigationBarItemDefaults.colors(
@@ -484,7 +654,7 @@ private fun AppBottomBar(
         )
         NavigationBarItem(
             selected = selected == 2,
-            onClick = { selected = 2 },
+            onClick = { onSelect(2) },
             icon = { Icon(Icons.Default.Notifications, contentDescription = "اعلان‌ها") },
             label = { Text("اعلان‌ها") },
             colors = NavigationBarItemDefaults.colors(
@@ -494,8 +664,8 @@ private fun AppBottomBar(
             )
         )
         NavigationBarItem(
-            selected = selected == 3,
-            onClick = { selected = 3; onAccount() },
+            selected = false,
+            onClick = { onSelect(3) },
             icon = { Icon(Icons.Default.AccountCircle, contentDescription = "حساب کاربری") },
             label = { Text("حساب کاربری") },
             colors = NavigationBarItemDefaults.colors(

@@ -68,8 +68,12 @@ fun FormOcrNavHost(
      * into "the app showed me the page it found, and I fixed it".
      */
     fun start(gray: ir.atieh.formocr.pipeline.Gray, label: String, hint: ir.atieh.formocr.pipeline.DocumentDetector.Quad?, fromCamera: Boolean) {
-        vm.beginScan(gray, label, hint = hint, allowExtent = fromCamera)
-        nav.navigate(Routes.SCAN_REVIEW)
+        // Navigate only when the scan was actually accepted.  Navigating
+        // regardless is how a refused request turned into an empty review page
+        // (and, from the user's side, into "the app is stuck").
+        if (vm.beginScan(gray, label, hint = hint, allowExtent = fromCamera)) {
+            nav.navigate(Routes.SCAN_REVIEW)
+        }
     }
 
     NavHost(navController = nav, startDestination = Routes.HOME) {

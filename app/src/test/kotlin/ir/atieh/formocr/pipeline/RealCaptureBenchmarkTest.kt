@@ -222,13 +222,14 @@ class RealCaptureBenchmarkTest {
         }
 
         // ---- the same scan at the sizes the device actually produced -------
-        // The 1.5.1 device report read 30 of 38 dates from 170x54 px cells, 1 of
-        // 38 from 100x31 px cells and 0 of 38 from 148x46 px cells.  Resizing the
-        // reference scan to those widths reproduces the same cell sizes on the
-        // JVM, so the reader's behaviour at the cliff can be measured instead of
-        // guessed at.
+        // The device reports read 30 of 38 dates from 170x54 px cells, 1 of 38
+        // from 100x31, 0 of 38 from 148x46, and 0 of 38 from a 772x1081 gallery
+        // pick whose cells were 79x25.  Resizing the reference scan to those
+        // widths reproduces the same cell sizes on the JVM, so the reader's
+        // behaviour at the cliff can be measured instead of guessed at.  The
+        // 772 px row is the case the pipeline now enlarges before reading.
         scans.firstOrNull()?.let { (_, page) ->
-            for (w in intArrayOf(1480, 1280, 1088)) {
+            for (w in intArrayOf(1480, 1280, 1088, 772)) {
                 val smaller = ImageOps.resizeToWidth(page, w)
                 val t0 = System.currentTimeMillis()
                 val run = ScanPipeline.run(smaller, allowExtent = false)

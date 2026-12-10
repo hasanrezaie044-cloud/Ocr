@@ -149,10 +149,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val scanBusy = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    fun beginScan(gray: Gray, label: String, hint: DocumentDetector.Quad? = null, allowExtent: Boolean = true) {
+    fun beginScan(gray: Gray, label: String, hint: DocumentDetector.Quad? = null, allowExtent: Boolean = true): Boolean {
         if (!scanBusy.compareAndSet(false, true)) {
+            // Refusing silently is what made this look like a dead button: the
+            // caller used to navigate to the review screen anyway and the user
+            // saw an empty page with no explanation.  The caller is told so it
+            // can say why, and stay where it is.
             ir.atieh.formocr.pipeline.AppLog.add("اسکن: یک اسکن در جریان است؛ درخواست تکراری نادیده گرفته شد")
-            return
+            reportError("پردازش صفحهٔ قبلی هنوز تمام نشده است؛ چند لحظه صبر کنید و دوباره تلاش کنید.")
+            return false
         }
         pendingLabel = label
         pendingAllowExtent = allowExtent
@@ -179,6 +184,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 scanBusy.set(false)
             }
         }
+        return true
     }
 
     /** Re-run the pipeline using corners the user pulled by hand. */

@@ -767,7 +767,9 @@ fun CameraScreen(
                                         // for 1.5.1 shows the app stalling after
                                         // a camera scan until the cache was
                                         // cleared).
+                                        captureStage = "رمزگشایی عکس…"
                                         val gray = jpegToGray(bytes, rotation)
+                                        captureStage = "آماده‌سازی صفحه…"
                                         AppLog.add(
                                             "عکس: موفق در ${AppLog.since(started)} — " +
                                                 "خام=$rawWH چرخش=${rotation}° " +
@@ -887,13 +889,26 @@ private fun jpegToGray(bytes: ByteArray, rotation: Int): Gray {
     val srcW = bounds.outWidth
     val srcH = bounds.outHeight
     if (srcW <= 0 || srcH <= 0) throw IllegalStateException("ابعاد تصویر دوربین خوانده نشد")
-    val width = CaptureBudget.workingWidth(maxHeap, srcW, srcH)
+    var width = CaptureBudget.workingWidth(maxHeap, srcW, srcH)
     AppLog.add(CaptureBudget.describe(maxHeap, srcW, srcH, width))
-    val bitmap = decodeAtWidth(bytes, width, srcW, srcH)
-    try {
-        return bitmapToGrayRotated(bitmap, rotation)
-    } finally {
-        if (!bitmap.isRecycled) bitmap.recycle()
+    // The budget is an estimate.  If the real allocation still fails, halve the
+    // width and try once more instead of taking the app down with it: a slightly
+    // coarser page is a page, an OutOfMemoryError in the capture path is the
+    // "it froze and I had to clear the cache" report.
+    while (true) {
+        try {
+            val bitmap = decodeAtWidth(bytes, width, srcW, srcH)
+            try {
+                return bitmapToGrayRotated(bitmap, rotation)
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
+        } catch (o: OutOfMemoryError) {
+            if (width <= CaptureBudget.MIN_WIDTH) throw o
+            val next = (width / 2).coerceAtLeast(CaptureBudget.MIN_WIDTH)
+            AppLog.add("عکس: حافظه برای عرض ${width}px کافی نبود؛ تلاش دوباره با ${next}px")
+            width = next
+        }
     }
 }
 

@@ -63,6 +63,15 @@ object ScanPipeline {
      */
     const val CAPTURE_WORKING_WIDTH = 2600
 
+    /**
+     * Largest enlargement applied to a small page that had no detected quad.
+     *
+     * 2.5x takes the 772x1081 gallery pick in the 1.5.2 report (79x25 px date
+     * cells) to 1930x2702 (197x62 px cells), which is inside the band the date
+     * reader is measured on.  Beyond 2.5 the interpolation is all guesswork.
+     */
+    private const val ENLARGE_MAX = 2.5
+
     /** Below this a page is not worth enlarging; the capture simply is small. */
     const val MIN_LONG_EDGE = 1500
 
@@ -182,7 +191,30 @@ object ScanPipeline {
                     " -> ${rectified.w}x${rectified.h}px"
             )
         } else {
-            rectified = downscaleTo(source, requestedLongEdge)
+            // No quad: the whole frame is the page -- but if the frame is
+            // *small*, leaving it small is what makes this case unreadable.
+            // The 1.5.2 device report has a 772x1081 gallery pick in it, and
+            // every date cell in it was 79x25 px: the reader needs ~150x46 to
+            // have a chance at all.  Enlarging adds no information, but the
+            // recognisers' thresholds are in pixels, so a page this small has to
+            // be brought up to the working size the rest of the pipeline assumes.
+            val cur = max(source.w, source.h)
+            rectified = if (cur < MIN_LONG_EDGE) {
+                val target = min(
+                    TARGET_LONG_EDGE,
+                    max(MIN_LONG_EDGE, (cur * ENLARGE_MAX).roundToInt())
+                )
+                notes.add("تصویر کوچک بود (${source.w}x${source.h}) و برای خواندن بزرگ‌تر شد")
+                AppLog.add("اسکن: تصویر کوچک ${source.w}x${source.h} -> بزرگ‌نمایی تا ${target}px")
+                val f = target.toDouble() / cur
+                ImageOps.scaleTo(
+                    source,
+                    (source.w * f).roundToInt().coerceAtLeast(1),
+                    (source.h * f).roundToInt().coerceAtLeast(1)
+                )
+            } else {
+                downscaleTo(source, requestedLongEdge)
+            }
             notes.add("کادر برگه پیدا نشد؛ تمام تصویر پردازش شد")
         }
         if (rectified.w < 300 || rectified.h < 300) {

@@ -3,4 +3,10 @@
     <!-- Exports are written here so they can be shared with other apps through
          a content:// Uri without granting storage permission. -->
     <cache-path name="exports" path="exports/" />
+    <!-- Buttons that hand a file to another app ("اشتراک" of a scan PDF) write
+         into cache/scans.  Without this entry FileProvider.getUriForFile throws
+         "Failed to find configured root that contains .../cache/scans/scan_*.pdf"
+         and the share sheet never opens -- which is exactly what the 1.5.2
+         device report shows, three times, for three scans that were read fine. -->
+    <cache-path name="scans" path="scans/" />
 </paths>
