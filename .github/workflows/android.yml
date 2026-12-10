@@ -305,10 +305,14 @@ jobs:
             SIGNER_LINE="signed with the standard Android debug key (no release"
             SIGNER_LINE="$SIGNER_LINE keystore configured yet)"
           fi
+          VN=$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VC=$(grep -oE 'versionCode = [0-9]+' app/build.gradle.kts | head -1 | grep -oE '[0-9]+')
           {
             echo "## Installable APK"
             echo
             echo "**$RP - $((SIZE / 1048576)) MB** - release build (arm64), $SIGNER_LINE."
+            echo
+            echo "Version $VN (versionCode $VC)."
             echo
             echo "    adb install -r $RP"
             echo
