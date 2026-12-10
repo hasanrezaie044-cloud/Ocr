@@ -381,8 +381,40 @@ class ScanPipelineTest {
         val scan = ScannerScenes.scanLike()
         val result = ScanPipeline.run(scan, allowExtent = false)
         assertNull("nothing may be warped on a scan", result.quad)
-        assertEquals(scan.w, result.rectified.w)
-        assertEquals(scan.h, result.rectified.h)
+        // A scan is never cropped.  It may be *enlarged* when it is smaller than
+        // the working size the recognisers assume -- the 772x1081 gallery pick in
+        // the 1.5.2 device report produced 79x25 px date cells, and every date in
+        // it was lost.  The aspect ratio is what must be preserved exactly.
+        if (maxOf(scan.w, scan.h) >= ScanPipeline.MIN_LONG_EDGE) {
+            assertEquals(scan.w, result.rectified.w)
+            assertEquals(scan.h, result.rectified.h)
+        } else {
+            val before = scan.w.toDouble() / scan.h
+            val after = result.rectified.w.toDouble() / result.rectified.h
+            assertTrue("a small page must be enlarged, not kept: ${result.rectified.w}x${result.rectified.h}",
+                maxOf(result.rectified.w, result.rectified.h) > maxOf(scan.w, scan.h))
+            assertTrue("the enlargement must preserve the aspect ratio ($before vs $after)",
+                kotlin.math.abs(before - after) < 0.02)
+            assertTrue("the enlargement must stay inside the working size",
+                maxOf(result.rectified.w, result.rectified.h) <= ScanPipeline.TARGET_LONG_EDGE + 8)
+        }
+    }
+
+    @Test
+    fun `a small page with no detected quad is enlarged to a readable size`() {
+        // 400x560 is a thumbnail; the reader's thresholds are in pixels, so the
+        // pipeline has to bring it up rather than hand a 400 px page to a
+        // recogniser that expects 2400.
+        val small = Gray.of(400, 560, 210)
+        val result = ScanPipeline.run(small, allowExtent = false)
+        assertTrue(
+            "a 400 px page must be enlarged before OCR, got ${result.rectified.w}x${result.rectified.h}",
+            maxOf(result.rectified.w, result.rectified.h) >= ScanPipeline.MIN_LONG_EDGE
+        )
+        assertTrue(
+            "and never beyond the working size, got ${maxOf(result.rectified.w, result.rectified.h)}",
+            maxOf(result.rectified.w, result.rectified.h) <= ScanPipeline.TARGET_LONG_EDGE + 8
+        )
     }
 
     @Test
