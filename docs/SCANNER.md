@@ -214,12 +214,27 @@ Three things come out of this table.
    1104 px, 7 at 1700 px — `c0`, `c1`, … instead of `date`, `origin`, …). This
    is by design and it is not a silent failure: the review screen shows generic
    columns, and the confidence of such a grid is capped below 0.5.
-3. **The dates in that cropped scan are still recoverable, and the benchmark
-   measures it**: in the generic table, column `c3` has **32 of 32** cells whose
-   ink segments into a 4-2-2 date skeleton (`DateSkeleton.outline`), which is
-   exactly the test `CellReaders.looksLikeDate` applies when a generic cell's
-   text read comes back empty. So a cropped page loses the *typed* column, not
-   necessarily the values.
+3. **The dates in that cropped scan are still recovered** — and this was a fix,
+   not just a measurement. `ColumnTyper` (`CellReaders.kt`) types the column from
+   the cells instead of the header: in the generic table of the cropped scan,
+   column `c3` has **32 of 32** cells whose ink segments into a 4-2-2 date
+   skeleton (`DateSkeleton.outline`, the same bar as
+   `CellReaders.looksLikeDate`), so the column is promoted to a date column, read
+   by the date reader, and logged as
+   `ستون ستون ۴ به تاریخ ارتقا یافت — ۳۲ از ۳۲ سلول …`. Before it, those dates
+   were exported blank: the text reader cannot produce the slashes a date needs.
+   The benchmark counts date cells *after* the promotion, i.e. as the engine
+   reads them: 32 cells, 32 skeletons, 100 %.
+
+The screenshot row is the honest weak spot of the table, and it is worth naming:
+the new path exposes 5 *typed* columns and reads no dates from it, while the old
+path exposed 8 generic columns and found date-shaped ink in one. The two are not
+comparable — the screenshot holds a landscape table turned ninety degrees, and
+the 2400 px long-edge target, which is exactly right for a portrait capture of
+this form, leaves only 1109 px across such a table. A rotated page is handled
+before the grid by the 0/90/180/270 search in `OcrEngine`, which this benchmark
+does not run (it has no models), so the row is a stress test on the geometry
+stage only.
 
 The one non-scan capture in the tree (`samples/۲۰۲۶۱۱۱۲_۲۳۳۵۴۷.jpg`) is a phone
 screenshot taken mid-scan: a status bar, a progress bar, and the page turned
