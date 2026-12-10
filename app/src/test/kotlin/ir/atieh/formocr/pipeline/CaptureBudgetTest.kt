@@ -26,7 +26,7 @@ class ImageOpsRotationTest {
      * Source pixels carry their own index, so the destination tells us exactly
      * which source pixel the mapping picked.
      */
-    private fun source(): IntArray = IntArray(w * h) { i -> 0xFF000000.toInt() or (i * 16) }
+    private fun source(): IntArray = IntArray(w * h) { i -> 0xFF000000.toInt() or (i * 16 shl 16) }
 
     private fun srcX(i: Int) = i % w
     private fun srcY(i: Int) = i / w
@@ -104,7 +104,8 @@ class ImageOpsRotationTest {
             assertEquals(size[1], gray.h)
             for (dy in 0 until size[1]) for (dx in 0 until size[0]) {
                 val src = ImageOps.rotatedIndex(dx, dy, size[0], size[1], r)
-                val expected = ((src * 16) * 299 / 1000)  // luma of a pure-red ramp
+                // the red channel carries `src * 16`; luma of a pure red ramp
+                val expected = ((src * 16) * 299 / 1000)
                 assertEquals(
                     "rotation $r at $dx,$dy",
                     expected.toByte(), gray.data[dy * size[0] + dx]

@@ -86,6 +86,14 @@ object DateSkeleton {
      *  is the right scale and 0.9 restores the edge without ringing. */
     private const val UNSHARP_AMOUNT = 0.9
 
+    /**
+     * How many independent preparations must agree before a retry is believed.
+     *
+     * Two: one is what a threshold can slip past, three cannot be produced on a
+     * cell whose ink does not actually form this layout.
+     */
+    private const val CONSENSUS = 2
+
     private const val DOT_FRAC = 0.42f
 
     /**
@@ -232,10 +240,9 @@ object DateSkeleton {
      *         guess.
      */
     fun decode(cell: Gray, recognizer: DigitRecognizer?, singleChar: TextEngine?): Outcome? {
-        for (prep in preparations(cell)) {
-            decodePrepared(prep, recognizer, singleChar)?.let { return it }
-        }
-        return null
+        decodePrepared(primaryPrep(cell), recognizer, singleChar)?.let { return it }
+        val agreed = consensus(cell) ?: return null
+        return decodePrepared(agreed, recognizer, singleChar)
     }
 
     /**
@@ -428,7 +435,37 @@ object DateSkeleton {
      * without a model.
      */
     fun outline(cell: Gray): String? {
-        for (prep in preparations(cell)) outlinePrepared(prep)?.let { return it }
+        outlinePrepared(primaryPrep(cell))?.let { return it }
+        return consensus(cell)?.let { outlinePrepared(it) }
+    }
+
+    /**
+     * The alternative preparation whose slot layout is **confirmed by at least
+     * one other alternative**, or null.
+     *
+     * Requiring two independent preparations to agree is what keeps the retry
+     * from being a way to read anything.  The cell this reader must refuse is
+     * the one with a pen tick or a rule fragment in it: a single re-preparation
+     * can easily make one such mark fall below a threshold, and accepting it
+     * would shift every glyph one slot to the right and produce a plausible,
+     * wrong date.  Two different normalisations (a scale change and a
+     * sharpening, say) both silently deleting the same mark is a much weaker
+     * coincidence than one — and a genuinely unreadable cell fails every
+     * preparation for the same reason, in the same way.
+     */
+    private fun consensus(cell: Gray): Prepared? {
+        val alts = alternatives(cell)
+        if (alts.isEmpty()) return null
+        val outlines = ArrayList<Pair<Prepared, String>>(alts.size)
+        for (p in alts) {
+            val o = outlinePrepared(p) ?: continue
+            outlines.add(p to o)
+        }
+        if (outlines.size < CONSENSUS) return null
+        val counts = outlines.groupingBy { it.second }.eachCount()
+        for ((p, o) in outlines) {
+            if ((counts[o] ?: 0) >= CONSENSUS) return p
+        }
         return null
     }
 
@@ -484,11 +521,13 @@ object DateSkeleton {
      * already segments is never affected, and no cell can be read from a
      * preparation that the original would have refused on geometry grounds.
      */
-    private fun preparations(cell: Gray): List<Prepared> {
-        val out = ArrayList<Prepared>(6)
-        fun prepare(g: Gray): Prepared =
-            Prepared(g, CellPreparer.stripBorderRules(CellPreparer.inkMap(g), g.w, g.h))
-        out.add(prepare(cell))
+    private fun primaryPrep(cell: Gray): Prepared = prepare(cell)
+
+    private fun prepare(g: Gray): Prepared =
+        Prepared(g, CellPreparer.stripBorderRules(CellPreparer.inkMap(g), g.w, g.h))
+
+    private fun alternatives(cell: Gray): List<Prepared> {
+        val out = ArrayList<Prepared>(5)
         // 1. Size normalisation: the height at which the constants in this file
         //    were measured on the reference page (54 px cell, ~25 px glyphs).
         if (cell.h < NORMAL_HEIGHT) out.add(prepare(ImageOps.scaleToHeight(cell, NORMAL_HEIGHT)))
