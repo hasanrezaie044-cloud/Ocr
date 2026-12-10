@@ -84,8 +84,8 @@ class CaptureGeometryTest {
     fun theEventLogLineCarriesBothAspectRatios() {
         val line = CaptureGeometry.describe(frameW, frameH, captureW, captureH)
         assertNotNull(line)
-        kotlin.test.assertTrue(line.contains("1088"))
-        kotlin.test.assertTrue(line.contains("4080"))
+        org.junit.Assert.assertTrue(line.contains("1088"))
+        org.junit.Assert.assertTrue(line.contains("4080"))
         assert(abs(1.0 - (captureW.toDouble() / captureH)) > 0.01)
     }
 }
