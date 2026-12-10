@@ -441,7 +441,13 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
                     withContext(Dispatchers.IO) { ModelStore.update(modelsDir, outcome.state) }
                     _registry.value = outcome.state
                     AppLog.add("مدل: ${outcome.card.id} به‌عنوان مدل فعال انتخاب شد")
-                    _message.value = "مدل «${outcome.card.name}» فعال شد."
+                    // A promotion that only takes effect after a restart is a
+                    // promotion the user cannot see working.
+                    val active = withContext(Dispatchers.IO) {
+                        runCatching { appCtx.engine().reloadTextReader() }
+                            .getOrElse { "?" }
+                    }
+                    _message.value = "مدل «${outcome.card.name}» فعال شد. خواننده: $active"
                 }
             }
             is PromotionOutcome.Blocked -> {
@@ -457,7 +463,11 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
                     withContext(Dispatchers.IO) { ModelStore.update(modelsDir, outcome.state) }
                     _registry.value = outcome.state
                     AppLog.add("مدل: بازگشت به ${outcome.card.id} (${category.key})")
-                    _message.value = "به نسخهٔ قبلی «${outcome.card.name}» برگشتیم."
+                    val active = withContext(Dispatchers.IO) {
+                        runCatching { appCtx.engine().reloadTextReader() }
+                            .getOrElse { "?" }
+                    }
+                    _message.value = "به نسخهٔ قبلی «${outcome.card.name}» برگشتیم. خواننده: $active"
                 }
             }
             is RollbackOutcome.Nothing -> _message.value = outcome.messageFa

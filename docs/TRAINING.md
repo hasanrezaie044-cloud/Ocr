@@ -189,7 +189,12 @@ Wiring: `OcrEngine` opens the promoted `text` model at startup
 (`TrialTextReader`) and uses it **instead of** PaddleOCR — not next to it, since
 two recognition graphs resident at once is ~10 MB and twice the tuning pressure
 on a mid-range phone. `LineReader` is the shared interface; the fallback chain is
-user model → PaddleOCR → Tesseract.
+user model → PaddleOCR → Tesseract. Promoting or rolling back calls
+`OcrEngine.reloadTextReader()` on a background thread, so the new reader is live
+for the next scan instead of after a restart; the reader it replaced is closed
+only when the engine closes, because a scan started a second earlier may still
+hold it and closing an ONNX session under a running cell read would kill that
+scan. Rolling back to a user-model-free state reloads PaddleOCR on demand.
 
 ---
 

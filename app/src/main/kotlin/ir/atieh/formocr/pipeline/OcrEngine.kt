@@ -40,11 +40,24 @@ class OcrEngine(context: Context) {
      * pressure on a mid-range phone, for no gain — the user model was promoted
      * precisely because it measured better on this form.
      */
-    private val userText = runCatching { TrialTextReader.open(context) }.getOrNull()
-    private val paddleText: PaddleTextRecognizer? =
-        if (userText == null) PaddleTextRecognizer(context) else null
-    private val lineReader: LineReader? = userText ?: paddleText
-    private val textReader = TextReader(textEngine, lineReader)
+    private val appContext: Context = context.applicationContext
+
+    /** Readers replaced by [reloadTextReader]; closed when the engine is. */
+    private val retired = ArrayList<AutoCloseable>()
+
+    @Volatile
+    private var userText: TrialTextReader? =
+        runCatching { TrialTextReader.open(appContext) }.getOrNull()
+
+    @Volatile
+    private var paddleText: PaddleTextRecognizer? =
+        if (userText == null) PaddleTextRecognizer(appContext) else null
+
+    @Volatile
+    private var lineReader: LineReader? = userText ?: paddleText
+
+    @Volatile
+    private var textReader = TextReader(textEngine, lineReader)
 
     /** `yyyy/mm/dd` as the exporters write it. */
     private val DATE_SHAPE = Regex("""\d{4}/\d{2}/\d{2}""")
@@ -643,10 +656,40 @@ class OcrEngine(context: Context) {
         }
     }
 
+    /**
+     * Makes a promotion or rollback take effect without restarting the app.
+     *
+     * The registry is re-read and the reader pointed at whatever is in
+     * production *now*.  The reader it replaced is **not** closed here: a scan
+     * that started a moment earlier may still be holding it, and closing an
+     * ONNX session under a running cell read would crash the scan the user is
+     * watching.  Retired readers are kept until [close], which bounds the waste
+     * at one idle graph per promotion — an event a user performs a handful of
+     * times, not one that happens per page.
+     *
+     * Must be called off the main thread: opening a model is disk + ONNX work.
+     */
+    fun reloadTextReader(): String {
+        val fresh = runCatching { TrialTextReader.open(appContext) }.getOrNull()
+        // Reverting to the bundled recogniser has to load it back if a user
+        // model had replaced it at startup.
+        val paddle = paddleText ?: if (fresh == null) PaddleTextRecognizer(appContext) else null
+        val previous = listOfNotNull<AutoCloseable>(userText, paddleText)
+        userText = fresh
+        paddleText = paddle
+        lineReader = fresh ?: paddle
+        textReader = TextReader(textEngine, lineReader)
+        retired += previous
+        AppLog.add("مدل متن فعال بازخوانی شد: ${lineReader?.label ?: "Tesseract"}")
+        return lineReader?.label ?: "Tesseract"
+    }
+
     fun close() {
         recognizer.close()
         paddleText?.close()
         userText?.close()
+        for (r in retired) runCatching { r.close() }
+        retired.clear()
         textEngine?.close()
     }
 }
