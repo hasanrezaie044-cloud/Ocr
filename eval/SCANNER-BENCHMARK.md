@@ -7,17 +7,17 @@
 
                         | image | page | rows | columns | date cells | skeletons | rate | cell height | time | columns found | generic date column |
 |---|---|---|---|---|---|---|---|---|---|---|
-            | | اسکن 1 | 1693x2400 | 38 | 11 | 38 | 36 | 94% | 53px | 663ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
-| | اسکن 2 | 1700x2397 | 19 | 11 | 19 | 19 | 100% | 53px | 510ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
-| | اسکن 3 | 1700x2373 | 38 | 11 | 38 | 37 | 97% | 52px | 503ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
-| | اسکن 4 | 1104x2066 | 32 | 5 | 32 | 32 | 100% | 66px | 369ms | c0،c1،c2،c3،c4 | c3 (تاریخ) 32/32
+            | | اسکن 1 | 1693x2400 | 38 | 11 | 38 | 36 | 94% | 53px | 585ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
+| | اسکن 2 | 1700x2397 | 19 | 11 | 19 | 19 | 100% | 53px | 484ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
+| | اسکن 3 | 1700x2373 | 38 | 11 | 38 | 37 | 97% | 52px | 474ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
+| | اسکن 4 | 1104x2066 | 32 | 5 | 32 | 32 | 100% | 66px | 381ms | c0،c1،c2،c3،c4 | c3 (تاریخ) 32/32
 | | اسکن ۱ — ورودی OCR (بهبودیافته) | 1693x2400 | 38 | 11 | 38 | 35 | 92% | 53px | 0ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
-| | اسکن ۱ با عرض 1480 px | 1480x2098 | 38 | 11 | 38 | 38 | 100% | 47px | 437ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
-| | اسکن ۱ با عرض 1280 px | 1280x1815 | 38 | 11 | 38 | 36 | 94% | 41px | 385ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
-| | اسکن ۱ با عرض 1088 px | 1088x1542 | 38 | 11 | 38 | 27 | 71% | 34px | 403ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
-| | اسکن ۴ (بزرگ‌شده به ۱۷۰۰px) | 1283x2400 | 32 | 7 | 32 | 32 | 100% | 77px | 439ms | c0،c1،c2،c3،c4،c5،c6 | c5 (تاریخ) 32/32
-| | اسکرین‌شات اپ — خط لولهٔ جدید | 1109x2400 | 34 | 5 | 0 | 0 | 0% | 0px | 494ms | highway،hours،km،dest،origin | —
-| | همان تصویر — مسیر قدیمی (۱۷۰۰px) | 1700x3680 | 34 | 8 | 34 | 32 | 94% | 90px | 150ms | c0،c1،c2،c3،c4،c5،c6،c7 | c7 (تاریخ) 32/34
+| | اسکن ۱ با عرض 1480 px | 1480x2098 | 38 | 11 | 38 | 38 | 100% | 47px | 415ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
+| | اسکن ۱ با عرض 1280 px | 1280x1815 | 38 | 11 | 38 | 33 | 86% | 41px | 378ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
+| | اسکن ۱ با عرض 1088 px | 1088x1542 | 38 | 11 | 38 | 6 | 15% | 34px | 335ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
+| | اسکن ۴ (بزرگ‌شده به ۱۷۰۰px) | 1283x2400 | 32 | 7 | 32 | 32 | 100% | 77px | 418ms | c0،c1،c2،c3،c4،c5،c6 | c5 (تاریخ) 32/32
+| | اسکرین‌شات اپ — خط لولهٔ جدید | 1109x2400 | 34 | 5 | 0 | 0 | 0% | 0px | 459ms | highway،hours،km،dest،origin | —
+| | همان تصویر — مسیر قدیمی (۱۷۰۰px) | 1700x3680 | 34 | 8 | 34 | 32 | 94% | 90px | 140ms | c0،c1،c2،c3،c4،c5،c6،c7 | c7 (تاریخ) 32/34
 
             **What the columns mean**
 
