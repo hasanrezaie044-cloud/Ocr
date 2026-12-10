@@ -1,3 +1,8 @@
+// ScratchPad and TopAppBar in Material3 are still marked experimental; the
+// opt-in is file-wide because three screens use them and a per-function
+// annotation kept being forgotten.
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package ir.atieh.formocr.ui
 
 import android.net.Uri

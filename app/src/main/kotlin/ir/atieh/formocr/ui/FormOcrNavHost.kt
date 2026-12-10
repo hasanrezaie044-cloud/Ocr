@@ -5,6 +5,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
@@ -162,15 +163,7 @@ fun FormOcrNavHost(
                 },
                 confirming = progress?.finished == false,
                 error = progress?.takeIf { it.finished }?.error,
-                onCancelScan = { vm.abortScan() },
-                onSaveSample = { cell, text ->
-                    val rec = openRecord
-                    if (rec == null) {
-                        vm.reportError("سند باز نیست؛ نمونه ذخیره نشد.")
-                    } else {
-                        training.addCellSample(rec.id, rec.imagePath, cell, text)
-                    }
-                }
+                onCancelScan = { vm.abortScan() }
             )
         }
         composable(Routes.CROP) {
@@ -217,6 +210,14 @@ fun FormOcrNavHost(
                 onSharePdf = {
                     val rec = openRecord
                     if (rec != null) export("PDF") { ExportActions.sharePdf(context, rec, openCells) }
+                },
+                onSaveSample = { cell, text ->
+                    val rec = openRecord
+                    if (rec == null) {
+                        vm.reportError("سند باز نیست؛ نمونه ذخیره نشد.")
+                    } else {
+                        training.addCellSample(rec.id, rec.imagePath, cell, text)
+                    }
                 }
             )
         }
