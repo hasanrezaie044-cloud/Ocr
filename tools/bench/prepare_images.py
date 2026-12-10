@@ -42,7 +42,7 @@ def find(needle, exclude=()):
     return max(hits, key=os.path.getsize) if hits else None
 
 
-def save(path_src, width, dest):
+def save(path_src, width, dest, slug=None):
     img = Image.open(path_src)
     if width and img.width > width:
         img = img.resize((width, round(img.height * width / img.width)), Image.LANCZOS)
@@ -50,12 +50,25 @@ def save(path_src, width, dest):
     print(f"{os.path.basename(dest)}: {img.width}x{img.height} from {os.path.basename(path_src)}")
 
 
+REFERENCE_SCANS = (
+    "CamScanner ۲۰۲۶-۱۲-۰۸ ۲۲.۴۷.jpg",
+    "CamScanner ۲۰۲۶-۱۱-۱۲ ۲۳.۳۰.jpg",
+    "SnapScanner 13-11-2026 18_51_5.jpg",
+    "SnapScanner 13-11-2026 14_58_6.jpg",
+)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
-    reference = find("CamScanner", exclude=("Screenshot",))
-    if not reference:
-        sys.exit("no CamScanner reference scan in samples/")
-    save(reference, 1700, os.path.join(OUT, "reference_scan.pgm"))
+    # Every scan of this form that the repository ships.  One reference is an
+    # anecdote; four are a benchmark, and they come from two different
+    # competing apps, so the numbers are not one product's preprocessing.
+    for i, name in enumerate(REFERENCE_SCANS):
+        path = os.path.join(SAMPLES, name)
+        if not os.path.exists(path):
+            print(f"missing reference scan: {name}")
+            continue
+        save(path, 1700, os.path.join(OUT, f"scan{i}.pgm"))
 
     photo = find("۲۳۳۵۴۷")
     if not photo:

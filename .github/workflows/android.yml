@@ -350,7 +350,9 @@ jobs:
           # The scanner benchmark writes its numbers during the test run, before
           # its own assertions: committing it on success is how the measurements
           # reach the repository instead of dying in a log nobody can read.
-          [ -f eval/SCANNER-BENCHMARK.md ] && git add -f eval/SCANNER-BENCHMARK.md
+          for f in eval/SCANNER-BENCHMARK.md eval/CAPTURE-ROBUSTNESS.md; do
+            [ -f "$f" ] && git add -f "$f"
+          done
           if git diff --cached --quiet; then
             echo "verification record unchanged"
             exit 0
@@ -378,7 +380,7 @@ jobs:
           } > CI-FAILURE-LOG.md
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f CI-FAILURE-LOG.md eval/SCANNER-BENCHMARK.md 2>/dev/null || git add -f CI-FAILURE-LOG.md
+          git add -f CI-FAILURE-LOG.md eval/SCANNER-BENCHMARK.md eval/CAPTURE-ROBUSTNESS.md 2>/dev/null || git add -f CI-FAILURE-LOG.md
           git commit -m "ci: failure log for run $GITHUB_RUN_ID"
           git push || echo "::warning::could not push the failure log"
 
