@@ -189,3 +189,50 @@ segment → merge, a whole missing line → bridged, RTL order, degenerate grids
 Not measured anywhere yet: a real photographed form. There is no such image in
 this environment, so corner accuracy and structure accuracy on real paper remain
 unproven, and no model was promoted on the strength of synthetic numbers.
+
+## 1.9.0 — correcting the corners, not re-checking all four
+
+### The dead end that produced «لبه پیدا شد ولی چهارگوشه پیدا نشد»
+
+The line stage of 1.8.0 was written after the loop over stage-2 edge candidates,
+but the failure it exists for returns *before* that loop: when `quadsOf` finds no
+closed contour at all, the function gave up and fell to the bright-blob extent.
+So the new stage was unreachable on exactly the photos that needed it. It is now
+called from that branch too, and the whole `locate` is a wrapper that attaches
+corner confidence:
+
+```
+locate() -> detect() -> stages 1, 2, 2b, 3
+         -> cornerConfidence(gray, quad)
+```
+
+The line stage is also held to a lower support bar (0.45 rather than 0.55): its
+four lines are *fitted to* edge pixels, one per side, so the outline is on an
+edge by construction, and a border that stops 12 % short of each corner can never
+reach 0.55 anyway — a quarter of every side has nothing to measure. All four
+sides must still be fitted; the variant that extrapolates a missing side stays
+rejected (see the note in `DocumentDetector`).
+
+### Per-corner confidence
+
+`DocumentDetector.cornerConfidence(gray, quad)` scores each corner 0..1 from the
+first fifth of its two adjacent edges, against a gradient reference measured on
+the frame itself. A corner where both edges have ink is measured; a corner where
+neither has any is **extrapolated** — the intersection of two fitted lines. That
+is not a defect of the line stage, it is information the user needs:
+
+* `Result.cornerConfidence` is empty when there is no quad, otherwise exactly
+  four values (TL TR BR BL) — always four, because the screen indexes by corner;
+* `CropScreen` draws amber handles for corners below 0.55 and names the weakest
+  one in the hint line («گوشهٔ بالا-راست مطمئن نیست؛ همان را کمی بکشید»), so the
+  user moves *one* corner instead of re-checking four;
+* dragging now needs the finger to start within 90 px of a handle — moving the
+  page by its middle no longer teleports a corner;
+* while dragging, a 2.4× loupe with a cross-hair is drawn above the finger: on a
+  phone the corner is always underneath the finger that is moving it;
+* the auto-detected quad is kept, so a bad drag is one tap on «بازگرداندن کادر
+  خودکار» away from undo. Nothing is processed until «تایید پریش».
+
+Tests: `CornerConfidenceTest` — all four borders score every corner well, a
+missing bottom border scores the bottom corners low, a detected quad carries four
+values in 0..1, and the list is never a length other than 0 or 4.

@@ -192,7 +192,18 @@ object DocumentDetector {
     fun find(gray: Gray): Quad? = locate(gray).quad
 
     /** Why the last search ended the way it did, for the event log. */
-    data class Result(val quad: Quad?, val reason: String)
+    /**
+     * @param cornerConfidence how well each corner of [quad] is supported by a
+     *   real edge in the frame, TL TR BR BL, 0..1.  Empty when there is no quad.
+     *   The crop screen colours its handles from this and names the corner to
+     *   fix, which is the difference between "adjust the four corners" and
+     *   "adjust *that* corner" on a phone.
+     */
+    data class Result(
+        val quad: Quad?,
+        val reason: String,
+        val cornerConfidence: List<Float> = listOf(0.5f, 0.5f, 0.5f, 0.5f)
+    )
 
     /**
      * Two independent searches, tried in order.
@@ -218,6 +229,81 @@ object DocumentDetector {
      * 0.01-0.12, photographs 0.41-0.73, so the two are not close.
      */
     fun locate(gray: Gray): Result {
+        val found = detect(gray)
+        val q = found.quad ?: return found.copy(cornerConfidence = emptyList())
+        return found.copy(cornerConfidence = cornerConfidence(gray, q))
+    }
+
+    /**
+     * How well each corner of [q] sits on a real edge, 0..1, TL TR BR BL.
+     *
+     * Each corner is judged by the first fifth of the two edges that leave it.
+     * A corner where both edges have gradient is a measured corner; a corner
+     * where neither has any is an *extrapolated* one — the line stage fits four
+     * lines and intersects them, so a corner can be a perfectly good guess with
+     * no ink under it at all (a border that stops short, a finger over the
+     * corner).  That distinction is what the manual-correction screen needs: it
+     * highlights exactly the corners the user should move, instead of asking
+     * them to re-check all four on a 6-inch screen.
+     */
+    fun cornerConfidence(gray: Gray, q: Quad): List<Float> {
+        if (q.x.size < 4 || gray.w < 40 || gray.h < 40) return listOf(0.5f, 0.5f, 0.5f, 0.5f)
+        val small = if (gray.w > WORK_WIDTH) ImageOps.resizeToWidth(gray, WORK_WIDTH) else gray
+        if (small.w < 40 || small.h < 40) return listOf(0.5f, 0.5f, 0.5f, 0.5f)
+        val k = small.w.toFloat() / gray.w.toFloat()
+        val xs = FloatArray(4) { q.x[it] * k }
+        val ys = FloatArray(4) { q.y[it] * k }
+        val sm = ImageOps.boxBlur(small, 1)
+        val w = small.w
+        val h = small.h
+
+        // The reference "strong edge" of this frame, measured on a coarse grid.
+        var peak = 0.0
+        var yy = 1
+        while (yy < h - 1) {
+            var xx = 1
+            while (xx < w - 1) {
+                val m = kotlin.math.hypot(
+                    sm[xx + 1, yy].toDouble() - sm[xx - 1, yy].toDouble(),
+                    sm[xx, yy + 1].toDouble() - sm[xx, yy - 1].toDouble()
+                )
+                if (m > peak) peak = m
+                xx += 3
+            }
+            yy += 3
+        }
+        if (peak < 1.0) return listOf(0.5f, 0.5f, 0.5f, 0.5f)
+        val required = max(5.0, 0.18 * peak)
+
+        fun share(a: Int, b: Int): Double {
+            val steps = 14
+            var strong = 0
+            var n = 0
+            for (s in 0..steps) {
+                // Skip the very corner itself (it is interpolated) and look at
+                // the 4 %..22 % stretch of the edge.
+                val t = 0.04f + 0.18f * (s / steps.toFloat())
+                val px = (xs[a] + (xs[b] - xs[a]) * t).toInt()
+                val py = (ys[a] + (ys[b] - ys[a]) * t).toInt()
+                if (px < 1 || px >= w - 1 || py < 1 || py >= h - 1) continue
+                val m = kotlin.math.hypot(
+                    sm[px + 1, py].toDouble() - sm[px - 1, py].toDouble(),
+                    sm[px, py + 1].toDouble() - sm[px, py - 1].toDouble()
+                )
+                n++
+                if (m >= required) strong++
+            }
+            return if (n == 0) 0.0 else strong.toDouble() / n
+        }
+
+        return (0 until 4).map { i ->
+            val prev = (i + 3) % 4
+            val next = (i + 1) % 4
+            ((share(prev, i) + share(i, next)) / 2.0).toFloat().coerceIn(0f, 1f)
+        }
+    }
+
+    private fun detect(gray: Gray): Result {
         if (gray.w < 80 || gray.h < 80) return Result(null, "فریم کوچک‌تر از حد")
         // Always work at a bounded width, whatever the megapixels.
         val small = ImageOps.resizeToWidth(gray, WORK_WIDTH)
