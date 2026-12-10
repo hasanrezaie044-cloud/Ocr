@@ -127,7 +127,11 @@ class ModelRegistryTest {
     fun `a production model cannot be discarded`() {
         val state = RegistryState(listOf(card("live", 0.2, status = ModelStatus.PRODUCTION)))
         assertNull(RegistryOps.discard(state, "live"))
-        assertEquals(1, RegistryOps.discard(RegistryState(listOf(card("trial", 0.2))), "trial")!!.models.size)
+        // A trial model can go; the one left behind proves only it was removed.
+        val two = RegistryState(listOf(card("trial", 0.2), card("other", 0.3)))
+        val afterDiscard = RegistryOps.discard(two, "trial")
+        assertNull(RegistryOps.discard(two, "missing"))
+        assertEquals(listOf("other"), afterDiscard!!.models.map { it.id })
     }
 
     @Test
