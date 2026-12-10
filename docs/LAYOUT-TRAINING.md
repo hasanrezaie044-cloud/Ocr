@@ -116,3 +116,76 @@ The flow never asks for 38 × 11 taps:
 Counts shown in the training centre are documents, verified cells and merged
 cells. Predictions are stored only as `seeded_from` provenance on a document the
 user confirmed, never as labels on their own.
+
+## 1.8.0 — camera geometry, corner finding, table structure
+
+Three changes, each answering a specific line in the device report.
+
+### 1. The analysis frame never matched the capture
+
+Diagnosis (from the log): `ImageAnalysis` 1088×1088, `ImageCapture` 4080×3060.
+`hintQuad()` discarded the preview's lock whenever the two aspect ratios
+differed by more than 0.02, which on that phone was always — so a preview that
+had locked onto the sheet told the capture nothing, and a capture whose own
+detection failed fell back to cropping the bright blob.
+
+`CaptureGeometry` now maps the frame quad in two models: a plain scale when the
+ratios match, and a **centre crop** when they do not (the capture is wider or
+taller by an amount that follows from the two ratios). The mapping is still
+validated downstream (`PageLocator.isPlausible` + `CornerRefiner`), so a wrong
+guess is rejected rather than used, and the event log records which model
+survived.
+
+### 2. "Edge found but four valid corners were not found"
+
+`DocumentDetector` had two contour strategies and a brightness-blob fallback.
+When the silhouette does not close — a shadow eats a side, a corner is out of
+frame, white paper on white paint — the first two fail and the third throws away
+the keystone correction.
+
+New stage 2b fits **four lines** independently (outermost gradient pixel per scan
+line, median filter, least squares, residual check) and intersects them. It still
+has to pass `edgeSupport`, so a fit through the table's own rules cannot pass as
+the sheet. Measured on the synthetic scene drawn in `DocumentLineQuadTest`
+(white on white, border drawn with the corners left open): corners within 2.6 %
+of the frame diagonal, and it is the page, not a cell.
+
+### 3. Table structure from the pixels
+
+`TableStructureBuilder` asks, segment by segment, whether each rule is actually
+printed, and separates the two cases the old grid could not:
+
+| observation | meaning | result |
+|---|---|---|
+| a whole line is barely printed | faint rule | boundary **kept**, counted in `bridgedRows/Cols`, confidence reported |
+| a line is printed except one span | merged cell | the two slots become **one cell** with a span |
+
+Cells are the connected regions of that lattice; each carries the weakest of its
+own boundary coverages as a confidence; `readingOrder()` is row-major,
+**right to left** for Persian. It is computed and logged on every scan
+(`ساختار: … ردیف × … ستون — … خانهٔ ادغامشده`).
+
+**Limitation, stated:** cell *extraction* still walks the full grid, so a merged
+value is still read per slot and can be duplicated. The structure is measured and
+reported; merging the OCR read itself is the next step, not a claim made here.
+
+## Evaluation, and what it still cannot say
+
+Python (CI job `layout-train`, `python -m pytest tools/layout -q`, 12 tests):
+
+* metrics are checked against hand-computed answers — boundary tolerance, "a cell
+  needs all four boundaries", text→cell assignment, RTL order, merged rules;
+* the generator is deterministic, produces varying row/column counts, unequal row
+  heights and merged cells;
+* the projection baseline still finds the table on fresh corpora (floors:
+  row F1 ≥ 0.45, column F1 ≥ 0.70, table detection ≥ 0.30, cells ≥ 0.12 — floors
+  below the measured 0.52–0.59 / 0.83–0.85 / 0.42–0.43 / 0.24–0.30).
+
+Kotlin: `CaptureGeometryTest` (the 1088↔4080 mapping), `DocumentLineQuadTest`
+(white-on-white with open corners, rotated page, dense table not mistaken for the
+page, empty frame not cropped), `TableStructureTest` (printed table, one missing
+segment → merge, a whole missing line → bridged, RTL order, degenerate grids).
+
+Not measured anywhere yet: a real photographed form. There is no such image in
+this environment, so corner accuracy and structure accuracy on real paper remain
+unproven, and no model was promoted on the strength of synthetic numbers.

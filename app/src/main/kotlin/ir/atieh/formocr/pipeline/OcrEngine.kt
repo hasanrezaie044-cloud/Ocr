@@ -432,6 +432,27 @@ class OcrEngine(context: Context) {
                 (if (grid.templateMatched) "، قالب=تطبیق" else "، قالب=تطبیق نکرد (ستون‌ها اندازه‌گیری‌شده)")
         )
         /*
+         * ---- table structure: which rules are actually printed -------------
+         *
+         * The grid detector answers "how many rows and columns"; this answers
+         * "is the rule between these two cells printed".  Both questions have to
+         * be asked, because the second one is where merged cells and faint lines
+         * live, and because a merge misread as two cells is a *layout* error that
+         * presents as two correct-looking numbers in the wrong fields.
+         *
+         * It is measured here, on the rectified page, and reported in the log
+         * with its own numbers.  Cell extraction below still walks the full
+         * grid: merged cells are detected and reported, not yet used to merge
+         * the OCR read.  That limit is stated rather than hidden.
+         */
+        val structure = runCatching {
+            TableStructureBuilder.build(deskewed, grid.rowTops, grid.columnBounds)
+        }.onFailure { AppLog.add("ساختار جدول: اندازه‌گیری ناموفق", it) }.getOrNull()
+        if (structure != null && structure.cells.isNotEmpty()) {
+            AppLog.add(TableStructureBuilder.describe(structure))
+        }
+
+        /*
          * A measured-but-unmodelled table on a frame whose page was never cut
          * out is not a table: it is the desk's edges and the page's border, and
          * the app has already produced 14 invented columns and 287 cells from

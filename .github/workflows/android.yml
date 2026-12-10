@@ -520,6 +520,12 @@ jobs:
           set -euo pipefail
           python tools/layout/tablegen.py --out /tmp/layout-corpus --documents 300 --seed 20261210
 
+      - name: Layout regression tests (metrics, generator, baseline geometry)
+        run: |
+          set -euo pipefail
+          cd tools/layout
+          python -m pytest -q --junitxml=layout-tests.xml
+
       - name: Train the boundary scorer and measure it against the geometry
         run: |
           set -euo pipefail
@@ -549,6 +555,7 @@ jobs:
         with:
           name: layout-model
           path: |
+            tools/layout/layout-tests.xml
             /tmp/layout-run/layout.onnx
             /tmp/layout-run/layout_card.json
             /tmp/layout-run/evaluation.json

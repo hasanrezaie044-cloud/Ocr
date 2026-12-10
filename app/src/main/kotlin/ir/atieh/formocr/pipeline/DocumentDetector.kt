@@ -259,6 +259,24 @@ object DocumentDetector {
                 "برگه: لبهٔ گام (مرز روشنایی=${"%.2f".format(lastStep)})"
             )
         }
+        // ---- stage 2b: four edges without a closed outline ----------------
+        //
+        // This is the stage the device log was asking for: "لبه پیدا شد ولی
+        // چهارگوشهٔ معتبر نبود" means the gradient picture contains the sheet's
+        // edges but no closed contour traces them — a shadow eats one side, a
+        // hand covers a corner, white paper sits on white paint.  Giving up
+        // there and cropping to the bright blob throws away the keystone
+        // correction on exactly the photos that need it most.
+        val lined = lineQuad(small)
+        if (lined != null) {
+            if (edgeSupport(small, lined, small.w, small.h)) {
+                return Result(
+                    lined.scaled(inv),
+                    "برگه: چهار خط لبه بدون کانتور بسته ($lastLineSupport)"
+                )
+            }
+            reasons.add("خطوط لبه پشتیبانی کم")
+        }
         return failOrExtent(
             small,
             inv,
@@ -459,6 +477,210 @@ object DocumentDetector {
      * The brightness-step test is what tells them apart, so it has to be given
      * something to choose between.
      */
+    /** Support measured for the last [lineQuad] result, for the log line. */
+    private var lastLineSupport: String = ""
+
+    /**
+     * A quadrilateral built from four fitted edge *lines*, with no contour.
+     *
+     * Each side is located independently: for every scan line perpendicular to
+     * it, the outermost gradient pixel on that side.  Those points are filtered
+     * around their median (a hand or a shadow produces a short run of wild
+     * values), fitted by least squares, and the four fits intersected.
+     *
+     * Why this survives what the contour stage does not:
+     *
+     *  * a broken border removes *some* points from a fit, while it removes the
+     *    entire closed contour;
+     *  * a white sheet on white paint still has gradient at its seam, but no
+     *    brightness class for Otsu to split, so stage 1 cannot see it and stage 2
+     *    needs a closed loop;
+     *  * a shadow across one side darkens the paper without erasing the edge,
+     *    and the median filter ignores the part it swallows.
+     *
+     * It is not used on its own authority: the caller still applies
+     * [edgeSupport], so a fit through the internal table lines cannot pass as
+     * the sheet unless those lines also carry gradient along the whole outline.
+     * Returns null rather than guessing when any side cannot be fitted: a missing
+     * side is not a licence to invent one, and the caller still has the extent
+     * crop as its last resort.
+     */
+    private fun lineQuad(g: Gray): Quad? {
+        val mask = edgeMask(g) ?: return null
+        val w = g.w
+        val h = g.h
+        if (w < 120 || h < 120) return null
+        lastLineSupport = ""
+
+        fun on(x: Int, y: Int): Boolean =
+            x in 0 until w && y in 0 until h && (mask.data[y * w + x].toInt() and 0xFF) != 0
+
+        val leftPoints = ArrayList<FloatArray>()
+        val rightPoints = ArrayList<FloatArray>()
+        val topPoints = ArrayList<FloatArray>()
+        val bottomPoints = ArrayList<FloatArray>()
+
+        val yFrom = (h * 0.12f).toInt()
+        val yTo = (h * 0.88f).toInt()
+        val xFrom = (w * 0.12f).toInt()
+        val xTo = (w * 0.88f).toInt()
+        val halfW = w / 2
+        for (y in yFrom until yTo) {
+            var xl = -1
+            var x = 0
+            while (x < halfW) {
+                if (on(x, y)) { xl = x; break }
+                x++
+            }
+            if (xl >= 0) leftPoints.add(floatArrayOf(xl.toFloat(), y.toFloat()))
+            var xr = -1
+            x = w - 1
+            while (x >= halfW) {
+                if (on(x, y)) { xr = x; break }
+                x--
+            }
+            if (xr >= 0) rightPoints.add(floatArrayOf(xr.toFloat(), y.toFloat()))
+        }
+        val halfH = h / 2
+        for (x in xFrom until xTo) {
+            var yt = -1
+            var y = 0
+            while (y < halfH) {
+                if (on(x, y)) { yt = y; break }
+                y++
+            }
+            if (yt >= 0) topPoints.add(floatArrayOf(x.toFloat(), yt.toFloat()))
+            var yb = -1
+            y = h - 1
+            while (y >= halfH) {
+                if (on(x, y)) { yb = y; break }
+                y--
+            }
+            if (yb >= 0) bottomPoints.add(floatArrayOf(x.toFloat(), yb.toFloat()))
+        }
+
+        val minPoints = 24
+        val lf = fitVertical(leftPoints, minPoints, w) ?: return null
+        val rf = fitVertical(rightPoints, minPoints, w) ?: return null
+        val tf = fitHorizontal(topPoints, minPoints, h) ?: return null
+        val bf = fitHorizontal(bottomPoints, minPoints, h) ?: return null
+
+        fun intersect(xOfY: FloatArray, yOfX: FloatArray): FloatArray? {
+            // x = a·y + b   with   y = c·x + d
+            val a = xOfY[0]
+            val b = xOfY[1]
+            val c = yOfX[0]
+            val d = yOfX[1]
+            val det = 1f - a * c
+            if (kotlin.math.abs(det) < 0.25f) return null
+            val x = (a * d + b) / det
+            return floatArrayOf(x, c * x + d)
+        }
+
+        val tl = intersect(lf, tf) ?: return null
+        val tr = intersect(rf, tf) ?: return null
+        val br = intersect(rf, bf) ?: return null
+        val bl = intersect(lf, bf) ?: return null
+
+        val qx = floatArrayOf(tl[0], tr[0], br[0], bl[0])
+        val qy = floatArrayOf(tl[1], tr[1], br[1], bl[1])
+        val margin = 0.06f
+        for (i in 0 until 4) {
+            if (qx[i] < -margin * w || qx[i] > (1 + margin) * w) return null
+            if (qy[i] < -margin * h || qy[i] > (1 + margin) * h) return null
+        }
+        if (!ImageOps.isConvexQuad(qx, qy, minEdge = min(w, h) * 0.15)) return null
+        val share = ImageOps.quadArea(qx, qy) / (w.toDouble() * h)
+        if (share < 0.18 || share > 0.999) return null
+        val qw = kotlin.math.abs(qx[1] - qx[0]) + kotlin.math.abs(qx[2] - qx[3])
+        val qh = kotlin.math.abs(qy[3] - qy[0]) + kotlin.math.abs(qy[2] - qy[1])
+        if (qw < w * 0.25f || qh < h * 0.25f) return null
+
+        lastLineSupport = "پهنا=${"%.0f".format(share * 100)}٪"
+        return Quad(qx, qy)
+    }
+
+    /**
+     * Least-squares fit of `x = a·y + b` (or `y = c·x + d`), robust to outliers.
+     *
+     * The median filter is what makes a corner covered by a finger harmless: the
+     * points it produces are not noisy, they lie on a *different* line, and a
+     * plain fit would be dragged onto it.  Points more than 6 % of the frame away
+     * from the median are dropped first, then the residual is checked so a fit
+     * that is not actually a line is refused.
+     */
+    private fun fitVertical(points: List<FloatArray>, minPoints: Int, w: Int): FloatArray? {
+        if (points.size < minPoints) return null
+        val median = medianOf(points.map { it[0] })
+        val tol = max(3f, w * 0.06f)
+        val kept = points.filter { kotlin.math.abs(it[0] - median) <= tol }
+        if (kept.size < minPoints) return null
+        val fit = leastSquares(kept, vertical = true) ?: return null
+        var sum = 0.0
+        for (p in kept) {
+            val d = p[0] - (fit[0] * p[1] + fit[1])
+            sum += d * d
+        }
+        val rms = kotlin.math.sqrt(sum / kept.size)
+        return if (rms <= max(3.0, w * 0.02)) fit else null
+    }
+
+    private fun fitHorizontal(points: List<FloatArray>, minPoints: Int, h: Int): FloatArray? {
+        if (points.size < minPoints) return null
+        val median = medianOf(points.map { it[1] })
+        val tol = max(3f, h * 0.06f)
+        val kept = points.filter { kotlin.math.abs(it[1] - median) <= tol }
+        if (kept.size < minPoints) return null
+        val fit = leastSquares(kept, vertical = false) ?: return null
+        var sum = 0.0
+        for (p in kept) {
+            val e = p[1] - (fit[0] * p[0] + fit[1])
+            sum += e * e
+        }
+        val rms = kotlin.math.sqrt(sum / kept.size)
+        return if (rms <= max(3.0, h * 0.02)) fit else null
+    }
+
+    /** Returns (slope, intercept) for the requested orientation, or null. */
+    private fun leastSquares(points: List<FloatArray>, vertical: Boolean): FloatArray? {
+        val n = points.size
+        if (n < 2) return null
+        var sx = 0.0
+        var sy = 0.0
+        for (p in points) {
+            sx += p[0]
+            sy += p[1]
+        }
+        val mx = sx / n
+        val my = sy / n
+        var num = 0.0
+        var den = 0.0
+        for (p in points) {
+            if (vertical) {
+                val dy = p[1] - my
+                num += dy * (p[0] - mx)
+                den += dy * dy
+            } else {
+                val dx = p[0] - mx
+                num += dx * (p[1] - my)
+                den += dx * dx
+            }
+        }
+        if (den < 1e-6) return null
+        val slope = (num / den).toFloat()
+        return if (vertical) {
+            floatArrayOf(slope, (mx - slope * my).toFloat())
+        } else {
+            floatArrayOf(slope, (my - slope * mx).toFloat())
+        }
+    }
+
+    private fun medianOf(values: List<Float>): Float {
+        if (values.isEmpty()) return 0f
+        val sorted = values.sorted()
+        return sorted[sorted.size / 2]
+    }
+
     private fun quadsOf(mask: Gray, w: Int, h: Int, minArea: Float, maxArea: Float): List<Quad> {
         val regions = Components.labelled(mask, minArea = (w * h * minArea).toInt())
         if (regions.isEmpty()) return emptyList()

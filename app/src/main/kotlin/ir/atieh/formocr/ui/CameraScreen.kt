@@ -1091,13 +1091,22 @@ private fun hintQuad(
     val q = overlay.frameQuad ?: return null
     if (overlay.frameW <= 0 || overlay.frameH <= 0) return null
     if (overlay.stage == ScanStage.SEARCHING_DOCUMENT) return null
-    val arFrame = overlay.frameW.toDouble() / overlay.frameH
-    val arCapture = captureW.toDouble() / captureH
-    if (kotlin.math.abs(arFrame - arCapture) > 0.02) return null
-    val sx = captureW.toFloat() / overlay.frameW
-    val sy = captureH.toFloat() / overlay.frameH
-    val x = FloatArray(4) { (q[it * 2] * sx).coerceIn(0f, captureW - 1f) }
-    val y = FloatArray(4) { (q[it * 2 + 1] * sy).coerceIn(0f, captureH - 1f) }
-    if (!ir.atieh.formocr.pipeline.ImageOps.isConvexQuad(x, y)) return null
-    return DocumentDetector.Quad(x, y)
+    // The analysis frame and the still rarely have the same aspect ratio on a
+    // real phone (the device log shows 1088x1088 against 4080x3060), and the old
+    // code discarded the hint whenever they differed — so a locked preview never
+    // helped the capture at all.  CaptureGeometry maps it instead, and
+    // PageLocator still validates the result before using it.
+    val mapped = ir.atieh.formocr.pipeline.CaptureGeometry.mapFrameQuad(
+        floatArrayOf(q[0], q[2], q[4], q[6]),
+        floatArrayOf(q[1], q[3], q[5], q[7]),
+        overlay.frameW,
+        overlay.frameH,
+        captureW,
+        captureH
+    ) ?: return null
+    val quad = mapped.first
+    if (!ir.atieh.formocr.pipeline.ImageOps.isConvexQuad(quad.x, quad.y)) return null
+    AppLog.add("عکس: ${mapped.second.noteFa} — " + ir.atieh.formocr.pipeline.CaptureGeometry
+        .describe(overlay.frameW, overlay.frameH, captureW, captureH))
+    return quad
 }

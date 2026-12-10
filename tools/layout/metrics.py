@@ -149,3 +149,55 @@ def baseline_boundaries(coverage: np.ndarray, tau: float = 0.45,
         if all(abs(int(i) - j) >= gap for j in picked):
             picked.append(int(i))
     return sorted(v / max(1.0, n - 1.0) for v in picked)
+
+def text_to_cell_accuracy(pred_cells: list[tuple[int, int]],
+                          boxes: list[tuple[float, float]],
+                          gt_rows: list[float], gt_cols: list[float],
+                          tolerance: float = DEFAULT_TOLERANCE) -> dict:
+    """How many text boxes land in the right cell, not just the right page.
+
+    A recogniser can read every character correctly and still produce a useless
+    document, because the value ended up one row or one column away from where it
+    belongs.  This measures that separately from character accuracy:
+
+    * `boxes` are the centres of the text regions, in normalised page
+      coordinates, in the order the OCR produced them;
+    * `gt_rows` / `gt_cols` are the *true* boundaries;
+    * `pred_cells` are the (row, column) indices the pipeline assigned.
+
+    Returns counts and the share that are right.  Cells are compared by index,
+    so a predicted grid with an extra boundary shifts every index after it and
+    the score collapses — which is the honest reading of "the numbers are right
+    but in the wrong fields".
+    """
+    good = 0
+    total = 0
+    for (row, col), (x, y) in zip(pred_cells, boxes):
+        total += 1
+        true_row = _index_of(gt_rows, y)
+        true_col = _index_of(gt_cols, x)
+        if true_row is None or true_col is None:
+            continue
+        if row == true_row and col == true_col:
+            good += 1
+    return {"assigned": total, "correct": good,
+            "accuracy": good / total if total else 0.0}
+
+
+def _index_of(bounds: list[float], value: float) -> int | None:
+    """Index of the span containing `value`, or None outside the table."""
+    if len(bounds) < 2 or value < bounds[0] or value > bounds[-1]:
+        return None
+    for i in range(len(bounds) - 1):
+        if bounds[i] <= value < bounds[i + 1]:
+            return i
+    return len(bounds) - 2
+
+
+def rtl_order(rows: int, cols: int) -> list[tuple[int, int]]:
+    """Reading order of a Persian table: top to bottom, right to left.
+
+    Exported so the Python side and `TableStructure.readingOrder()` in Kotlin can
+    be checked against each other instead of each assuming the other agrees.
+    """
+    return [(r, c) for r in range(rows) for c in range(cols - 1, -1, -1)]
