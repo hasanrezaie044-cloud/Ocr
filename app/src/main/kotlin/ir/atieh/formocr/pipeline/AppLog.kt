@@ -67,10 +67,13 @@ object AppLog {
                 runCatching {
                     val bytes = f.readBytes()
                     val from = maxOf(0, bytes.size - SEED_BYTES)
-                    String(bytes, from, bytes.size - from, Charsets.UTF_8)
+                    // takeLast on a *Sequence* is an error-level deprecation in
+                    // this Kotlin version; the list overload is the supported one.
+                    val lines = String(bytes, from, bytes.size - from, Charsets.UTF_8)
                         .lineSequence()
                         .filter { it.isNotBlank() }
-                        .takeLast(SEED_LINES)
+                        .toList()
+                    lines.subList(maxOf(0, lines.size - SEED_LINES), lines.size)
                         .forEach { entries.addLast(it.trimEnd()) }
                     entries.addLast("---- اجرای قبلی ناگهانی تمام شد (بسته‌شدن اجباری یا کرش) ----")
                 }
