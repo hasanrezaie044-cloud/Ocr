@@ -1,7 +1,9 @@
 # The scanner: what it does, what it measured, what is still unproven
 
 This document describes the document-scanner work added in v1.5.0
-(`versionCode 6`). It is written the same way as
+(`versionCode 6`) and v1.5.1 (`versionCode 7`: a benchmark on the repository's
+real scans, the generic date column of a cropped page, and hard assertions on the
+published APK — §5 and §5.1). It is written the same way as
 [`CAMERA-AND-DETECTION.md`](CAMERA-AND-DETECTION.md): every claim is either a
 measurement taken from this repository's code or an explicit "unproven".
 
