@@ -71,11 +71,33 @@ import kotlin.math.roundToInt
  */
 object DateSkeleton {
 
-    /** Components at or below this fraction of the median glyph height are dots. */
+    /** Components at or below this fraction of [ref] are dots. */
     private const val DOT_FRAC = 0.42f
 
-    /** Components at or above this fraction of the cell height are glyphs. */
-    private const val BIG_FRAC = 0.30f
+    /**
+     * The rank of the component that defines [ref], the median glyph height:
+     * the fifth tallest thing in the cell.
+     *
+     * This used to be "the median of everything at least 0.30 of the *crop*
+     * height", and that is what broke the photographed pages.  [CellExtractor]
+     * pads the crop 5 % of the row height above and below the rules, so the
+     * crop height wanders with the row band (measured: 46 .. 99 px on the
+     * reference photos while the glyphs stay 17 .. 25 px) — the fixed crop
+     * fraction then straddled the real glyph ratio (0.196 .. 0.31) and about
+     * half the rows died at `few-tall` or `few-bigs` at random (device log:
+     * 3 of 38 dates on the clean scan, 1 of 38 on the camera scan).  The fifth
+     * tallest component of a date cell is always a glyph or a slash — there
+     * are seven of those and at most three dots — and no photo artefact can
+     * push it off the glyph height unless there are four artefacts, which was
+     * never observed.  Dots (0.3 of the glyph) and rule slivers stay out of
+     * the rank by construction.
+     */
+    private const val REF_RANK = 5
+
+    /** A component at or above this fraction of [ref] counts as a glyph.
+     *  Measured: real glyphs are 0.95 .. 1.05 of [ref], dots 0.3, so the bar
+     *  sits halfway between the two populations. */
+    private const val BIG_REL_FRAC = 0.75f
 
     /** A component must cover this many pixels to be ink at all. */
     private const val MIN_AREA = 8
@@ -84,9 +106,46 @@ object DateSkeleton {
      *  1 px border remnant in one cell shifted every glyph and broke the row). */
     private const val MIN_WIDTH = 3
 
-    /** Ignore ink sitting on the cell's top/bottom ruling. */
+    /** A one-pixel-tall horizontal sliver is a broken rule fragment, not a
+     *  glyph (measured on page E: a 43x1 fragment joined the run and turned
+     *  ten slots into eleven).  Dots cannot be this flat: their area alone
+     *  already excludes them at this height. */
+    private const val MIN_HEIGHT = 2
+
+    /** A strip narrower than this fraction of the crop and taller than
+     *  [RULE_HEIGHT_FRAC] of it is the column rule the expanded crop drags
+     *  in at the edge (measured on page A: a 3x56 rule remnant that the
+     *  border stripper missed by 1.6 px).  Glyphs are ~0.30 of the crop
+     *  height, so the height bar clears them by a wide margin. */
+    private const val RULE_WIDTH_FRAC = 0.045f
+    private const val RULE_HEIGHT_FRAC = 0.50f
+
+    /** Photo artefacts (pen streak, clip, shadow edge) are far larger than
+     *  any glyph of this writer; measured: the streak crossing one date cell
+     *  was 79x64 against a 24 px median glyph.  Anything above these bounds
+     *  is dropped before run clustering, otherwise it glues the ten slots
+     *  into eleven and the cell is refused. */
+    private const val GLYPH_MAX_H_FRAC = 1.2f
+    private const val GLYPH_MAX_W_FRAC = 2.5f
+
+    /** A component flat enough to be a broken rule remnant and wide enough
+     *  that no glyph of this writer could be it (measured: 45x2 and 52x2
+     *  horizontal fragments left by the border stripper, against glyphs
+     *  17-26 px tall and at most 18 px wide).  Ratios of [ref] so the rule
+     *  survives any page scale. */
+    private const val FLAT_RULE_H_FRAC = 0.12f
+    private const val FLAT_RULE_W_REF = 2.0f
+
+    /** Ignore ink sitting on the cell's top/bottom ruling.
+     *
+     *  Measured: date glyphs sit at cy = 0.40 .. 0.45 of the crop on every
+     *  reference page (the crop is centred on the row by construction), while
+     *  a broken top-rule remnant and a bottom-row bleed measured 0.14 and
+     *  0.85 — the band now excludes both.  The floor stays at 0.12 because a
+     *  pen tick at the top of the cell must survive it: the eleven-component
+     *  refusal test depends on that tick being a component (cy = 0.148). */
     private const val CENTROID_BAND_LO = 0.12f
-    private const val CENTROID_BAND_HI = 0.88f
+    private const val CENTROID_BAND_HI = 0.82f
 
     /** Top/bottom quarter centre-of-mass drift, in pixels, of a straight stroke. */
     private const val SLANT_MIN = 1.3f
@@ -246,14 +305,26 @@ object DateSkeleton {
         val mask = BooleanArray(ink.size) { ink[it] >= thr }
         val raw = components(mask, cell.w, cell.h)
             .filter {
-                it.area >= MIN_AREA && it.width >= MIN_WIDTH &&
+                it.area >= MIN_AREA && it.width >= MIN_WIDTH && it.height >= MIN_HEIGHT &&
                     it.centroidY >= CENTROID_BAND_LO * cell.h &&
                     it.centroidY <= CENTROID_BAND_HI * cell.h
             }
-        // A glyph height to measure gaps against.
-        val tall = raw.filter { it.height >= BIG_FRAC * cell.h }.map { it.height }.sorted()
-        if (tall.size < 5) return null
-        val ref = tall[tall.size / 2].toFloat()
+            .filterNot {
+                it.width <= RULE_WIDTH_FRAC * cell.w && it.height >= RULE_HEIGHT_FRAC * cell.h
+            }
+        // The median glyph height, as the fifth tallest component: see
+        // REF_RANK for why the crop height must not enter into it.
+        if (raw.size < REF_RANK) return null
+        val ref = raw.map { it.height }.sortedDescending()[REF_RANK - 1].toFloat()
+        // Drop the photo artefacts before clustering: they sit inside the
+        // date's x-range, so leaving them in merges them into the run.
+        val raw2 = raw.filter {
+            when {
+                it.height > GLYPH_MAX_H_FRAC * ref || it.width > GLYPH_MAX_W_FRAC * ref -> false
+                it.height <= FLAT_RULE_H_FRAC * ref && it.width >= FLAT_RULE_W_REF * ref -> false
+                else -> true
+            }
+        }
 
         // Keep only the contiguous run of ink that makes up the date.
         //
@@ -267,9 +338,9 @@ object DateSkeleton {
         // (6 real cells).  Clustering at one glyph height therefore separates
         // them with a wide margin on both sides, and the reference page -- where
         // every cell is a single run of ten -- is bit-for-bit unaffected.
-        val comps = dateRun(raw.sortedBy { it.centroidX }, ref) ?: return null
+        val comps = dateRun(raw2.sortedBy { it.centroidX }, ref) ?: return null
         if (comps.size != 10) return null
-        val bigs = comps.filter { it.height >= BIG_FRAC * cell.h }
+        val bigs = comps.filter { it.height >= BIG_REL_FRAC * ref }
         if (bigs.size < 5) return null
 
         val slots = ArrayList<Slot>(10)
