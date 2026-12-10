@@ -29,7 +29,7 @@ class ImageOpsRotationTest {
     private fun source(): IntArray = IntArray(w * h) { i -> 0xFF000000.toInt() or (i * 16) }
 
     private fun srcX(i: Int) = i % w
-    private fun srcY(i) = i / w
+    private fun srcY(i: Int) = i / w
 
     @Test
     fun `sizes swap on quarter turns only`() {
