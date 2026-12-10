@@ -22,3 +22,8 @@ __pycache__/
 /.venv/
 /google_drive/
 /backup/
+
+# Scanner benchmark inputs: decoded from samples/ by tools/bench/prepare_images.py
+# at test time.  Multi-megabyte derivatives of files already tracked in samples/
+# do not belong in history.
+app/src/test/resources/bench/

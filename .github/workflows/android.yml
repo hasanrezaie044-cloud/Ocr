@@ -123,6 +123,19 @@ jobs:
           test -s app/src/main/assets/tessdata/fas.traineddata || {
             echo "::error::Persian traineddata missing"; exit 1; }
 
+      - name: Prepare the scanner benchmark inputs
+        # The unit tests run on a plain JVM, which under AGP has neither
+        # javax.imageio nor BitmapFactory: they cannot decode the sample JPEGs.
+        # Decoding is therefore done here, into PGM files the test parses with
+        # no dependency at all.  Committing those derivatives instead would put
+        # several megabytes of decoded copies of already-tracked images into
+        # history for no gain.
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet pillow
+          python3 tools/bench/prepare_images.py
+          ls -la app/src/test/resources/bench/
+
       - name: Unit tests
         run: |
           set -o pipefail

@@ -1,11 +1,9 @@
 package ir.atieh.formocr.pipeline
 
-import java.awt.image.BufferedImage
-import java.io.File
-import javax.imageio.ImageIO
+import java.io.InputStream
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
@@ -20,8 +18,13 @@ import org.junit.Test
  *  * `samples/CamScanner ۲۰۲۶-۱۲-۰۸ ۲۲.۴۷.jpg` — a **CamScanner scan of the
  *    same form** (1958x2776), i.e. the quality target.
  *
- * Both are decoded with `javax.imageio` — no Android, no model, no network — and
- * the measurements that do not need a recogniser are taken directly:
+ * The inputs are prepared from those JPEGs by `tools/bench/prepare_images.py`
+ * as PGM (P5) files in `src/test/resources/bench` — CI runs the script before
+ * `./gradlew test`.  A PGM is parsed by twenty lines of Kotlin with no
+ * dependency, which matters because an Android unit test has neither
+ * `javax.imageio` nor `BitmapFactory` available.  Without the prepared files the
+ * test *skips* rather than passing on nothing.  The measurements that do not
+ * need a recogniser are taken directly:
  *
  *  * the page quad, and the size the page reaches the OCR stage at;
  *  * the grid's row and column counts ([FormGridDetector]);
@@ -43,30 +46,50 @@ class RealCaptureBenchmarkTest {
 
     // ---------------------------------------------------------------- setup
 
-    private fun samplesDir(): File {
-        for (candidate in listOf("samples", "../samples", "../../samples")) {
-            val d = File(candidate)
-            if (d.isDirectory && d.listFiles()?.any { it.name.endsWith(".jpg") } == true) return d
+    /**
+     * Load a PGM (P5, 8-bit) from the test classpath.
+     *
+     * @return null when the file was not prepared (the caller skips)
+     */
+    private fun loadPgm(name: String): Gray? {
+        val stream: InputStream = javaClass.getResourceAsStream("/bench/$name") ?: return null
+        stream.use { input ->
+            fun token(): String {
+                val sb = StringBuilder()
+                while (true) {
+                    val c = input.read()
+                    require(c >= 0) { "truncated PGM header" }
+                    if (c == '#'.code) {
+                        while (true) {
+                            val s = input.read()
+                            if (s < 0 || s == '\n'.code) break
+                        }
+                        continue
+                    }
+                    val ch = c.toChar()
+                    if (ch.isWhitespace()) {
+                        if (sb.isNotEmpty()) return sb.toString()
+                        continue
+                    }
+                    sb.append(ch)
+                    if (sb.length > 32) return sb.toString()
+                }
+            }
+            require(token() == "P5") { "not a binary PGM" }
+            val w = token().toInt()
+            val h = token().toInt()
+            val max = token().toInt()
+            require(max in 1..255) { "unsupported PGM depth $max" }
+            val data = ByteArray(w * h)
+            var read = 0
+            while (read < data.size) {
+                val n = input.read(data, read, data.size - read)
+                if (n <= 0) break
+                read += n
+            }
+            require(read == data.size) { "truncated PGM: $read of ${data.size}" }
+            return Gray(w, h, data)
         }
-        throw IllegalStateException("cannot find the samples/ directory from ${File(".").absolutePath}")
-    }
-
-    /** Largest JPEG whose name contains [needle], or null. */
-    private fun pick(dir: File, needle: String): File? =
-        dir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".jpg", ignoreCase = true) }
-            ?.filter { it.name.contains(needle, ignoreCase = true) }
-            ?.maxByOrNull { it.length() }
-
-    private fun loadGray(file: File, targetWidth: Int): Gray {
-        val img: BufferedImage = ImageIO.read(file)
-            ?: throw IllegalStateException("cannot decode ${file.name}")
-        val w = img.width
-        val h = img.height
-        val argb = IntArray(w * h)
-        img.getRGB(0, 0, w, h, argb, 0, w)
-        val gray = ImageOps.fromArgb(argb, w, h)
-        return ImageOps.resizeToWidth(gray, targetWidth)
     }
 
     private class Measurement(
@@ -148,32 +171,25 @@ class RealCaptureBenchmarkTest {
 
     @Test
     fun `real camera photograph versus CamScanner scan`() {
-        val dir = samplesDir()
+        val reference = loadPgm("reference_scan.pgm")
+        val photo = loadPgm("photo_capture.pgm")
+        assumeTrue(
+            "benchmark inputs not prepared; run tools/bench/prepare_images.py " +
+                "(CI does this before ./gradlew test)",
+            reference != null && photo != null
+        )
 
         // ---- the reference: a CamScanner scan of this form ---------------
-        val scanFile = pick(dir, "CamScanner")
-        assertNotNull("a CamScanner reference scan must be present in samples/", scanFile)
-        val scanRaw = loadGray(scanFile!!, 1700)
         val scanStart = System.currentTimeMillis()
-        val scan = ScanPipeline.run(scanRaw, allowExtent = false)
-        val scanM = measure("CamScanner (مرجع)", scan.rectified, scan.quad != null, System.currentTimeMillis() - scanStart)
+        val scan = ScanPipeline.run(reference!!, allowExtent = false)
+        val scanM = measure(
+            "CamScanner (مرجع)", scan.rectified, scan.quad != null,
+            System.currentTimeMillis() - scanStart
+        )
 
         // ---- the real photograph -----------------------------------------
-        val photoFile = pick(dir, "۲۳۳۵۴۷") ?: dir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".jpg", ignoreCase = true) }
-            // A scan is not a photograph: the fallback must not silently pick
-            // one, or this test would compare two scans and prove nothing.
-            ?.filterNot {
-                it.name.contains("CamScanner", true) ||
-                    it.name.contains("SnapScanner", true) ||
-                    it.name.contains("Screenshot", true)
-            }
-            ?.maxByOrNull { it.length() }
-        assertNotNull("a real photograph must be present in samples/", photoFile)
-        val photoRaw = loadGray(photoFile!!, 2600)
-
         val newStart = System.currentTimeMillis()
-        val newRun = ScanPipeline.run(photoRaw, allowExtent = true)
+        val newRun = ScanPipeline.run(photo!!, allowExtent = true)
         val newM = measure(
             "عکس واقعی — خط لولهٔ جدید",
             newRun.rectified,
@@ -184,12 +200,12 @@ class RealCaptureBenchmarkTest {
         // ---- the same photograph through the old path --------------------
         // Exactly what v1.4.0 did: outline detector only, warp to 1700.
         val oldStart = System.currentTimeMillis()
-        val detected = DocumentDetector.locate(photoRaw).quad
+        val detected = DocumentDetector.locate(photo).quad
         val oldPage = if (detected != null) {
-            Perspective.rectify(photoRaw, detected)?.let { Perspective.flattenLighting(it) }
+            Perspective.rectify(photo, detected)?.let { Perspective.flattenLighting(it) }
         } else {
-            ImageOps.resizeToWidth(photoRaw, 1700)
-        } ?: photoRaw
+            ImageOps.resizeToWidth(photo, 1700)
+        } ?: photo
         val oldM = measure(
             "عکس واقعی — مسیر قدیمی (۱۷۰۰px)",
             oldPage,
@@ -226,8 +242,7 @@ class RealCaptureBenchmarkTest {
         // honest bar: there is one real photograph in this repository, and a
         // threshold tuned to one image would be a fitted number, not a result.
         assertTrue(
-            "the photograph's page must be found (quad=${newRun.quad != null}, " +
-                "size=${newRun.rectified.w}x${newRun.rectified.h})",
+            "the photograph's page must be measured, got ${newRun.rectified.w}x${newRun.rectified.h}",
             newRun.rectified.w >= 300 && newRun.rectified.h >= 300
         )
         assertTrue(
