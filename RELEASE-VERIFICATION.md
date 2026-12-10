@@ -1,13 +1,13 @@
 # Release APK verification
 
-Run 48612579280 on `arena/759ac913-ocr`, commit 009eda2cf502ec5f1f5b8f249f57968553588f9e.
+Run 48613675718 on `arena/759ac913-ocr`, commit 1920ec1a17b0deb5ea08cba3b25b6087a1230fff.
 
 | property | value |
 |---|---|
 | package | ir.atieh.formocr |
 | versionCode | 9 |
 | versionName | 1.5.3 |
-| signing | debug-fallback (certificate SHA-256 `f5034a94b42cb199c7f68829b4b039839f4bdc5aa113121d4e9b9418dc08f76d`) |
+| signing | debug-fallback (certificate SHA-256 `8ab546f3d8f6bd21c620ddbb9f820cd0836179b815f931270a1b37dd4f9e992f`) |
 | APK size | 38266308 bytes |
 | unit tests | 280 tests, 0 failures, 0 errors |
 | INTERNET permission | absent (asserted) |
