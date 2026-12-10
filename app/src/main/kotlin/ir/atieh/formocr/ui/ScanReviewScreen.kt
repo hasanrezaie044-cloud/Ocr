@@ -209,8 +209,17 @@ fun ScanReviewScreen(
                         if (scan.clipped) {
                             add("لبهٔ برگه از کادر بیرون زده و بخشی از آن ثبت نشده است.")
                         }
-                        scan.notes.filter { it.startsWith("تصویر تار") || it.startsWith("نور کم") ||
-                            it.startsWith("بازتاب") || it.startsWith("سایه") }.forEach { add(it) }
+                        scan.notes.filter {
+                            it.startsWith("تصویر تار") || it.startsWith("نور کم") ||
+                                it.startsWith("بازتاب") || it.startsWith("سایه") ||
+                                // A page this small cannot carry the handwriting:
+                                // saying so before the OCR runs is the difference
+                                // between "the app read nothing" and "this picture
+                                // was too small to read".
+                                it.startsWith("تصویر کوچک") ||
+                                it.startsWith("لبهٔ برگه") ||
+                                it.startsWith("کادر برگه پیدا نشد")
+                        }.forEach { add(it) }
                     }
                     if (warnings.isNotEmpty()) {
                         Column(

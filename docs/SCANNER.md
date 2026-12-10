@@ -381,3 +381,76 @@ retry. The skeleton reads 36–38 of 38 dates on real scans of this form; a trai
 sequence model would not need the skeleton at all. That is the upgrade that would
 close the remaining gap, and it needs a labelled dataset (the app's own records
 are that dataset, once enough pages have been reviewed).
+
+---
+
+## 8. The 1.5.3 round: what the second device report produced
+
+Three complaints, three different kinds of bug, and only one of them was in the
+vision code.
+
+### 8.1 The scan PDF could not be shared (a real, reproducible bug)
+
+The 1.5.2 report contains the same exception three times:
+
+```
+IllegalArgumentException: Failed to find configured root that contains
+/data/data/ir.atieh.formocr/cache/scans/scan_1796925151588.pdf
+```
+
+`ScanPdf.share` writes into `cache/scans/`, but `res/xml/file_paths.xml` only
+declared `cache/exports/` — so `FileProvider.getUriForFile` refused every scan
+PDF. The scans themselves were read fine; only the last step was broken.
+Fixed by declaring the root, and the workflow now compiles resources before the
+tests (it did not, which is why the XML was not exercised until the release
+build).
+
+### 8.2 The "last scans" tab rendered nothing (also real)
+
+`AppBottomBar` took `onRecent = { scope.launch { results = null; query = "" } }`:
+the tab cleared the search box and left the user on the same screen. Nothing was
+ever rendered *for* the tab. The bottom bar now owns a real selection and three
+tabs with content: خانه (the hero card, the session banner, search and the
+record list), آخرین اسکنها (the same records with a count in the title bar and a
+proper empty state), اعلانها (the last error, the running stage and the session
+count in one place).
+
+### 8.3 A 772 px gallery picture read 0 dates — and why that is not the reader's fault
+
+The report's first scan is 772x1081. Its date cells were **79x25 px**: the writer's
+digits are 3-4 px tall at that size, and no reader — skeletal or trained — can
+segment ten slots out of that. What was wrong was the pipeline's silence: a page
+below `MIN_LONG_EDGE` was passed through untouched.
+
+It is now enlarged (up to 2.5x, capped at the 2400 px working size) before the
+grid runs, and the review screen says so in its warnings. Measured
+(`eval/SCANNER-BENCHMARK.md`, "اسکن ۱ با عرض 772 px"): the page reaches the reader
+at 1694x2400 with 53 px cells — the size the reader is calibrated on — and reads
+**10 of 38 dates** where it read nothing before. Ten, not thirty-eight, because
+the detail was destroyed in the original capture; enlargement cannot create it.
+The honest fix for that case is to capture with the camera, and the app now says
+so instead of exporting an empty column.
+
+### 8.4 The camera freeze: three mitigations, and what is still unknown
+
+The 1.5.2 report contains **no camera capture at all** — every event in it is a
+gallery pick — so there is nothing in it to diagnose the camera path from. What
+could be done without a device is to make the failure mode impossible to hide:
+
+1. **The decode can no longer kill the app.** `jpegToGray` catches
+   `OutOfMemoryError`, halves the working width and retries once, logging both
+   attempts. A slightly coarser page beats a process the system kills.
+2. **A refused request is visible.** `beginScan` now returns whether it accepted
+   the work, and the caller only navigates when it did; a second capture during a
+   running scan says "پردازش صفحهٔ قبلی هنوز تمام نشده" instead of opening an empty
+   review page.
+3. **The shutter is labelled while it works.** The capture reports
+   "رمزگشایی عکس…" and then "آمادهسازی صفحه…", and the existing 12-second
+   watchdog still re-arms the button if CameraX never calls back.
+
+What is *not* known: whether the freeze is an OutOfMemoryError (now survivable),
+a CameraX callback that never arrives (now re-armed), or a main-thread stall
+somewhere else. The build logs the heap budget, the decode width, the attempt
+count and the timings on every press, so the next report taken **immediately
+after a freeze** will name the stage. That is the one question this session
+cannot answer without the phone.
