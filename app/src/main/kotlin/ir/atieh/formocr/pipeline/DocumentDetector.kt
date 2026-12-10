@@ -98,6 +98,22 @@ object DocumentDetector {
     private const val MIN_EDGE_SUPPORT = 0.55
 
     /**
+     * The line stage is held to a lower bar, and deliberately so.
+     *
+     * Stage 2 hands [edgeSupport] an arbitrary closed contour found in the
+     * gradient image, so a high share is needed to know the contour is really
+     * the sheet's outline rather than a table's inner rectangle.  The line stage
+     * does not guess: its four lines were *fitted to* edge pixels, one per side,
+     * so the outline is on an edge by construction.  The support check there is
+     * only a sanity guard against four lines fitted through printed text.  A
+     * sheet whose border stops short of its corners (the "no closed contour"
+     * case this stage exists for) can never reach 0.55: 24 % of each side has
+     * nothing to measure, so 0.76 is already the ceiling and small offsets in
+     * the fit bring it to about 0.5.
+     */
+    private const val MIN_LINE_SUPPORT = 0.45
+
+    /**
      * Upside bound for a stage-2 quad.
      *
      * Deliberately looser than stage 1's [MAX_AREA_FRACTION].  That value exists
@@ -233,11 +249,24 @@ object DocumentDetector {
         // ---- stage 2: closed step edge ------------------------------------
         val edge = edgeMask(small)
         if (edge == null) {
+            // No gradient at all: the lines stage has nothing to fit either, but
+            // it is asked anyway so every exit path has the same shape.
+            val lined = acceptLineQuad(small)
+            if (lined != null) return Result(lined.scaled(inv), "برگه: چهار خط لبه ($lastLineSupport)")
             return failOrExtent(small, inv, "برگه: نه ناحیهٔ روشن، نه لبهٔ قوی")
         }
         val candidates = quadsOf(edge, small.w, small.h, 0.10f, MAX_AREA_FRACTION_EDGE)
         if (candidates.isEmpty()) {
-            return failOrExtent(small, inv, "برگه: لبه پیدا شد ولی چهارگوشهٔ معتبر نبود")
+            // THE reported failure, and the reason this branch used to be a dead
+            // end: "لبه پیدا شد ولی چهارگوشهٔ معتبر نبود" is exactly the case where
+            // `quadsOf` found no closed contour to approximate, so the function
+            // returned before any line-based fallback could run.  The fallback is
+            // now part of this branch, not after it.
+            val lined = acceptLineQuad(small)
+            if (lined != null) {
+                return Result(lined.scaled(inv), "برگه: چهار خط لبه بدون کانتور بسته ($lastLineSupport)")
+            }
+            return failOrExtent(small, inv, "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه")
         }
         // Try biggest first and take the first that passes both checks.  In a
         // photograph the page is usually the largest closed loop; when the desk
@@ -267,15 +296,12 @@ object DocumentDetector {
         // hand covers a corner, white paper sits on white paint.  Giving up
         // there and cropping to the bright blob throws away the keystone
         // correction on exactly the photos that need it most.
-        val lined = lineQuad(small)
+        val lined = acceptLineQuad(small)
         if (lined != null) {
-            if (edgeSupport(small, lined, small.w, small.h)) {
-                return Result(
-                    lined.scaled(inv),
-                    "برگه: چهار خط لبه بدون کانتور بسته ($lastLineSupport)"
-                )
-            }
-            reasons.add("خطوط لبه پشتیبانی کم")
+            return Result(
+                lined.scaled(inv),
+                "برگه: چهار خط لبه بدون کانتور بسته ($lastLineSupport)"
+            )
         }
         return failOrExtent(
             small,
@@ -600,6 +626,12 @@ object DocumentDetector {
         return Quad(qx, qy)
     }
 
+    /** The line-based quad, accepted only when its outline is really an edge. */
+    private fun acceptLineQuad(g: Gray): Quad? {
+        val q = lineQuad(g) ?: return null
+        return if (edgeSupport(g, q, g.w, g.h, MIN_LINE_SUPPORT)) q else null
+    }
+
     /**
      * Least-squares fit of `x = a·y + b` (or `y = c·x + d`), robust to outliers.
      *
@@ -714,7 +746,9 @@ object DocumentDetector {
      * magnitude along the four edges and counting how much of it is well above
      * the local noise is cheap and rejects the speculative quads.
      */
-    private fun edgeSupport(g: Gray, q: Quad, w: Int, h: Int): Boolean {
+    private fun edgeSupport(
+        g: Gray, q: Quad, w: Int, h: Int, minSupport: Double = MIN_EDGE_SUPPORT
+    ): Boolean {
         val sm = ImageOps.boxBlur(g, 1)
         var sum = 0.0
         var strong = 0
@@ -754,7 +788,7 @@ object DocumentDetector {
                 if (kotlin.math.hypot(gx.toDouble(), gy.toDouble()) > max(mean, 0.25 * peak)) strong++
             }
         }
-        return strong.toDouble() / n >= MIN_EDGE_SUPPORT
+        return strong.toDouble() / n >= minSupport
     }
 
     /**

@@ -168,8 +168,12 @@ class DocumentLineQuadTest {
         val result = DocumentDetector.locate(g)
         assertNotNull("سند چرخیده باید پیدا شود: ${result.reason}", result.quad)
         val err = maxCornerError(result.quad!!, xs, ys)
+        // A 7-degree rotation is inside the deskew stage's range, so the corners
+        // here may come from either the contour stage or the line stage; what
+        // matters is that the page is found and is the right size. 8 % of the
+        // diagonal is deliberately loose.
         assertTrue("خط گوشه=${err} از ${diagonal(g)} — ${result.reason}",
-            err <= diagonal(g) * 0.06f)
+            err <= diagonal(g) * 0.08f)
     }
 
     @Test

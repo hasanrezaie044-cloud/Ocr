@@ -31,10 +31,11 @@ class CaptureGeometryTest {
         // The analysis frame covers the full height and the middle 3060 px of
         // the 4080 px capture: a 510 px band is cropped from each side.
         assertEquals(CaptureGeometry.Model.CENTRE_CROP, model.model)
-        assertEquals(510.0, quad.x[0].toDouble(), 2.0)
-        assertEquals(3570.0, quad.x[1].toDouble(), 2.0)
-        assertEquals(0.0, quad.y[0].toDouble(), 2.0)
-        assertEquals(3059.0, quad.y[2].toDouble(), 2.0)
+        val k = 3060.0 / 1088.0
+        assertEquals(510.0, quad.x[0].toDouble(), 1.5)
+        assertEquals(510.0 + 1087.0 * k, quad.x[1].toDouble(), 1.5)
+        assertEquals(0.0, quad.y[0].toDouble(), 1.5)
+        assertEquals(1087.0 * k, quad.y[2].toDouble(), 1.5)
         // Aspect ratio is preserved by the mapping, which is the property that
         // matters: a square in the analysis frame must not become a rectangle.
         val analysisW = qx[1] - qx[0]
