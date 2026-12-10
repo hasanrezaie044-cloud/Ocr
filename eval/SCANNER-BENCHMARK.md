@@ -5,15 +5,15 @@
             with `./gradlew test` (the inputs are decoded from those JPEGs by
             `tools/bench/prepare_images.py`).
 
-                        | image | page | rows | columns | date cells | skeletons | rate | cell height | time | columns found | best generic date column |
+                        | image | page | rows | columns | date cells | skeletons | rate | cell height | time | columns found | generic date column |
 |---|---|---|---|---|---|---|---|---|---|---|
-            | | اسکن 1 | 1693x2400 | 38 | 11 | 38 | 36 | 94% | 53px | 733ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
-| | اسکن 2 | 1700x2397 | 19 | 11 | 19 | 19 | 100% | 53px | 732ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
-| | اسکن 3 | 1700x2373 | 38 | 11 | 38 | 36 | 94% | 52px | 640ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
-| | اسکن 4 | 1104x2066 | 32 | 5 | 0 | 0 | 0% | 0px | 443ms | c0،c1،c2،c3،c4 | c3 32/32
-| | اسکن ۴ (بزرگ‌شده به ۱۷۰۰px) | 1283x2400 | 32 | 7 | 0 | 0 | 0% | 0px | 529ms | c0،c1،c2،c3،c4،c5،c6 | c5 30/32
-| | اسکرین‌شات اپ — خط لولهٔ جدید | 1109x2400 | 34 | 5 | 0 | 0 | 0% | 0px | 581ms | highway،hours،km،dest،origin | —
-| | همان تصویر — مسیر قدیمی (۱۷۰۰px) | 1700x3680 | 34 | 8 | 0 | 0 | 0% | 0px | 165ms | c0،c1،c2،c3،c4،c5،c6،c7 | c7 32/34
+            | | اسکن 1 | 1693x2400 | 38 | 11 | 38 | 36 | 94% | 53px | 557ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
+| | اسکن 2 | 1700x2397 | 19 | 11 | 19 | 19 | 100% | 53px | 527ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
+| | اسکن 3 | 1700x2373 | 38 | 11 | 38 | 36 | 94% | 52px | 486ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
+| | اسکن 4 | 1104x2066 | 32 | 5 | 32 | 32 | 100% | 66px | 357ms | c0،c1،c2،c3،c4 | c3 (تاریخ) 32/32
+| | اسکن ۴ (بزرگ‌شده به ۱۷۰۰px) | 1283x2400 | 32 | 7 | 32 | 30 | 93% | 77px | 418ms | c0،c1،c2،c3،c4،c5،c6 | c5 (تاریخ) 30/32
+| | اسکرین‌شات اپ — خط لولهٔ جدید | 1109x2400 | 34 | 5 | 0 | 0 | 0% | 0px | 464ms | highway،hours،km،dest،origin | —
+| | همان تصویر — مسیر قدیمی (۱۷۰۰px) | 1700x3680 | 34 | 8 | 34 | 32 | 94% | 90px | 131ms | c0،c1،c2،c3،c4،c5،c6،c7 | c7 (تاریخ) 32/34
 
             **What the columns mean**
 
@@ -33,10 +33,11 @@
               `c1`, … mean it did not (a page with columns cut off, or an image
               too small for the rules), and the table fell back to the printed
               vertical rules — a generic table with no typed columns.
-            * *best generic date column* — for a generic table, the column with
-              the most cells whose ink segments into the 4-2-2 skeleton
+            * *generic date column* — for a generic table, the column
+              `ColumnTyper` re-typed as a date column, with the evidence: how
+              many of its cells segment into the 4-2-2 skeleton
               (`DateSkeleton.outline`, which is exactly what
-              `CellReaders.looksLikeDate` tests).  This is the production
-              fallback for a cropped page, and it is the number that says
-              whether the dates in such a scan are still *recoverable* even
-              when the template did not fit.
+              `CellReaders.looksLikeDate` tests, and what the engine uses to
+              type the column when the template did not fit).  The date cells and
+              skeletons in that row are counted *after* that promotion, i.e. as
+              the engine will read them.
