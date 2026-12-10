@@ -204,6 +204,43 @@ class RealCaptureBenchmarkTest {
             table.append("| ").append(m.row()).append('\n')
         }
 
+        // ---- what the recogniser is actually given -------------------------
+        // ScanPipeline produces two images: `rectified` (the evidence, no
+        // enhancement) and `ocr` (the chosen enhancement).  The device log for
+        // 1.5.1 shows the second one being used for *everything*, including the
+        // date cells, and it segments fewer dates than the raw page.  Measuring
+        // both says whether that suspicion is true.
+        scans.firstOrNull()?.let { (_, page) ->
+            val run = ScanPipeline.run(page, allowExtent = false)
+            val t0 = System.currentTimeMillis()
+            val ocrM = measure(
+                "اسکن ۱ — ورودی OCR (بهبودیافته)",
+                run.ocr,
+                System.currentTimeMillis() - t0
+            )
+            table.append("| ").append(ocrM.row()).append('\n')
+        }
+
+        // ---- the same scan at the sizes the device actually produced -------
+        // The 1.5.1 device report read 30 of 38 dates from 170x54 px cells, 1 of
+        // 38 from 100x31 px cells and 0 of 38 from 148x46 px cells.  Resizing the
+        // reference scan to those widths reproduces the same cell sizes on the
+        // JVM, so the reader's behaviour at the cliff can be measured instead of
+        // guessed at.
+        scans.firstOrNull()?.let { (_, page) ->
+            for (w in intArrayOf(1480, 1280, 1088)) {
+                val smaller = ImageOps.resizeToWidth(page, w)
+                val t0 = System.currentTimeMillis()
+                val run = ScanPipeline.run(smaller, allowExtent = false)
+                val m = measure(
+                    "اسکن ۱ با عرض $w px",
+                    run.rectified,
+                    System.currentTimeMillis() - t0
+                )
+                table.append("| ").append(m.row()).append('\n')
+            }
+        }
+
         // The fourth scan is only 1104 px wide, below the working width the
         // capture path guarantees.  One extra row says whether the grid failure
         // there is about resolution or about the image: enlarging adds no

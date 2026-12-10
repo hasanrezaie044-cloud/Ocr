@@ -71,7 +71,21 @@ import kotlin.math.roundToInt
  */
 object DateSkeleton {
 
-    /** Components at or below this fraction of [ref] are dots. */
+    /**
+     * Height a small cell is normalised to before it is segmented again.
+     *
+     * 64 px, so the glyphs land at 24-28 px — the population this reader's
+     * constants were measured on (the reference page's 53-54 px cells with
+     * 17-25 px glyphs).  Chosen from the device report, which shows the cliff
+     * between 54 px (30/38 segmented) and 46 px (0/24).
+     */
+    private const val NORMAL_HEIGHT = 64
+
+    /** Unsharp strength for the soft-capture hypothesis: measured on the
+     *  device's camera captures, a stroke is 2-3 px wide, so a unit-radius blur
+     *  is the right scale and 0.9 restores the edge without ringing. */
+    private const val UNSHARP_AMOUNT = 0.9
+
     private const val DOT_FRAC = 0.42f
 
     /**
@@ -218,9 +232,27 @@ object DateSkeleton {
      *         guess.
      */
     fun decode(cell: Gray, recognizer: DigitRecognizer?, singleChar: TextEngine?): Outcome? {
-        val ink = CellPreparer.stripBorderRules(
-            CellPreparer.inkMap(cell), cell.w, cell.h
-        )
+        for (prep in preparations(cell)) {
+            decodePrepared(prep, recognizer, singleChar)?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * Decode one preparation of the cell.
+     *
+     * Split out of [decode] so that every alternative in [preparations] is put
+     * through exactly the same segmentation, engines and plausibility rules.
+     * An alternative can therefore never *invent* a date the original reading
+     * would not also have had to justify.
+     */
+    private fun decodePrepared(
+        prep: Prepared,
+        recognizer: DigitRecognizer?,
+        singleChar: TextEngine?
+    ): Outcome? {
+        val cell = prep.cell
+        val ink = prep.ink
         val slots = slotsOf(cell, ink) ?: return null
         if (slots[4] !is Slot.Slash || slots[7] !is Slot.Slash) return null
 
@@ -396,8 +428,12 @@ object DateSkeleton {
      * without a model.
      */
     fun outline(cell: Gray): String? {
-        val ink = CellPreparer.stripBorderRules(CellPreparer.inkMap(cell), cell.w, cell.h)
-        val slots = slotsOf(cell, ink) ?: return null
+        for (prep in preparations(cell)) outlinePrepared(prep)?.let { return it }
+        return null
+    }
+
+    private fun outlinePrepared(prep: Prepared): String? {
+        val slots = slotsOf(prep.cell, prep.ink) ?: return null
         return buildString(10) {
             for (s in slots) append(
                 when (s) {
@@ -407,6 +443,63 @@ object DateSkeleton {
                 }
             )
         }
+    }
+
+    /**
+     * A cell image together with its ink map, i.e. one complete input to
+     * [slotsOf].
+     */
+    private class Prepared(val cell: Gray, val ink: FloatArray)
+
+    /**
+     * The cell as it arrived, followed by a bounded set of re-preparations.
+     *
+     * ## Why this exists
+     * The skeleton's measurements are expressed as fractions of the cell (see
+     * [REF_RANK], [DOT_FRAC]) precisely so that they survive a change of size —
+     * and on the reference scans that works: 36 of 38 cells segment at
+     * 170x54 px.  The device report of 1.5.1 shows two regimes where one
+     * preparation is not enough:
+     *
+     *  * **small cells** — the 924x2000 and 942x2040 captures produced
+     *    100x31 .. 156x47 px cells and read 1 and 0 of 38 dates, while the same
+     *    reader on 170x54 px cells reads 30 of 38.  At 31 px of cell height a
+     *    glyph is ~10 px and the writer's 3-4 px dot-zeros are two pixels: every
+     *    absolute constant in the segmenter ([MIN_AREA], [MIN_WIDTH]) is then
+     *    within one pixel of the dot, and the component graph collapses.
+     *  * **soft cells** — the same report logs "وضوح=۴۷۳" for the camera capture
+     *    against "۱۱۷۶۷" for the CamScanner scan of the same page, a
+     *    variance-of-Laplacian focus score twenty-four times lower.  On a soft
+     *    cell the dot-zeros smear into their neighbours and the ten components
+     *    become nine or eleven.
+     *
+     * Both are handled the way the document-analysis literature handles them —
+     * by *normalising* the crop before segmentation (size normalisation and
+     * sharpening are the standard stages of every handwriting pipeline; see the
+     * research note in `docs/SCANNER.md` §7) and by trying the alternatives in
+     * order of cost rather than betting on one.
+     *
+     * The set is deliberately small and ordered from cheapest to most
+     * invasive, and the identity preparation is always first — so a cell that
+     * already segments is never affected, and no cell can be read from a
+     * preparation that the original would have refused on geometry grounds.
+     */
+    private fun preparations(cell: Gray): List<Prepared> {
+        val out = ArrayList<Prepared>(6)
+        fun prepare(g: Gray): Prepared =
+            Prepared(g, CellPreparer.stripBorderRules(CellPreparer.inkMap(g), g.w, g.h))
+        out.add(prepare(cell))
+        // 1. Size normalisation: the height at which the constants in this file
+        //    were measured on the reference page (54 px cell, ~25 px glyphs).
+        if (cell.h < NORMAL_HEIGHT) out.add(prepare(ImageOps.scaleToHeight(cell, NORMAL_HEIGHT)))
+        // 2. Sharpening: the remedy for the soft camera capture.
+        val sharp = ImageOps.unsharp(cell, UNSHARP_AMOUNT)
+        out.add(prepare(sharp))
+        // 3. Sharpening plus a small rotation.  A hand-written row that sits a
+        //    couple of degrees off horizontal has no vertical projection valleys
+        //    between the digits, and the ten slots become eight or twelve.
+        for (d in doubleArrayOf(-3.0, 3.0)) out.add(prepare(ImageOps.rotate(sharp, d)))
+        return out
     }
 
     // ----------------------------------------------------------- engines

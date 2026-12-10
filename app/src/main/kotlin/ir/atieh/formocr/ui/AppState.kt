@@ -137,10 +137,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *
      * @param hint the quad the live preview was tracking, in [gray] coordinates
      */
+    /**
+     * Guard that admits one scan at a time.
+     *
+     * Two presses, or a press and a gallery pick, used to start two pipelines
+     * that each held a full-size page (the source, the rectified, the corrected
+     * and the OCR copy -- 30 MB or more) at the same time.  On the phone that is
+     * what turns a slow scan into a dead one: the heap fills, the collector runs
+     * between every row, and the app looks frozen until it is killed.  A second
+     * request is now refused with a log line rather than queued.
+     */
+    private val scanBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+
     fun beginScan(gray: Gray, label: String, hint: DocumentDetector.Quad? = null, allowExtent: Boolean = true) {
+        if (!scanBusy.compareAndSet(false, true)) {
+            ir.atieh.formocr.pipeline.AppLog.add("اسکن: یک اسکن در جریان است؛ درخواست تکراری نادیده گرفته شد")
+            return
+        }
         pendingLabel = label
         pendingAllowExtent = allowExtent
         viewModelScope.launch {
+            try {
             _scanning.value = "در حال پیدا کردن برگه و اصلاح پرسپکتیو…"
             val result = withContext(Dispatchers.Default) {
                 runCatching { ScanPipeline.run(gray, hint = hint, allowExtent = allowExtent) }
@@ -158,6 +175,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _pendingScan.value = result
             _pendingMode.value = ScanMode.SMART
             renderPending()
+            } finally {
+                scanBusy.set(false)
+            }
         }
     }
 
@@ -400,6 +420,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // the callback as a trailing lambda, which only binds to a function-typed
     // LAST parameter (a Boolean there swallows the lambda and fails compile).
     fun process(gray: Gray, sourceLabel: String, alreadyRectified: Boolean = false, onDone: (Long?) -> Unit) {
+        // Same single-flight rule as beginScan: two OCR jobs at once means two
+        // deskewed pages, two sets of grid masks and two engine passes alive in
+        // the same heap.  Refusing the second is what keeps a pressed-twice
+        // button from looking like a frozen app.
+        if (!scanBusy.compareAndSet(false, true)) {
+            ir.atieh.formocr.pipeline.AppLog.add("پردازش: یک پردازش در جریان است؛ درخواست تکراری نادیده گرفته شد")
+            return
+        }
         viewModelScope.launch {
             _progress.value = Progress(stage = "آماده‌سازی موتور OCR")
             ir.atieh.formocr.pipeline.AppLog.add("شروع پردازش ($sourceLabel), فریم=${gray.w}x${gray.h}")
@@ -477,6 +505,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         "(پشتهٔ کامل در گزارش تشخیص ثبت شد)"
                 )
                 onDone(null)
+            } finally {
+                scanBusy.set(false)
             }
         }
     }

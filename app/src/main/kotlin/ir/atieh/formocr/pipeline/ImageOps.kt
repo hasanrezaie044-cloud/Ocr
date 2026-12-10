@@ -572,6 +572,165 @@ object ImageOps {
         return (top * (1 - ay) + bot * ay).roundToInt().coerceIn(0, 255)
     }
 
+    /**
+     * Bilinear resample to an exact size, allowing enlargement.
+     *
+     * [cropResize] averages source pixels, which is right for shrinking and
+     * useless for growing: a 100x30 crop enlarged to 200x60 by area-averaging
+     * stays blocky and every stroke keeps its original pixel steps.  The date
+     * reader's fallback needs a genuine interpolation, because it enlarges a
+     * small cell so the segmentation thresholds land where they were measured.
+     */
+    fun scaleTo(src: Gray, outW: Int, outH: Int): Gray {
+        val w = max(1, outW)
+        val h = max(1, outH)
+        if (src.w == w && src.h == h) return src
+        val out = Gray.of(w, h)
+        val xr = (src.w - 1).toDouble() / max(1, w - 1)
+        val yr = (src.h - 1).toDouble() / max(1, h - 1)
+        for (y in 0 until h) {
+            val sy = y * yr
+            val y0 = sy.toInt().coerceIn(0, src.h - 1)
+            val y1 = min(y0 + 1, src.h - 1)
+            val ay = sy - y0
+            for (x in 0 until w) {
+                val sx = x * xr
+                val x0 = sx.toInt().coerceIn(0, src.w - 1)
+                val x1 = min(x0 + 1, src.w - 1)
+                val ax = sx - x0
+                val top = src[x0, y0] * (1 - ax) + src[x1, y0] * ax
+                val bot = src[x0, y1] * (1 - ax) + src[x1, y1] * ax
+                out[x, y] = (top * (1 - ay) + bot * ay).roundToInt().coerceIn(0, 255)
+            }
+        }
+        return out
+    }
+
+    /** Scale so the height becomes [targetH], preserving the aspect ratio. */
+    fun scaleToHeight(src: Gray, targetH: Int): Gray {
+        if (src.h == targetH) return src
+        val w = max(1, (src.w.toDouble() * targetH / src.h).roundToInt())
+        return scaleTo(src, w, targetH)
+    }
+
+    /**
+     * Unsharp mask: `src + amount * (src - blur(src))`.
+     *
+     * A camera capture of this form is measurably softer than a scan of it (the
+     * device report that motivated this change logs "وضوح=۴۷۳" for the photo
+     * against "۱۱۷۶۷" for the CamScanner scan, i.e. a focus/variance-of-Laplacian
+     * score twenty-four times lower).  On such a cell the writer's 4-5 px
+     * dot-zeros smear into their neighbours and the ten-slot skeleton collapses.
+     * Sharpening before segmentation is the cheapest standard remedy, and it is
+     * only ever applied as an *additional* hypothesis — never to a cell that
+     * already segments.
+     */
+    fun unsharp(src: Gray, amount: Double = 0.9, radius: Int = 1): Gray {
+        val r = radius.coerceAtLeast(1)
+        val blur = CellPreparer.boxBlur(src, r)
+        val out = Gray.of(src.w, src.h)
+        for (i in out.data.indices) {
+            val v = src.data[i].toInt() and 0xFF
+            val sharp = v + amount * (v - blur[i])
+            out.data[i] = sharp.roundToInt().coerceIn(0, 255).toByte()
+        }
+        return out
+    }
+
+    /**
+     * Build a [Gray] from packed ARGB ints, applying a multiple of 90 degrees of
+     * rotation while copying.
+     *
+     * The camera path used to build a rotated *bitmap* (`Bitmap.createBitmap`
+     * with a matrix), which allocates a second full-frame ARGB buffer: on a
+     * 4080x3060 sensor that is 49 MB on top of the 49 MB the decode already
+     * took, and it is the single largest allocation in the app.  Rotating here
+     * costs nothing extra because the destination is the (much smaller)
+     * greyscale page, not a colour bitmap.
+     */
+    fun fromArgbRotated(argb: IntArray, w: Int, h: Int, rotationDegrees: Int): Gray {
+        val r = normaliseRotation(rotationDegrees)
+        val size = rotatedSize(w, h, r)
+        val out = Gray.of(size[0], size[1])
+        for (dy in 0 until size[1]) {
+            for (dx in 0 until size[0]) {
+                out[dx, dy] = luma(argb[rotatedIndex(dx, dy, size[0], size[1], r)])
+            }
+        }
+        return out
+    }
+
+    /** 0, 90, 180 or 270 — the only rotations a camera reports. */
+    fun normaliseRotation(degrees: Int): Int = ((degrees % 360) + 360) % 360 / 90 * 90
+
+    /** Size of the frame after a clockwise rotation of [rotation] degrees. */
+    fun rotatedSize(w: Int, h: Int, rotation: Int): IntArray {
+        val r = normaliseRotation(rotation)
+        return if (r == 90 || r == 270) intArrayOf(h, w) else intArrayOf(w, h)
+    }
+
+    /**
+     * Index into the *source* row-major buffer of the pixel that lands at
+     * `(dx, dy)` of a clockwise-rotated destination of size [destW] x [destH].
+     *
+     * The one place where the rotation arithmetic lives: the camera path reads
+     * a bitmap row by row and writes straight into the greyscale page with this,
+     * and [fromArgbRotated] uses it for the JVM tests, so the two cannot drift
+     * apart.  Rotation is clockwise, which is what `ImageInfo.rotationDegrees`
+     * and `ImageProxy.imageInfo.rotationDegrees` both report.
+     */
+    fun rotatedIndex(dx: Int, dy: Int, destW: Int, destH: Int, rotation: Int): Int {
+        return when (normaliseRotation(rotation)) {
+            90 -> {
+                // dest is destW x destH = srcH x srcW
+                val srcW = destH
+                val srcH = destW
+                val x = dy
+                val y = srcH - 1 - dx
+                y * srcW + x
+            }
+            180 -> {
+                val srcW = destW
+                val x = srcW - 1 - dx
+                val y = destH - 1 - dy
+                y * srcW + x
+            }
+            270 -> {
+                val srcW = destH
+                val x = srcW - 1 - dy
+                val y = dx
+                y * srcW + x
+            }
+            else -> dy * destW + dx
+        }
+    }
+
+    /**
+     * Where the source pixel `(x, y)` lands after a clockwise rotation: the
+     * inverse of [rotatedIndex], as `[dx, dy]`.
+     *
+     * The camera path walks the decoded bitmap one source row at a time (which
+     * keeps only one row of colour pixels alive) and therefore needs the forward
+     * mapping; [fromArgbRotated] needs the inverse one.  Both are unit-tested
+     * against each other, so a rotation cannot be half-applied.
+     */
+    fun rotationDestFor(x: Int, y: Int, w: Int, h: Int, rotation: Int): IntArray {
+        return when (normaliseRotation(rotation)) {
+            90 -> intArrayOf(h - 1 - y, x)
+            180 -> intArrayOf(w - 1 - x, h - 1 - y)
+            270 -> intArrayOf(y, w - 1 - x)
+            else -> intArrayOf(x, y)
+        }
+    }
+
+    /** Rec.601 luma, integer maths, as in [fromArgb]. */
+    private fun luma(p: Int): Int {
+        val r = (p shr 16) and 0xFF
+        val g = (p shr 8) and 0xFF
+        val b = p and 0xFF
+        return (r * 299 + g * 587 + b * 114) / 1000
+    }
+
     /** Area-average resample of a rectangle, with a perspective-free scale. */
     fun cropResize(src: Gray, x0: Int, y0: Int, x1: Int, y1: Int, outW: Int, outH: Int): Gray {
         val cw = max(1, x1 - x0); val ch = max(1, y1 - y0)

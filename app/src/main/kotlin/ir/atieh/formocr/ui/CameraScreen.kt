@@ -66,6 +66,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.core.content.ContextCompat
 import ir.atieh.formocr.pipeline.AppLog
+import ir.atieh.formocr.pipeline.CaptureBudget
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageLoader
 import ir.atieh.formocr.pipeline.ImageOps
@@ -73,6 +74,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 import ir.atieh.formocr.pipeline.PersianText
 
 /**
@@ -743,33 +745,32 @@ fun CameraScreen(
                                         // Rotation must be read *before* close():
                                         // ImageProxy rejects access afterwards.
                                         val rotation = image.imageInfo.rotationDegrees
-                                        val bitmap = image.toBitmap()
-                                        val bitmapWH = "${bitmap.width}x${bitmap.height}"
+                                        val rawWH = "${image.width}x${image.height}"
+                                        // The JPEG bytes are copied out of the
+                                        // proxy and the proxy is closed before
+                                        // the decode: holding a CameraX buffer
+                                        // while decoding a 12 MP frame is what
+                                        // makes the *camera* stall, not just the
+                                        // app.
+                                        val bytes = image.planes.firstOrNull()?.buffer?.let { buf ->
+                                            val out = ByteArray(buf.remaining())
+                                            buf.get(out)
+                                            out
+                                        } ?: ByteArray(0)
                                         image.close()
-                                        // A phone held upright but mounted
-                                        // landscape would otherwise arrive
-                                        // sideways and the row detector would
-                                        // read the table as columns.
-                                        val upright = if (rotation % 360 != 0) {
-                                            val m = android.graphics.Matrix().apply {
-                                                postRotate(rotation.toFloat())
-                                            }
-                                            android.graphics.Bitmap.createBitmap(
-                                                bitmap, 0, 0, bitmap.width, bitmap.height, m, true
-                                            ).also { if (it !== bitmap) bitmap.recycle() }
-                                        } else bitmap
-                                        // Keep far more of the sensor than the
-                                        // old 1700 px width did.  The page is
-                                        // ~85 % of a 4080 px frame, so 2600 px
-                                        // leaves the sheet at ~2200 px before
-                                        // rectification -- the size at which the
-                                        // hand-written dates segment.  The old
-                                        // 1700 px width produced 135x37 px date
-                                        // cells and read 0 of 38.
-                                        val gray = bitmapToGray(upright, CAPTURE_WORKING_WIDTH)
+                                        // Decoded straight at the working width
+                                        // and rotated while it is converted to
+                                        // greyscale: no full-size ARGB bitmap and
+                                        // no second bitmap to rotate it (see
+                                        // CaptureBudget -- that pair was 98 MB
+                                        // on a 12 MP frame, and the device report
+                                        // for 1.5.1 shows the app stalling after
+                                        // a camera scan until the cache was
+                                        // cleared).
+                                        val gray = jpegToGray(bytes, rotation)
                                         AppLog.add(
                                             "عکس: موفق در ${AppLog.since(started)} — " +
-                                                "خام=${bitmapWH} چرخش=${rotation}° " +
+                                                "خام=$rawWH چرخش=${rotation}° " +
                                                 "پردازش=${gray.w}x${gray.h}"
                                         )
                                         // The quad the preview locked onto, in
@@ -863,53 +864,85 @@ fun CameraScreen(
     }
 }
 
-/** Working width a camera capture is reduced to before the scanner sees it. */
-private const val CAPTURE_WORKING_WIDTH = 2600
-
 /**
- * Convert a captured bitmap to luminance at a bounded width.
+ * Decode a captured JPEG at the width the heap can afford, and return it as a
+ * rotated greyscale page.
  *
- * Bitmap -> ARGB int array -> Gray is the obvious route and it allocates
- * 4 bytes per pixel for the whole frame (36 MB at 2600x3466 on top of the
- * 50 MB capture): three of those alive at once is how an 8 GB phone still runs
- * out of heap.  This walks the bitmap a row at a time with one reusable row
- * buffer, so the peak is the bitmap plus the output.
- *
- * Width is bounded rather than height because the form is portrait: the width
- * is what the recognisers see as the table's extent.
+ * Three allocations used to exist for every press and only one of them is
+ * needed: the full-size decode (`BitmapFactory` of a 4080x3060 JPEG is 49 MB),
+ * the rotated copy (`Bitmap.createBitmap` with a matrix is another 49 MB), and
+ * the greyscale page.  The first is avoided by decoding *to* the working size
+ * (API 28+ `ImageDecoder.setTargetSize`, else `inSampleSize` + one scale), the
+ * second by rotating during the row-by-row conversion
+ * ([ImageOps.rotationDestFor]).  What is left is one bitmap at the working size
+ * and the page itself.
  */
-private fun bitmapToGray(src: android.graphics.Bitmap, targetWidth: Int): Gray {
-    var work = src
-    var owned = false
-    if (src.width > targetWidth) {
-        val f = targetWidth.toDouble() / src.width
-        val nw = targetWidth
-        val nh = (src.height * f).toInt().coerceAtLeast(1)
-        work = try {
-            android.graphics.Bitmap.createScaledBitmap(src, nw, nh, true).also { owned = true }
-        } catch (t: Throwable) {
-            AppLog.add("عکس: کوچک‌سازی ناموفق؛ اندازهٔ اصلی استفاده شد", t)
-            src
+private fun jpegToGray(bytes: ByteArray, rotation: Int): Gray {
+    if (bytes.isEmpty()) throw IllegalStateException("تصویر دوربین خالی بود")
+    val maxHeap = Runtime.getRuntime().maxMemory()
+    // Header only: `inJustDecodeBounds` fills the size without allocating the
+    // pixels, which is exactly what the budget needs to know beforehand.
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    val srcW = bounds.outWidth
+    val srcH = bounds.outHeight
+    if (srcW <= 0 || srcH <= 0) throw IllegalStateException("ابعاد تصویر دوربین خوانده نشد")
+    val width = CaptureBudget.workingWidth(maxHeap, srcW, srcH)
+    AppLog.add(CaptureBudget.describe(maxHeap, srcW, srcH, width))
+    val bitmap = decodeAtWidth(bytes, width, srcW, srcH)
+    try {
+        return bitmapToGrayRotated(bitmap, rotation)
+    } finally {
+        if (!bitmap.isRecycled) bitmap.recycle()
+    }
+}
+
+/** Decode [bytes] so its width is about [width], without ever holding the full frame. */
+private fun decodeAtWidth(bytes: ByteArray, width: Int, srcW: Int, srcH: Int): android.graphics.Bitmap {
+    val targetH = (srcH.toDouble() * width / srcW).roundToInt().coerceAtLeast(1)
+    if (android.os.Build.VERSION.SDK_INT >= 28) {
+        val source = android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
+        return android.graphics.ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+            decoder.setTargetSize(width, targetH)
+            decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
         }
     }
-    val w = work.width
-    val h = work.height
-    val out = ByteArray(w * h)
-    val row = IntArray(w)
-    for (y in 0 until h) {
-        work.getPixels(row, 0, w, 0, y, w, 1)
-        val base = y * w
-        for (x in 0 until w) {
+    // API 26-27: power-of-two subsampling (the decoder's only cheap control),
+    // then one bilinear scale to the exact working width.
+    var sample = 1
+    while (srcW / (sample * 2) >= width) sample *= 2
+    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+    val sampled = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        ?: throw IllegalStateException("رمزگشایی تصویر دوربین ناموفق بود")
+    if (sampled.width <= width) return sampled
+    val scaled = android.graphics.Bitmap.createScaledBitmap(sampled, width, targetH, true)
+    if (scaled !== sampled) sampled.recycle()
+    return scaled
+}
+
+/**
+ * Greyscale conversion that applies the capture rotation on the way through.
+ *
+ * One source row of packed ARGB is alive at a time, and the destination is the
+ * greyscale page, so the peak is the bitmap plus the page.
+ */
+private fun bitmapToGrayRotated(src: android.graphics.Bitmap, rotation: Int): Gray {
+    val size = ImageOps.rotatedSize(src.width, src.height, rotation)
+    val out = Gray.of(size[0], size[1])
+    val row = IntArray(src.width)
+    for (y in 0 until src.height) {
+        src.getPixels(row, 0, src.width, 0, y, src.width, 1)
+        for (x in 0 until src.width) {
             val p = row[x]
             val r = (p shr 16) and 0xFF
             val g = (p shr 8) and 0xFF
             val b = p and 0xFF
-            out[base + x] = ((r * 299 + g * 587 + b * 114) / 1000).toByte()
+            val v = ((r * 299 + g * 587 + b * 114) / 1000).toByte()
+            val d = ImageOps.rotationDestFor(x, y, src.width, src.height, rotation)
+            out.data[d[1] * size[0] + d[0]] = v
         }
     }
-    if (owned && work !== src) work.recycle()
-    src.recycle()
-    return Gray(w, h, out)
+    return out
 }
 
 /**

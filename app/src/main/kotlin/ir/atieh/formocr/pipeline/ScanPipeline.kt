@@ -52,6 +52,17 @@ object ScanPipeline {
      */
     const val TARGET_LONG_EDGE = 2400
 
+    /**
+     * Width a camera capture is decoded at before the scanner sees it.
+     *
+     * 2600, not the 1700 the pipeline was tuned at: the page is ~85 % of a
+     * 4080 px frame, so 2600 leaves the sheet at ~2200 px across — the size at
+     * which the hand-written dates segment.  The actual width used on a given
+     * phone comes from [CaptureBudget], which lowers it when the heap cannot
+     * carry it; this is the ceiling, not a promise.
+     */
+    const val CAPTURE_WORKING_WIDTH = 2600
+
     /** Below this a page is not worth enlarging; the capture simply is small. */
     const val MIN_LONG_EDGE = 1500
 
