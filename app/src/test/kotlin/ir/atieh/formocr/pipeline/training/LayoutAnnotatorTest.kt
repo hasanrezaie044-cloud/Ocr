@@ -160,8 +160,12 @@ class LayoutAnnotatorTest {
         val back = LayoutAnnotator.fromJson(Json.write(a.toJson()))
         assertNotNull(back)
         back!!
-        assertEquals(a.rows, back.rows)
-        assertEquals(a.cols, back.cols)
+        // JSON carries six decimals, which is 0.0015 px on a 1500 px page — far
+        // below the 0.4 % minimum gap, and far below what a drag can express.
+        assertEquals(a.rows.size, back.rows.size)
+        for (i in a.rows.indices) assertEquals(a.rows[i].toDouble(), back.rows[i].toDouble(), 1e-5)
+        assertEquals(a.cols.size, back.cols.size)
+        for (i in a.cols.indices) assertEquals(a.cols[i].toDouble(), back.cols[i].toDouble(), 1e-5)
         assertEquals(a.cells.size, back.cells.size)
         assertEquals(merged, back.cells.first { it.isMerged })
         assertEquals(a.assignments[7], back.assignments[7])

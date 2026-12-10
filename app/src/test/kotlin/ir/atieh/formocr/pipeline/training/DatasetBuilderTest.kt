@@ -125,7 +125,7 @@ class DatasetBuilderTest {
     }
 
     @Test
-    fun `readiness counts what is needed per category`() {
+    fun `a small category is reported but no longer blocks anything`() {
         val rows = (1..60).map {
             sample("واژهٔ$it", category = SampleCategory.TEXT, group = "doc-${it % 6}", hash = "t$it")
         } + (1..10).map {
@@ -136,7 +136,11 @@ class DatasetBuilderTest {
         val date = r.readiness.first { it.category == SampleCategory.DATE }
         assertTrue(text.ok)
         assertFalse(date.ok)
-        assertFalse(r.ready)
+        // The 50-sample floor used to refuse the run outright.  It is now a
+        // recommendation: the run is allowed and the warning carries the counts.
+        assertTrue(r.ready)
+        assertTrue(r.small)
+        assertTrue(r.warnings.any { it.contains("کم است") })
         assertTrue(DatasetBuilder.describe(r).contains("گروه"))
     }
 

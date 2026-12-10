@@ -59,8 +59,10 @@ class LayoutFeaturesTest {
         assertTrue("fragmentation ${cols[200][4]}", cols[200][4] <= 0.05f)
 
         // The horizontal rule is one row of ink over the page's whole width.
-        assertTrue(rows[300][1] > 0.9f)
-        assertTrue(rows[100][1] < 0.02f)
+        // Feature 0 is coverage; feature 1 averages three neighbouring
+        // positions, so a single-pixel rule reads low there by construction.
+        assertTrue(rows[300][0] > 0.9f)
+        assertTrue(rows[100][0] < 0.02f)
     }
 
     @Test
@@ -82,11 +84,14 @@ class LayoutFeaturesTest {
     }
 
     @Test
-    fun aTinyPageDoesNotCrashTheBlur() {
+    fun aTinyPageIsRescaledInsteadOfCrashingTheBlur() {
+        // The mask is computed at WORK_WIDTH whatever it is handed, because the
+        // model only ever saw 800-wide pages.
         val small = Gray.of(40, 30, 255)
         for (y in 10..11) for (x in 0 until 40) small[x, y] = 0
         val mask = LayoutFeatures.inkMask(small)
-        assertEquals(1, mask[20, 10])
+        assertEquals(LayoutFeatures.WORK_WIDTH, mask.w)
+        assertTrue(mask.data.count { (it.toInt() and 0xFF) != 0 } > 0)
         assertTrue(LayoutFeatures.features(mask, LayoutFeatures.Axis.COLUMNS).isNotEmpty())
     }
 }

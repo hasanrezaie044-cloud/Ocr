@@ -1,5 +1,7 @@
 package ir.atieh.formocr.pipeline.training
 
+import ir.atieh.formocr.pipeline.PersianText
+
 /** Which side of an experiment a sample lands on. */
 enum class SplitName(val key: String, val labelFa: String) {
     TRAIN("train", "آموزش"),
@@ -185,14 +187,17 @@ object DatasetBuilder {
         // whether a 0.97 was measured on 38 documents or on three.
         for ((category, count) in byCategory.toSortedMap(compareBy { it.key })) {
             if (count < config.minReadiness) {
-                warnings += "دادهٔ «${category.labelFa}» کم است: ${count} نمونه از ${ordered.size} برگه " +
-                    "(پیشنهاد ${config.minReadiness}). اجرای آزمایشی آزاد است، ولی اعداد آزمون " +
-                    "در این اندازه شاهد نیستند."
+                warnings += "دادهٔ «${category.labelFa}» کم است: " +
+                    PersianText.toPersianDigits("$count") + " نمونه از " +
+                    PersianText.toPersianDigits("${ordered.size}") + " برگه (پیشنهاد " +
+                    PersianText.toPersianDigits("${config.minReadiness}") + "). اجرای آزمایشی آزاد است، " +
+                    "ولی اعداد آزمون در این اندازه شاهد نیستند."
             }
         }
         if (ordered.size in 1..2 && splits.isNotEmpty()) {
-            warnings += "با ${ordered.size} برگه نمی‌توان آزمون مستقل ساخت؛ همهٔ نمونه‌ها در آموزش " +
-                "می‌مانند و هیچ عدد آزمونی گزارش نمی‌شود."
+            warnings += "با " + PersianText.toPersianDigits("${ordered.size}") +
+                " برگه نمی‌توان آزمون مستقل ساخت؛ همهٔ نمونه‌ها در آموزش می‌مانند و هیچ عدد آزمونی " +
+                "گزارش نمی‌شود."
         }
         for (mode in listOf(SplitName.VALIDATION, SplitName.TEST)) {
             val n = splits.count { it.split == mode }

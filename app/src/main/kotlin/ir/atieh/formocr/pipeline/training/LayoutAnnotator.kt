@@ -276,7 +276,7 @@ class LayoutAnnotator(
         const val MIN_GAP = 0.004f
 
         fun fromJson(text: String): LayoutAnnotator? {
-            val o = Json.parse(text) as? Map<*, *> ?: return null
+            val o = runCatching { Json.parse(text) }.getOrNull() as? Map<*, *> ?: return null
             val rows = floats(o["rows"]) ?: return null
             val cols = floats(o["cols"]) ?: return null
             val cells = ArrayList<CellSpan>()
