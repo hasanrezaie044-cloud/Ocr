@@ -141,10 +141,16 @@ object PromotionGate {
          * cannot read.  Promoting it because it happens to be the first one
          * would ship a broken reader in place of a working one.
          */
-        val maxCer: Double = 0.5
+        val maxCer: Double = 0.5,
+
+        /** Smallest layout metric gain that counts as an improvement. */
+        val minLayoutGain: Double = 0.005
     )
 
     data class Decision(val promote: Boolean, val reasonsFa: List<String>, val notesFa: List<String>)
+
+    /** Held-out documents a layout card must have been measured on. */
+    private const val MIN_LAYOUT_TEST_DOCUMENTS = 3
 
     /** Accuracy metrics, where bigger is better. */
     private val ACCURACY_KEYS = listOf("digits_exact", "dates_exact", "amounts_exact", "text_exact", "codes_exact")
@@ -154,6 +160,7 @@ object PromotionGate {
         baseline: ModelCard?,
         config: Config = Config()
     ): Decision {
+        if (candidate.category == ModelCategory.LAYOUT) return decideLayout(candidate, baseline, config)
         val reasons = ArrayList<String>()
         val notes = ArrayList<String>()
 
@@ -203,12 +210,94 @@ object PromotionGate {
         return Decision(reasons.isEmpty(), reasons, notes)
     }
 
+    /**
+     * Layout metrics, where bigger is better.
+     *
+     * Text metrics are deliberately absent: a layout model has no transcript to
+     * compare, and a CER on a card that never read a character would be a
+     * number about nothing.  Keeping the two families separate is the point of
+     * the category.
+     */
+    private val LAYOUT_KEYS = listOf("layout_rows_f1", "layout_cols_f1", "layout_cells", "layout_tables")
+
+    /**
+     * The promotion rule for a structural model.
+     *
+     * It must beat the *measured geometry* — not merely train — on at least one
+     * boundary metric, and it may not lose on any of the four.  The baseline is
+     * the previous production card when one exists; otherwise the trainer's own
+     * projection-peak numbers from the same held-out pages (`baseline_*` keys).
+     * If neither is present the model cannot be promoted at all: "improved"
+     * without a comparison is an opinion.
+     */
+    private fun decideLayout(candidate: ModelCard, baseline: ModelCard?, config: Config): Decision {
+        val reasons = ArrayList<String>()
+        val notes = ArrayList<String>()
+        val missing = LAYOUT_KEYS.filter { candidate.metrics[it] == null }
+        if (missing.isNotEmpty()) {
+            reasons += "سنجهٔ ساختار جدول ناقص است (${missing.joinToString("، ")})."
+            return Decision(false, reasons, notes)
+        }
+        val docs = candidate.metrics["test_documents"]?.toInt() ?: 0
+
+        fun baseOf(key: String): Double? =
+            baseline?.metrics?.get(key) ?: candidate.metrics["baseline_$key"]
+
+        val baseRows = baseOf("layout_rows_f1")
+        val baseCols = baseOf("layout_cols_f1")
+        if (baseRows == null || baseCols == null) {
+            reasons += "مبنای مقایسه اندازه‌گیری نشده؛ ارتقای مدل ساختار بدون مقایسه مجاز نیست."
+            return Decision(false, reasons, notes)
+        }
+        if (docs < MIN_LAYOUT_TEST_DOCUMENTS) {
+            reasons += "برگه‌های آزمون کافی نیست (${docs} برگه؛ حداقل ${MIN_LAYOUT_TEST_DOCUMENTS}) — " +
+                "با این تعداد، بهتر بودن یک تصادف است."
+        }
+        val cand = LAYOUT_KEYS.associateWith { candidate.metrics.getValue(it) }
+        val rowsGain = cand.getValue("layout_rows_f1") - baseRows
+        val colsGain = cand.getValue("layout_cols_f1") - baseCols
+        if (rowsGain < -config.maxAccuracyDrop) {
+            reasons += "دقت مرز ردیف افت کرد: از ${fmt(baseRows)} به ${fmt(cand.getValue("layout_rows_f1"))}."
+        }
+        if (colsGain < -config.maxAccuracyDrop) {
+            reasons += "دقت مرز ستون افت کرد: از ${fmt(baseCols)} به ${fmt(cand.getValue("layout_cols_f1"))}."
+        }
+        for (key in listOf("layout_cells", "layout_tables")) {
+            val b = baseOf(key) ?: continue
+            val a = cand.getValue(key)
+            if (a < b - config.maxAccuracyDrop) {
+                reasons += "${label(key)} افت کرد: از ${fmt(b)} به ${fmt(a)}."
+            }
+        }
+        if (rowsGain < config.minLayoutGain && colsGain < config.minLayoutGain) {
+            reasons += "بهبود کافی نیست: مرز ردیف ${signed(rowsGain)}، مرز ستون ${signed(colsGain)} " +
+                "(حد لازم ${signed(config.minLayoutGain)} در یکی از دو)."
+        }
+        if (reasons.isEmpty()) {
+            notes += "ساختار جدول بهتر شد: ردیف ${signed(rowsGain)}، ستون ${signed(colsGain)} " +
+                "روی ${docs} برگهٔ آزمون، بدون افت در سنجه‌های دیگر."
+        }
+        if (docs in MIN_LAYOUT_TEST_DOCUMENTS..(MIN_LAYOUT_TEST_DOCUMENTS * 3)) {
+            notes += "این اندازه کوچک است؛ نتیجه معتبر ولی کم‌نمونه است."
+        }
+        return Decision(reasons.isEmpty(), reasons, notes)
+    }
+
+    private fun signed(v: Double): String =
+        (if (v >= 0) "+" else "") + ir.atieh.formocr.pipeline.PersianText.toPersianDigits(
+            String.format(java.util.Locale.US, "%.3f", v)
+        )
+
     private fun label(key: String): String = when (key) {
         "digits_exact" -> "دقت کامل ارقام"
         "dates_exact" -> "دقت تاریخ"
         "amounts_exact" -> "دقت مبلغ"
         "text_exact" -> "دقت متن"
         "codes_exact" -> "دقت کد"
+        "layout_rows_f1" -> "دقت مرز ردیف"
+        "layout_cols_f1" -> "دقت مرز ستون"
+        "layout_cells" -> "دقت محلی‌سازی خانه"
+        "layout_tables" -> "دقت یافتن جدول"
         else -> key
     }
 

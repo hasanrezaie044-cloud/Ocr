@@ -5,7 +5,19 @@ import ir.atieh.formocr.pipeline.PersianText
 /** Which recogniser a sample belongs to.  They are trained separately. */
 enum class ModelCategory(val key: String, val labelFa: String) {
     TEXT("text", "متن فارسی"),
-    DIGITS("digits", "ارقام");
+    DIGITS("digits", "ارقام"),
+
+    /**
+     * The table-structure scorer: rows, columns and cell boundaries.
+     *
+     * Its own category because it answers a different question from the two
+     * above — *where* the boxes are, not *what* they say — and because the
+     * promotion gate must judge it on layout metrics (boundary F1, cell
+     * accuracy, table detection) rather than on character error rate.  A layout
+     * model that improves CER is a coincidence; one that improves CER while
+     * losing boundaries is a regression.
+     */
+    LAYOUT("layout", "ساختار جدول");
 
     companion object {
         fun of(key: String?): ModelCategory? = entries.firstOrNull { it.key == key }

@@ -149,4 +149,75 @@ class ModelRegistryTest {
             dir.deleteRecursively()
         }
     }
+
+    // ------------------------------------------------- structural promotion
+
+    private fun layoutCard(
+        rows: Double,
+        cols: Double,
+        cells: Double = 0.3,
+        tables: Double = 0.4,
+        baseRows: Double = 0.58,
+        baseCols: Double = 0.84,
+        docs: Int = 20
+    ) = card(
+        id = "layout-${rows}-${cols}", cer = 1.0, testSamples = docs,
+        category = ModelCategory.LAYOUT,
+        metrics = mapOf(
+            "layout_rows_f1" to rows,
+            "layout_cols_f1" to cols,
+            "layout_cells" to cells,
+            "layout_tables" to tables,
+            "baseline_layout_rows_f1" to baseRows,
+            "baseline_layout_cols_f1" to baseCols,
+            "baseline_layout_cells" to 0.29,
+            "baseline_layout_tables" to 0.40,
+            "test_documents" to docs.toDouble()
+        )
+    )
+
+    @Test
+    fun aLayoutModelIsJudgedOnBoundariesNotOnCer() {
+        // A structural card carries no CER at all; the text gate would refuse it
+        // for the wrong reason, so the layout gate must never look for one.
+        val decision = PromotionGate.decide(layoutCard(0.60, 0.87), null)
+        assertTrue(decision.reasonsFa.joinToString(" "), decision.promote)
+        assertTrue(decision.notesFa.isNotEmpty())
+    }
+
+    @Test
+    fun aLayoutModelThatDoesNotBeatTheGeometryIsRefused() {
+        val decision = PromotionGate.decide(layoutCard(0.58, 0.84), null)
+        assertFalse(decision.promote)
+        assertTrue(decision.reasonsFa.joinToString(" ").contains("بهبود"))
+    }
+
+    @Test
+    fun aLayoutModelThatLosesAColumnOrACellIsRefusedEvenIfRowsImprove() {
+        val weakerCells = PromotionGate.decide(layoutCard(0.62, 0.88, cells = 0.20), null)
+        assertFalse(weakerCells.promote)
+        val weakerCols = PromotionGate.decide(layoutCard(0.70, 0.70), null)
+        assertFalse(weakerCols.promote)
+    }
+
+    @Test
+    fun aLayoutModelWithNoMeasuredBaselineCannotBePromoted() {
+        val naked = card(
+            id = "layout-nobase", cer = 1.0, category = ModelCategory.LAYOUT,
+            metrics = mapOf(
+                "layout_rows_f1" to 0.9, "layout_cols_f1" to 0.9,
+                "layout_cells" to 0.9, "layout_tables" to 0.9, "test_documents" to 50.0
+            )
+        )
+        val decision = PromotionGate.decide(naked, null)
+        assertFalse(decision.promote)
+        assertTrue(decision.reasonsFa.joinToString(" ").contains("مبنا"))
+    }
+
+    @Test
+    fun aLayoutModelMeasuredOnTooFewDocumentsIsRefused() {
+        val decision = PromotionGate.decide(layoutCard(0.70, 0.90, docs = 2), null)
+        assertFalse(decision.promote)
+        assertTrue(decision.reasonsFa.joinToString(" ").contains("آزمون"))
+    }
 }

@@ -118,7 +118,8 @@ fun TrainingCenterScreen(
     appVersion: String,
     onBack: () -> Unit,
     onNewSample: () -> Unit,
-    onModels: () -> Unit
+    onModels: () -> Unit,
+    onLayoutEditor: () -> Unit = {}
 ) {
     val samples by vm.samples.collectAsStateWithLifecycle()
     val counts by vm.counts.collectAsStateWithLifecycle()
@@ -185,6 +186,7 @@ fun TrainingCenterScreen(
                         onBuild = { vm.buildDataset() },
                         onExport = { zipPicker.launch("formocr-dataset-${System.currentTimeMillis()}.zip") },
                         onModels = onModels,
+                        onLayoutEditor = onLayoutEditor,
                         canExport = dataset != null
                     )
                 }
@@ -313,6 +315,7 @@ private fun ActionGrid(
     onBuild: () -> Unit,
     onExport: () -> Unit,
     onModels: () -> Unit,
+    onLayoutEditor: () -> Unit,
     canExport: Boolean
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -347,6 +350,15 @@ private fun ActionGrid(
             }
         }
         OutlinedButton(
+            onClick = onLayoutEditor,
+            modifier = Modifier.fillMaxWidth().height(46.dp),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("ساختار جدول: برچسب‌گذاری یک برگه", fontSize = 13.sp)
+        }
+        OutlinedButton(
             onClick = onModels,
             modifier = Modifier.fillMaxWidth().height(46.dp),
             shape = RoundedCornerShape(14.dp)
@@ -375,10 +387,20 @@ private fun DatasetCard(d: DatasetBuilder.Result) {
             )
             if (!d.ready) {
                 Text(
-                    "دادهٔ کافی برای آموزش نیست. حد لازم هر دسته: " +
-                        d.readiness.joinToString("، ") { "${it.category.labelFa} ${fa(it.count)}/${fa(it.needed)}" },
+                    "هیچ نمونهٔ تأییدشده‌ای نیست. یک برگه بارگذاری کنید یا یک خانه را ثبت کنید.",
                     style = MaterialTheme.typography.labelSmall,
                     color = ReviewColors.uncertain
+                )
+            } else {
+                // Counts are always shown, and the recommendation is labelled as
+                // a recommendation — it no longer blocks collection or runs.
+                Text(
+                    "نمونه‌ها: " + d.readiness.joinToString("، ") {
+                        "${it.category.labelFa} ${fa(it.count)}" +
+                            (if (!it.ok) " (پیشنهاد ${fa(it.needed)})" else "")
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             for (w in d.warnings) {
@@ -840,6 +862,7 @@ fun ModelManagerScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                 TextButton(onClick = {
                     vm.rollbackModel(ModelCategory.TEXT)
                     vm.rollbackModel(ModelCategory.DIGITS)
+                    vm.rollbackModel(ModelCategory.LAYOUT)
                     confirmRollback = false
                 }) { Text("بازگردان") }
             },

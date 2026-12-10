@@ -13,8 +13,8 @@ android {
         applicationId = "ir.atieh.formocr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.6.1"
+        versionCode = 13
+        versionName = "1.7.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -50,11 +50,25 @@ android {
             // either way so the two cases are never confused.  A proper
             // distribution key still requires the RELEASE_* secrets.
             val storePath = System.getenv("RELEASE_KEYSTORE_PATH")
+            // The bundled key exists for one reason: an update must install over
+            // the previous version, and Android only allows that when both APKs
+            // carry the *same* signature.  The previous fallback signed every CI
+            // run with a freshly generated debug key, so every release had a new
+            // certificate and every update needed an uninstall.  A keystore that
+            // is regenerated is not a keystore; this one is fixed, committed, and
+            // its certificate is pinned in CI (see .github/workflows/android.yml).
+            val bundled = rootProject.file("keystore/formocr-release.p12")
             if (storePath != null && file(storePath).exists()) {
                 storeFile = file(storePath)
                 storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("RELEASE_KEY_ALIAS")
                 keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+            } else if (bundled.exists()) {
+                storeFile = bundled
+                storeType = "pkcs12"
+                storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD") ?: "formocr2026"
+                keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: "formocr"
+                keyPassword = System.getenv("RELEASE_KEY_PASSWORD") ?: "formocr2026"
             } else {
                 storeFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
                 storePassword = "android"

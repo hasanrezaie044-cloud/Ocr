@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import ir.atieh.formocr.pipeline.layout.LayoutProposal
 
 /**
  * Detects the printed table grid of the work form.
@@ -98,7 +99,13 @@ class FormGridDetector(
          * are *measured* vertical strokes of some table we have no model of:
          * usable, but not a claim about which column is the date.
          */
-        val templateMatched: Boolean = true
+        val templateMatched: Boolean = true,
+        /**
+         * True when at least one row boundary came from the layout scorer rather
+         * than from a measured printed rule.  Recorded, not hidden: an assisted
+         * grid must be reportable as such.
+         */
+        val layoutAssisted: Boolean = false
     ) {
         val rows: Int get() = rowTops.size - 1
     }
@@ -130,7 +137,17 @@ class FormGridDetector(
         }
     }
 
-    fun detect(gray: Gray): Grid? {
+    /**
+     * [assist] is the layout scorer's opinion on where the row and column
+     * boundaries are, or null when no layout model is in production.
+     *
+     * It is used the narrow way the measurement supports: *measured* rules stay
+     * authoritative, and a proposal only fills a gap where a rule is broken,
+     * faint or missing.  The scorer was not allowed to move a detected rule even
+     * on the synthetic corpus where it scores 0.59 row F1 against 0.58 — a
+     * two-point margin is not licence to overwrite the evidence.
+     */
+    fun detect(gray: Gray, assist: LayoutProposal? = null): Grid? {
         val flat = ImageOps.flattenBackground(gray, radius = max(8, min(gray.w, gray.h) / 60))
         // window 41 / k 0.5 measured on the reference scans: this is the point
         // where the printed rules separate from the paper without the mask
@@ -202,7 +219,17 @@ class FormGridDetector(
             return null
         }
         val bodyTops = kept.map { hRows[it] }
-        val rows = bodyTops.size - 1
+        val assistRowsY = assist?.let { rowsToPixels(it.rows, gray.h) } ?: emptyList()
+        val mergedTops = mergeAssistRows(bodyTops.map { it.first }, assistRowsY)
+        val assistedRows = mergedTops.size - bodyTops.size
+        if (assistedRows > 0) {
+            AppLog.add(
+                "تشخیص جدول: ${assistedRows} مرز ردیف از مدل ساختار جدول " +
+                    "(${"%.2f".format(assist?.confidence ?: 0f)}) پیشنهاد شد؛ " +
+                    "خطوط اندازه‌گیری‌شده جابه‌جا نشدند"
+            )
+        }
+        val rows = mergedTops.size - 1
         // The form has 28-42 data rows, depending on the month, but the table
         // engine is deliberately not specialised to it: any ruled table with
         // 5..200 rows is accepted.  A lattice with fewer than five rungs is a
@@ -215,8 +242,8 @@ class FormGridDetector(
             AppLog.add("تشخیص جدول: نردبان $rows ردیف؛ جدول‌ها تا ۲۰۰ ردیف پشتیبانی می‌شوند")
             return null
         }
-        val yTop = bodyTops.first().first
-        val yBottom = bodyTops.last().first
+        val yTop = mergedTops.first()
+        val yBottom = mergedTops.last()
         val pitch = (yBottom - yTop).toDouble() / rows
 
         // ---- vertical rules ---------------------------------------------
@@ -336,7 +363,7 @@ class FormGridDetector(
             val confidence = ((best.hits.toFloat() / pred.size) * 0.7f +
                 min(1f, vRules.size / 10f) * 0.3f).coerceIn(0f, 1f)
 
-            val rowTopsArr = bodyTops.map { it.first }.toIntArray()
+            val rowTopsArr = mergedTops.toIntArray()
             val centre = (cut.first() + cut.last()) / 2f
             val slopes = FloatArray(rowTopsArr.size) { i ->
                 ruleSlope(hMask, rowTopsArr[i], cut.first(), cut.last(), centre, gray.h)
@@ -356,7 +383,8 @@ class FormGridDetector(
                 pitch = pitch,
                 ruleHits = best.hits,
                 firstVisibleColumn = firstRule,
-                confidence = confidence
+                confidence = confidence,
+                layoutAssisted = assistedRows > 0
             )
         }
 
@@ -389,10 +417,10 @@ class FormGridDetector(
          * guessing.
          */
         val gSpan = (vRules.last() - vRules.first()).toFloat()
-        if (vRules.size < 5 || bodyTops.size < 5 || gSpan < gray.w * 0.25f) {
+        if (vRules.size < 5 || mergedTops.size < 5 || gSpan < gray.w * 0.25f) {
             AppLog.add(
                 "تشخیص جدول: شواهد کافی برای جدول ژنریک نبود " +
-                    "(خط عمودی=${vRules.size}، خط افقی=${bodyTops.size + 1}، " +
+                    "(خط عمودی=${vRules.size}، خط افقی=${mergedTops.size}، " +
                     "پهنا=${gSpan.toInt()} از ${gray.w})"
             )
             return null
@@ -403,7 +431,7 @@ class FormGridDetector(
         )
         val gCut = vRules.toIntArray()
         val gCols = (0 until vRules.size - 1).map { TableColumn.generic(it) }
-        val rowTopsArr = bodyTops.map { it.first }.toIntArray()
+        val rowTopsArr = mergedTops.toIntArray()
         val centre = (gCut.first() + gCut.last()) / 2f
         val slopes = FloatArray(rowTopsArr.size) { i ->
             ruleSlope(hMask, rowTopsArr[i], gCut.first(), gCut.last(), centre, gray.h)
@@ -427,8 +455,56 @@ class FormGridDetector(
             ruleHits = best?.hits ?: 0,
             firstVisibleColumn = 0,
             confidence = confidence,
-            templateMatched = false
+            templateMatched = false,
+            layoutAssisted = assistedRows > 0
         )
+    }
+
+
+    /**
+     * Row proposals in pixels, from page-normalised fractions.
+     *
+     * The proposal is computed on the page that was handed to the scorer, which
+     * is the same rectified page this detector is looking at, so the mapping is
+     * a plain scale — no per-cell arithmetic, no template units.
+     */
+    private fun rowsToPixels(rows: FloatArray, height: Int): List<Int> {
+        if (rows.isEmpty()) return emptyList()
+        val last = (height - 1).toFloat()
+        return rows.map { (it * last).toInt().coerceIn(0, height - 1) }
+    }
+
+    /**
+     * Merge proposed rows into measured ones, keeping the measured ones as-is.
+     *
+     * A proposal is only accepted if it sits at least a third of a row pitch
+     * away from every measured rule: closer than that and it is describing a
+     * rule we already have, and moving a real rule by half a row is the exact
+     * class of error this project keeps fixing.  Proposals outside the measured
+     * table extent are ignored for the same reason — the table's own outer rules
+     * define where its rows may live.
+     */
+    private fun mergeAssistRows(measured: List<Int>, proposal: List<Int>): List<Int> {
+        if (measured.size < 2 || proposal.size < 3) return measured
+        val top = measured.first()
+        val bottom = measured.last()
+        if (bottom <= top) return measured
+        val pitch = (bottom - top).toDouble() / (measured.size - 1)
+        val tol = max(2.0, pitch * 0.34)
+        val out = measured.toMutableList()
+        for (y in proposal) {
+            if (y <= top + tol || y >= bottom - tol) continue
+            if (out.any { kotlin.math.abs(it - y) < tol }) continue
+            out.add(y)
+        }
+        out.sort()
+        // A "gap" narrower than half a pitch is not a row; merging must not
+        // produce slivers where two proposals crowd a real rule.
+        val cleaned = ArrayList<Int>(out.size)
+        for (y in out) {
+            if (cleaned.isEmpty() || y - cleaned.last() >= max(2, (pitch * 0.5).toInt())) cleaned.add(y)
+        }
+        return cleaned
     }
 
     /**

@@ -25,6 +25,7 @@ object Routes {
     const val TRAINING = "training"
     const val SAMPLE_EDITOR = "training/sample"
     const val MODELS = "training/models"
+    const val LAYOUT_EDITOR = "training/layout"
 
     fun review(id: Long) = "review/$id"
 }
@@ -250,11 +251,15 @@ fun FormOcrNavHost(
                 appVersion = version,
                 onBack = { nav.popBackStack() },
                 onNewSample = { nav.navigate(Routes.SAMPLE_EDITOR) },
-                onModels = { training.refreshModels(); nav.navigate(Routes.MODELS) }
+                onModels = { training.refreshModels(); nav.navigate(Routes.MODELS) },
+                onLayoutEditor = { training.refreshLayoutCounts(); nav.navigate(Routes.LAYOUT_EDITOR) }
             )
         }
         composable(Routes.SAMPLE_EDITOR) {
             SampleEditorScreen(vm = training, onBack = { nav.popBackStack() })
+        }
+        composable(Routes.LAYOUT_EDITOR) {
+            LayoutEditorScreen(vm = training, onBack = { nav.popBackStack() })
         }
         composable(Routes.MODELS) {
             ModelManagerScreen(vm = training, onBack = { nav.popBackStack() })

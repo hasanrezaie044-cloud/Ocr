@@ -5,6 +5,7 @@ import ir.atieh.formocr.pipeline.training.TrialTextReader
 import android.content.Context
 import java.io.File
 import kotlin.math.abs
+import ir.atieh.formocr.pipeline.layout.LayoutScorer
 
 /**
  * End-to-end pipeline: photograph -> [FormDocument].
@@ -325,9 +326,25 @@ class OcrEngine(context: Context) {
 
         data class Attempt(val page: Gray, val grid: FormGridDetector.Grid?, val topRatio: Float)
 
+        /*
+         * The layout scorer, when the model registry has one in production.
+         *
+         * Opened once per document and closed after the orientation search —
+         * one ONNX session is ~8 KB of graph but a session object holds threads
+         * and arenas, and this pipeline runs on every scan.  When it is absent,
+         * the call is a null check and the geometry is exactly what it was
+         * before this feature existed; that fallback is the reason the scorer
+         * may only *propose* rows.
+         */
+        val layout = runCatching { LayoutScorer.open(appContext) }.getOrElse { null }
         fun attempt(rotated: Gray): Attempt {
             val des = Deskew.autoRotate(rotated)
-            val grid = runCatching { FormGridDetector().detect(des) }
+            val proposal = layout?.let { scorer ->
+                runCatching { scorer.propose(des) }
+                    .onFailure { AppLog.add("پیشنهاد ساختار جدول ناموفق", it) }
+                    .getOrNull()
+            }
+            val grid = runCatching { FormGridDetector().detect(des, proposal) }
                 .getOrElse { t ->
                     AppLog.add("تشخیص جدول ناموفق", t)
                     null
@@ -387,6 +404,8 @@ class OcrEngine(context: Context) {
         if (bestDeg != 0) {
             AppLog.add("چرخش صفحه: ${bestDeg}° — قوانین جدول افقی شدند")
         }
+        // The page is chosen; nothing below needs the scorer.
+        runCatching { layout?.close() }
         val deskewed = best.page
         val grid = best.grid
         if (grid == null || !OrientationRules.isPlausible(grid.rows)) {
@@ -400,6 +419,12 @@ class OcrEngine(context: Context) {
                     "برای رفع: کادر را گرد برگه بگیرید یا از حالت دستی تنظیم گوشه استفاده کنید"
             )
             return null
+        }
+        if (grid.layoutAssisted) {
+            AppLog.add(
+                "جدول: ${grid.rows} ردیف — بخشی از مرزهای ردیف از مدل ساختار جدول " +
+                    "پیشنهاد شده و خطوط اندازه‌گیری‌شده دست‌نخورده‌اند"
+            )
         }
         AppLog.add(
             "جدول: ${grid.rows} ردیف x ${grid.columns.size} ستون، " +

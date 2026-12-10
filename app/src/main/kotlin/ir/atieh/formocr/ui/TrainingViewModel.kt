@@ -1,18 +1,24 @@
 package ir.atieh.formocr.ui
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ir.atieh.formocr.FormOcrApp
 import ir.atieh.formocr.data.TrainingSampleEntity
 import ir.atieh.formocr.pipeline.AppLog
+import ir.atieh.formocr.pipeline.FormGridDetector
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageLoader
 import ir.atieh.formocr.pipeline.ImageOps
 import ir.atieh.formocr.pipeline.PersianText
+import ir.atieh.formocr.pipeline.layout.LayoutScorer
 import ir.atieh.formocr.pipeline.training.DatasetBuilder
 import ir.atieh.formocr.pipeline.training.DatasetExporter
+import ir.atieh.formocr.pipeline.training.LayoutAnnotator
+import ir.atieh.formocr.pipeline.training.LayoutAnnotationStore
 import ir.atieh.formocr.pipeline.training.ModelCategory
 import ir.atieh.formocr.pipeline.training.ModelStore
 import ir.atieh.formocr.pipeline.training.PersianNormalizer
@@ -32,6 +38,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
  * State and actions for the OCR Training Centre.
@@ -82,6 +89,124 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             loadList()
             loadCounts()
+        }
+        refreshLayoutCounts()
+    }
+
+    // ------------------------------------------------------ layout annotation
+
+    /** A page the user is annotating: the pixels and a bitmap of the same frame. */
+    data class LayoutPage(val gray: Gray, val bitmap: Bitmap)
+
+    /**
+     * The starting structure for one document.
+     *
+     * [seededFrom] is recorded with the saved annotation and is never upgraded
+     * to "verified": the user's confirmation is the label, the proposal is only
+     * where they started.
+     */
+    data class LayoutSession(
+        val annotator: LayoutAnnotator,
+        val snapRows: List<Float>,
+        val snapCols: List<Float>,
+        val seededFrom: String,
+        val note: String
+    )
+
+    private val _layoutCounts = MutableStateFlow(LayoutAnnotationStore.Counts(0, 0, 0, 0))
+    val layoutCounts: StateFlow<LayoutAnnotationStore.Counts> = _layoutCounts.asStateFlow()
+
+    fun refreshLayoutCounts() {
+        viewModelScope.launch {
+            _layoutCounts.value = withContext(Dispatchers.IO) { LayoutAnnotationStore.counts(root) }
+        }
+    }
+
+    /** Decodes a picked photo down to a workable width for annotation. */
+    suspend fun loadLayoutPage(uri: Uri): LayoutPage? = withContext(Dispatchers.IO) {
+        runCatching {
+            val raw = appCtx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                ?: return@withContext null
+            val scaled = if (raw.width > 1600) {
+                Bitmap.createScaledBitmap(raw, 1600, (raw.height * 1600 / raw.width).coerceAtLeast(1), true)
+            } else {
+                raw
+            }
+            val argb = IntArray(scaled.width * scaled.height)
+            scaled.getPixels(argb, 0, scaled.width, 0, 0, scaled.width, scaled.height)
+            LayoutPage(ImageOps.fromArgb(argb, scaled.width, scaled.height), scaled)
+        }.getOrNull()
+    }
+
+    /**
+     * Proposes rows and columns for a page.
+     *
+     * Order is deliberate: the learned scorer first when one is in production,
+     * then the geometric detector the app has always used, then a blank grid.
+     * A missing or broken model therefore never leaves the user without a way to
+     * annotate, and the fallback is never presented as a model's output.
+     */
+    suspend fun buildLayoutSession(page: Gray): LayoutSession = withContext(Dispatchers.Default) {
+        val proposal = runCatching {
+            LayoutScorer.open(appCtx)?.use { it.propose(page) }
+        }.getOrNull()
+        if (proposal != null && proposal.rows.size >= 3 && proposal.columns.size >= 3) {
+            return@withContext LayoutSession(
+                annotator = LayoutAnnotator.seed(page.w, page.h, proposal),
+                snapRows = proposal.rows.toList(),
+                snapCols = proposal.columns.toList(),
+                seededFrom = "model",
+                note = "پیشنهاد مدل ساختار جدول (اعتماد ${fa((proposal.confidence * 100).roundToInt())}٪) — " +
+                    "تأییدنشده؛ مرزها را بررسی کنید"
+            )
+        }
+        val grid = runCatching { FormGridDetector().detect(page) }.getOrNull()
+        if (grid != null && grid.rowTops.size >= 3 && grid.columnBounds.size >= 3) {
+            val rows = grid.rowTops.map { it.toFloat() / (page.h - 1).coerceAtLeast(1) }
+            val cols = grid.columnBounds.map { it.toFloat() / (page.w - 1).coerceAtLeast(1) }
+            return@withContext LayoutSession(
+                annotator = LayoutAnnotator(page.w, page.h, rows, cols),
+                snapRows = rows,
+                snapCols = cols,
+                seededFrom = "geometry",
+                note = "پیشنهاد از خطوط چاپی (بدون مدل ساختار) — تأییدنشده"
+            )
+        }
+        LayoutSession(
+            annotator = LayoutAnnotator.uniform(page.w, page.h, 10, 5),
+            snapRows = emptyList(),
+            snapCols = emptyList(),
+            seededFrom = "blank",
+            note = "ساختار خودکاری پیدا نشد؛ شبکهٔ خام است. خطوط را جابه‌جا کنید یا مرز بیفزایید."
+        )
+    }
+
+    /** Saves a verified document-level layout annotation, pixels included. */
+    fun saveLayoutAnnotation(
+        page: Gray,
+        annotator: LayoutAnnotator,
+        seededFrom: String,
+        onDone: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val problems = annotator.problems()
+            if (problems.isNotEmpty()) {
+                onDone("ذخیره نشد: " + problems.joinToString("، "))
+                return@launch
+            }
+            val report = withContext(Dispatchers.IO) {
+                runCatching {
+                    val id = "layout-" + System.currentTimeMillis()
+                    val saved = SampleStorage.savePng(root, page, id)
+                    LayoutAnnotationStore.save(root, id, saved.path, annotator, seededFrom)
+                    val counts = LayoutAnnotationStore.counts(root)
+                    "ذخیره شد: ${counts.documents} برگه، ${counts.cells} خانهٔ تأییدشده " +
+                        "(${counts.merged} ادغام‌شده)"
+                }.getOrElse { "ذخیره ناموفق بود: ${it.message ?: "خطای نامعلوم"}" }
+            }
+            _layoutCounts.value = withContext(Dispatchers.IO) { LayoutAnnotationStore.counts(root) }
+            AppLog.add("آزمایشگاه: $report")
+            onDone(report)
         }
     }
 
@@ -379,9 +504,12 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
             _editorBusy.value = false
             AppLog.add("آزمایشگاه: مجموعه ساخته شد — ${DatasetBuilder.describe(result)}")
             if (!result.ready) {
-                _message.value = "برای آموزش هنوز داده کافی نیست: " +
-                    result.readiness.filter { !it.ok }
-                        .joinToString("، ") { "${it.category.labelFa} ${it.count}/${it.needed}" }
+                _message.value = "هیچ نمونهٔ تأییدشده‌ای نیست؛ ابتدا یک برگه را تأیید کنید."
+            } else if (result.small) {
+                // The run is allowed.  Saying so, with the real counts, is the
+                // difference between "the app works" and "the app pretends".
+                _message.value = "مجموعهٔ کوچک ساخته شد — ${DatasetBuilder.describe(result)}. " +
+                    "اعداد آزمون در این اندازه نشانه‌اند، نه شاهد."
             } else {
                 _message.value = "مجموعه آماده است — ${DatasetBuilder.describe(result)}"
             }

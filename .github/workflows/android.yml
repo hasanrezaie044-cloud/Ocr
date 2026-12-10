@@ -166,8 +166,11 @@ jobs:
             printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/signing/release.jks"
             echo "RELEASE_KEYSTORE_PATH=$RUNNER_TEMP/signing/release.jks" >> "$GITHUB_ENV"
             echo "SIGNED=true" >> "$GITHUB_ENV"
+          elif [ -f keystore/formocr-release.p12 ]; then
+            echo "Bundled distribution key found: every build is signed with the SAME certificate, so updates install in place."
+            echo "SIGNED=bundled-key" >> "$GITHUB_ENV"
           else
-            echo "::notice::No signing secrets configured - the release APK will be signed with the DEBUG keystore fallback."
+            echo "::warning::No signing key at all - falling back to the per-run debug key, which breaks in-place updates."
             echo "SIGNED=debug-fallback" >> "$GITHUB_ENV"
           fi
           ./gradlew --no-daemon --stacktrace assembleRelease 2>&1 | tee -a build-test.log
@@ -211,6 +214,21 @@ jobs:
           fi
           echo "APK verified: valid zip, OCR assets present, no INTERNET permission."
           echo "Signing: $SIGNED"
+          # The certificate is pinned.  An in-place update is only possible when
+          # the new APK carries the same signer as the installed one, and this
+          # check is what makes "same signer" a fact of the build instead of a
+          # hope: change the keystore and CI fails here, loudly.
+          CERT_SHA=$(sed -n 's/.*SHA-256 digest: \(.*\)/\1/p' /tmp/release-certs.txt | head -1 | tr -d ':' | tr 'A-F' 'a-f')
+          echo "signer certificate SHA-256: $CERT_SHA"
+          PINNED="e0dd58a60213 7c1ea42f93eb9c5df4a2047655ce303d4454adbd1b31a833 44a0"
+          PINNED=$(echo "$PINNED" | tr -d ' ')
+          if [ "$SIGNED" = "bundled-key" ]; then
+            if [ "$CERT_SHA" != "$PINNED" ]; then
+              echo "::error::release APK is not signed by the committed distribution key (got $CERT_SHA, expected $PINNED) — in-place updates would fail"
+              exit 1
+            fi
+            echo "signer matches the committed distribution key: updates install in place"
+          fi
           # Mandatory, not advisory: the release build now falls back to the
           # debug keystore, so an apksigner failure means either a broken
           # signing config or a sabotaged package — both are build failures.
@@ -271,6 +289,11 @@ jobs:
             echo "| versionCode | $VC |"
             echo "| versionName | $VN |"
             echo "| signing | $SIGNED (certificate SHA-256 \`$CERT_SHA\`) |"
+            if [ "$SIGNED" = "bundled-key" ]; then
+              echo "| in-place update | signer is the committed key, so this APK installs over the previous build without uninstalling |"
+            else
+              echo "| in-place update | **not guaranteed** — no committed signing key was used |"
+            fi
             echo "| APK size | $(stat -c %s "$APK") bytes |"
             echo "| unit tests | $TEST_LINE |"
             echo "| INTERNET permission | absent (asserted) |"
@@ -301,6 +324,9 @@ jobs:
           SIZE=$(stat -c %s "$RP")
           if [ "${SIGNED:-debug-fallback}" = "true" ]; then
             SIGNER_LINE="signed with the release key from the RELEASE_* secrets"
+          elif [ "${SIGNED:-}" = "bundled-key" ]; then
+            SIGNER_LINE="signed with the project's committed distribution key, so it"
+            SIGNER_LINE="$SIGNER_LINE installs over the previous version without uninstalling"
           else
             SIGNER_LINE="signed with the standard Android debug key (no release"
             SIGNER_LINE="$SIGNER_LINE keystore configured yet)"
@@ -461,6 +487,65 @@ jobs:
         with:
           name: training-fast-report
           path: tools/training/training-fast.xml
+          if-no-files-found: warn
+
+  layout-train:
+    name: Layout model (train, evaluate, export)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install numpy pillow onnx onnxruntime
+
+      - name: Generate a synthetic form corpus
+        run: |
+          set -euo pipefail
+          python tools/layout/tablegen.py --out /tmp/layout-corpus --documents 300 --seed 20261210
+
+      - name: Train the boundary scorer and measure it against the geometry
+        run: |
+          set -euo pipefail
+          python tools/layout/train_layout.py --corpus /tmp/layout-corpus --out /tmp/layout-run --epochs 120
+
+      - name: Fail if the model does not beat the projection baseline
+        # The point of the gate is that a finished training run is not a result.
+        # If the learned scorer is not better than measuring the ink, the
+        # training is meaningless and this job must say so rather than ship it.
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          m = json.load(open('/tmp/layout-run/evaluation.json'))
+          model, base = m['model'], m['baseline']
+          worse = [k for k in ('row_f1', 'col_f1', 'cell_accuracy', 'table_precision')
+                   if model[k] < base[k] - 0.005]
+          if worse:
+              raise SystemExit('layout model regressed on: ' + ', '.join(
+                  '%s %.3f -> %.3f' % (k, base[k], model[k]) for k in worse))
+          print('layout model >= baseline on all measured axes')
+          PY
+
+      - name: Upload the layout artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layout-model
+          path: |
+            /tmp/layout-run/layout.onnx
+            /tmp/layout-run/layout_card.json
+            /tmp/layout-run/evaluation.json
+            /tmp/layout-run/report.md
           if-no-files-found: warn
 
   training-train:

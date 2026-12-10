@@ -8,7 +8,19 @@ enum class SplitName(val key: String, val labelFa: String) {
 }
 
 data class SplitConfig(
-    /** Samples a category needs before a training run is allowed to start. */
+    /**
+     * Sample count that is *recommended* per category before its numbers are
+     * trustworthy.
+     *
+     * This used to be a hard floor: below fifty samples of a category the button
+     * that starts training refused.  That rule was wrong for this app.  The user
+     * photographs one 38×11 form and gets 65 verified cells from a single
+     * document — real, varied, hard examples — and the old floor told them to go
+     * find forty-nine more before anything could be measured.  Data collection
+     * is now never blocked; the number is reported as a recommendation and a run
+     * that is smaller than it carries an explicit warning that its test numbers
+     * are indicative, not proof.
+     */
     val minReadiness: Int = 50,
     /** Share of *documents* (not samples) held out for validation. */
     val validationShare: Double = 0.15,
@@ -49,8 +61,15 @@ object DatasetBuilder {
         val canonical: String
     )
 
+    /**
+     * How much verified data one category has.
+     *
+     * [ok] keeps its old meaning — "recommended amount collected" — because the
+     * UI shows it as a target.  It no longer gates anything: see [Result.ready].
+     */
     data class Readiness(val category: SampleCategory, val count: Int, val needed: Int) {
         val ok: Boolean get() = count >= needed
+        val recommended: Boolean get() = ok
     }
 
     data class Result(
@@ -66,7 +85,18 @@ object DatasetBuilder {
         val warnings: List<String>
     ) {
         val usable: List<SplitSample> get() = train + validation + test
-        val ready: Boolean get() = readiness.isNotEmpty() && readiness.all { it.ok }
+
+        /**
+         * Whether an *experimental* run may start.
+         *
+         * One verified sample is enough to try.  Whether the result may be
+         * promoted is a different question, answered by the gate against
+         * measured comparison — never by this flag.
+         */
+        val ready: Boolean get() = usable.isNotEmpty()
+
+        /** True when any category has fewer samples than the recommendation. */
+        val small: Boolean get() = byCategory.values.any { it < 50 } || groups < 5
         fun count(split: SplitName): Int = usable.count { it.split == split }
         fun categoryCount(split: SplitName, category: SampleCategory): Int =
             usable.count { it.split == split && it.sample.category == category }
@@ -149,6 +179,20 @@ object DatasetBuilder {
         val byCategory = splits.groupingBy { it.sample.category }.eachCount()
         val readiness = SampleCategory.entries.map { c ->
             Readiness(c, byCategory[c] ?: 0, config.minReadiness)
+        }
+        // Small datasets are allowed to run; they are not allowed to look
+        // certain.  The warning carries the real counts so nobody has to guess
+        // whether a 0.97 was measured on 38 documents or on three.
+        for ((category, count) in byCategory.toSortedMap(compareBy { it.key })) {
+            if (count < config.minReadiness) {
+                warnings += "دادهٔ «${category.labelFa}» کم است: ${count} نمونه از ${ordered.size} برگه " +
+                    "(پیشنهاد ${config.minReadiness}). اجرای آزمایشی آزاد است، ولی اعداد آزمون " +
+                    "در این اندازه شاهد نیستند."
+            }
+        }
+        if (ordered.size in 1..2 && splits.isNotEmpty()) {
+            warnings += "با ${ordered.size} برگه نمی‌توان آزمون مستقل ساخت؛ همهٔ نمونه‌ها در آموزش " +
+                "می‌مانند و هیچ عدد آزمونی گزارش نمی‌شود."
         }
         for (mode in listOf(SplitName.VALIDATION, SplitName.TEST)) {
             val n = splits.count { it.split == mode }
