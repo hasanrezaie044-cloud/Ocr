@@ -72,8 +72,9 @@ class OcrEngine(context: Context) {
         } else {
             AppLog.add("مدل ارقام بارگذاری نشد: ${recognizer.error ?: "?"}")
         }
-        if (lineReader?.available == true) {
-            AppLog.add("مدل متن آماده شد: ${lineReader.label}")
+        val readerLabel = activeTextLabel()
+        if (readerLabel != null) {
+            AppLog.add("مدل متن آماده شد: $readerLabel")
         } else {
             AppLog.add("مدل متن آماده نشد: ${paddleText?.error ?: userText?.error ?: "?"}")
         }
@@ -122,7 +123,7 @@ class OcrEngine(context: Context) {
                     val r = textReader.read(region, TableColumn.of(Column.ORIGIN), 0, placeVocabulary)
                     RegionReading(
                         r.value?.normalized,
-                        if (lineReader?.available == true) lineReader.label else "tesseract"
+                        activeTextLabel() ?: "tesseract"
                     )
                 }
             }
@@ -531,11 +532,14 @@ class OcrEngine(context: Context) {
             meta = OcrMeta(
                 engine = "atieh-formocr/1.0",
                 digitModel = if (recognizer.available) "crnn-ctc/onnx" else "unavailable",
-                textModel = when {
-                    userText != null -> "user-onnx:" + userText.description
-                    paddleText?.available == true -> "paddleocr-v5-arabic-onnx"
-                    textEngine != null -> "tesseract5-fas"
-                    else -> "unavailable"
+                textModel = run {
+                    val user = userText
+                    when {
+                        user != null -> "user-onnx:" + user.description
+                        paddleText?.available == true -> "paddleocr-v5-arabic-onnx"
+                        textEngine != null -> "tesseract5-fas"
+                        else -> "unavailable"
+                    }
                 },
                 gridConfidence = grid.confidence,
                 uncertainFields = uncertainCount,
@@ -589,7 +593,8 @@ class OcrEngine(context: Context) {
     fun selfTestText(): String? {
         val img = Synthetic.text("۱۴۰۵/۰۷/۰۱", 60, 460)
         return try {
-            if (lineReader?.available == true) lineReader.readLine(img) else textEngine?.readLine(img)
+            val reader = lineReader
+            if (reader?.available == true) reader.readLine(img) else textEngine?.readLine(img)
         } catch (t: Throwable) {
             AppLog.add("آزمون متن شکست خورد", t)
             throw t
@@ -600,10 +605,15 @@ class OcrEngine(context: Context) {
     fun diagnostics(): List<Pair<String, String>> = listOf(
         "مدل ارقام" to if (recognizer.available) "آماده" else "بارگذاری نشد",
         "خطای مدل ارقام" to (recognizer.error ?: "—"),
-        "موتور متن فارسی" to
-            if (userText != null) "آماده (مدل آموزش‌دیدهٔ کاربر: ${userText.description})"
-            else if (paddleText?.available == true) "آماده (PaddleOCR v5 / ONNX، آزمایشی)"
-            else if (textEngine != null) "آماده (Tesseract جایگزین)" else "بارگذاری نشد",
+        "موتور متن فارسی" to run {
+            val user = userText
+            when {
+                user != null -> "آماده (مدل آموزش‌دیدهٔ کاربر: ${user.description})"
+                paddleText?.available == true -> "آماده (PaddleOCR v5 / ONNX، آزمایشی)"
+                textEngine != null -> "آماده (Tesseract جایگزین)"
+                else -> "بارگذاری نشد"
+            }
+        },
         "خطای PaddleOCR" to (paddleText?.error ?: if (userText == null) "—" else "مدل کاربر فعال است"),
         "خطای موتور متن کمکی" to (TextEngine.error ?: "—"),
         "نسخهٔ Tesseract" to (textEngine?.version() ?: "نامشخص"),
@@ -669,6 +679,19 @@ class OcrEngine(context: Context) {
      *
      * Must be called off the main thread: opening a model is disk + ONNX work.
      */
+    /**
+     * Name of the reader in use, or null when none loaded.
+     *
+     * A snapshot into a local: the readers are `@Volatile` so a promotion can
+     * swap them while a scan runs, and Kotlin (rightly) refuses to smart-cast a
+     * mutable property — reading it once is also what keeps a single scan from
+     * seeing two different readers.
+     */
+    private fun activeTextLabel(): String? {
+        val r = lineReader
+        return if (r?.available == true) r.label else null
+    }
+
     fun reloadTextReader(): String {
         val fresh = runCatching { TrialTextReader.open(appContext) }.getOrNull()
         // Reverting to the bundled recogniser has to load it back if a user
