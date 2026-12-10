@@ -22,7 +22,8 @@ class ModelRegistryTest {
         category: ModelCategory = ModelCategory.TEXT,
         metrics: Map<String, Double> = emptyMap(),
         status: ModelStatus = ModelStatus.TRIAL,
-        trainedAt: Long = 1_000L
+        trainedAt: Long = 1_000L,
+        notes: String? = null
     ) = ModelCard(
         id = id,
         name = "مدل $id",
@@ -33,7 +34,8 @@ class ModelRegistryTest {
         metrics = mapOf("cer" to cer, "test_samples" to testSamples.toDouble()) + metrics,
         file = "$id.onnx",
         charsetFile = "$id.charset.txt",
-        status = status
+        status = status,
+        notes = notes
     )
 
     @Test
