@@ -69,9 +69,11 @@ class CornerConfidenceTest {
 
     @Test
     fun theCornersOfAMissingBottomBorderScoreLow() {
-        // Bottom edge absent: the bottom two corners have nothing under them.
-        val g = desk()
-        fill(g, 60, 45, 420, 315, 245)
+        // Bottom edge absent *and* the page is the same brightness as the desk,
+        // so nothing but ink marks that side: the bottom two corners have no
+        // edge under them at all, while the top two are printed.
+        val g = desk(value = 240)
+        fill(g, 60, 45, 420, 315, 240)
         drawLine(g, 60f, 45f, 419f, 45f, 70)
         drawLine(g, 60f, 45f, 60f, 314f, 70)
         drawLine(g, 419f, 45f, 419f, 314f, 70)

@@ -113,6 +113,9 @@ object DocumentDetector {
      */
     private const val MIN_LINE_SUPPORT = 0.45
 
+    /** Local darkness that counts as printed ink, in grey levels. */
+    private const val INK_CONTRAST = 22
+
     /**
      * Upside bound for a stage-2 quad.
      *
@@ -286,10 +289,23 @@ object DocumentDetector {
                 val px = (xs[a] + (xs[b] - xs[a]) * t).toInt()
                 val py = (ys[a] + (ys[b] - ys[a]) * t).toInt()
                 if (px < 1 || px >= w - 1 || py < 1 || py >= h - 1) continue
-                val m = kotlin.math.hypot(
-                    sm[px + 1, py].toDouble() - sm[px - 1, py].toDouble(),
-                    sm[px, py + 1].toDouble() - sm[px, py - 1].toDouble()
-                )
+                // The strongest gradient in a 5x5 neighbourhood, not exactly at
+                // the sample: a printed rule is one or two pixels wide and the
+                // horizontal derivative *at its centre* is zero, while its two
+                // flanks are the real edge.  Sampling the centre alone scored a
+                // perfect border as 0.
+                var m = 0.0
+                for (oy in -2..2) {
+                    for (ox in -2..2) {
+                        val cx = (px + ox).coerceIn(1, w - 2)
+                        val cy = (py + oy).coerceIn(1, h - 2)
+                        val cand = kotlin.math.hypot(
+                            sm[cx + 1, cy].toDouble() - sm[cx - 1, cy].toDouble(),
+                            sm[cx, cy + 1].toDouble() - sm[cx, cy - 1].toDouble()
+                        )
+                        if (cand > m) m = cand
+                    }
+                }
                 n++
                 if (m >= required) strong++
             }
@@ -715,7 +731,67 @@ object DocumentDetector {
     /** The line-based quad, accepted only when its outline is really an edge. */
     private fun acceptLineQuad(g: Gray): Quad? {
         val q = lineQuad(g) ?: return null
-        return if (edgeSupport(g, q, g.w, g.h, MIN_LINE_SUPPORT)) q else null
+        if (!edgeSupport(g, q, g.w, g.h, MIN_LINE_SUPPORT)) return null
+        // A page has nothing printed *outside* it; a form's inner box has the
+        // ends of the very rules that were just fitted.  That is the difference
+        // between "the sheet's outline" and "the first closed-looking rectangle
+        // inside the sheet", and it is what keeps a gallery scan -- paper all
+        // round, rules inset -- from being cropped to its own table.
+        //
+        // Only asked where there is no brightness step across the outline: on a
+        // photographed sheet the step decides, and a dark desk would otherwise
+        // read as ink on every side.
+        if (!hasBrightnessStep(g, q) && inkReachesOutside(q, g)) return null
+        return q
+    }
+
+    /**
+     * True when the printed ink of the frame is not contained by [q].
+     *
+     * "Ink" is local contrast -- a pixel at least 22 levels darker than its own
+     * blurred neighbourhood -- not a global threshold.  A global one cannot
+     * work: measured on a 245-paper scan with 150 rules, Otsu lands at 204 in
+     * the empty middle of the histogram, and the *resized* rules that the
+     * detector actually sees are only about 40 levels darker than the paper,
+     * which no frame-wide cut separates from a grey desk.  Local contrast does
+     * separate them, and it is the same measure the eye uses.
+     *
+     * The test is generous: the ink has to protrude past the fitted lines by 3 %
+     * of the frame before the quad is refused, because a page's own border sits
+     * exactly on those lines and a stray mark beside a real page must not veto
+     * it.
+     */
+    private fun inkReachesOutside(q: Quad, g: Gray): Boolean {
+        val bg = ImageOps.boxBlur(g, 3)
+        var minX = Int.MAX_VALUE
+        var minY = Int.MAX_VALUE
+        var maxX = Int.MIN_VALUE
+        var maxY = Int.MIN_VALUE
+        var count = 0
+        val w = g.w
+        val h = g.h
+        for (yy in 0 until h) {
+            val row = yy * w
+            for (xx in 0 until w) {
+                val local = bg.data[row + xx].toInt() and 0xFF
+                if (local - (g.data[row + xx].toInt() and 0xFF) < INK_CONTRAST) continue
+                if (xx < minX) minX = xx
+                if (xx > maxX) maxX = xx
+                if (yy < minY) minY = yy
+                if (yy > maxY) maxY = yy
+                count++
+            }
+        }
+        if (count < 30) return false
+        val qMinX = q.x.minOrNull() ?: 0f
+        val qMaxX = q.x.maxOrNull() ?: 0f
+        val qMinY = q.y.minOrNull() ?: 0f
+        val qMaxY = q.y.maxOrNull() ?: 0f
+        val slack = 0.03f * max(w, h)
+        val protrudes = maxOf(
+            qMinX - minX, maxX - qMaxX, qMinY - minY, maxY - qMaxY
+        )
+        return protrudes > slack
     }
 
     /**
