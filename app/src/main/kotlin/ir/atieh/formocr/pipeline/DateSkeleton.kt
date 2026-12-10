@@ -81,6 +81,16 @@ object DateSkeleton {
      */
     private const val NORMAL_HEIGHT = 64
 
+    /**
+     * Below this cell height a second, larger normalisation is tried.
+     *
+     * Measured on the reference scan resampled to the widths the 1.5.1 device
+     * report actually produced: at 47 px cells the reader is already perfect
+     * (38/38), at 41 px it is 33/38, and at 34 px it collapses (6/38).  The
+     * second normalisation is for that last band.
+     */
+    private const val SMALL_HEIGHT = 45
+
     /** Unsharp strength for the soft-capture hypothesis: measured on the
      *  device's camera captures, a stroke is 2-3 px wide, so a unit-radius blur
      *  is the right scale and 0.9 restores the edge without ringing. */
@@ -530,7 +540,13 @@ object DateSkeleton {
         val out = ArrayList<Prepared>(5)
         // 1. Size normalisation: the height at which the constants in this file
         //    were measured on the reference page (54 px cell, ~25 px glyphs).
+        //    A very small cell gets a second, larger normalisation as well: at
+        //    34 px the writer's dot-zeros are two pixels across, and one
+        //    interpolation to 64 px leaves them barely separable, while 96 px
+        //    gives the component pass room to see them as dots at all.  Both are
+        //    hypotheses; neither is trusted on its own (see [consensus]).
         if (cell.h < NORMAL_HEIGHT) out.add(prepare(ImageOps.scaleToHeight(cell, NORMAL_HEIGHT)))
+        if (cell.h < SMALL_HEIGHT) out.add(prepare(ImageOps.scaleToHeight(cell, NORMAL_HEIGHT * 3 / 2)))
         // 2. Sharpening: the remedy for the soft camera capture.
         val sharp = ImageOps.unsharp(cell, UNSHARP_AMOUNT)
         out.add(prepare(sharp))

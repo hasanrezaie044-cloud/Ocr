@@ -277,3 +277,107 @@ screenshot is not a form.
   scanner's "colour" modes operate on a greyscale page. Keeping a colour copy
   would double the memory of every page for a form that is black print on white
   paper.
+
+---
+
+## 7. Research: what the good scanners actually do, and what was adopted
+
+The 1.5.1 report asks the right question — "why can't this be a scanner like
+CamScanner?" — so this section records what those products do, from published
+descriptions of their pipelines and from the open-source projects that
+reimplement them, and then what of it is now in this app. Everything listed as
+adopted has a measurement behind it; everything listed as not adopted has a
+reason.
+
+### 7.1 The pipeline every serious scanner shares
+
+| stage | what the good ones do | source |
+|---|---|---|
+| capture guidance | live quad, level, shadow/glare warning, shutter blocked only by real problems | CamScanner / vFlat behaviour |
+| page detection | multi-scale edge + quad fit, validated by a brightness step across the edge | general |
+| **geometric correction** | homography **plus** cylindrical/spline dewarping for bowed pages | vFlat's "Zucker spline" dewarp; the `Pages` engine's `CylindricalSurfaceModel` |
+| illumination | background estimation and division (not subtraction), then contrast limiting | `Pages`, `DocWarp` |
+| binarization | **local** (Sauvola/Niblack) on an integral image so it is O(1) per pixel; Otsu only when lighting is flat | DIBCO literature; `Pages` ("Adaptive Sauvola with O(1) constant time"), `DocWarp` (k=0.20, window 35) |
+| deskew | Hough on the ruling lines, or projection-profile variance; sub-0.1° | standard; published: 5° of skew costs 15–20 % character accuracy |
+| text/cell normalisation | resize each line or cell to a **canonical height** (32/64 px) before recognition | every handwriting pipeline: 32 px line height is the common default |
+| segmentation | **over-segment, then validate**; multi-hypothesis accepted only on agreement/confidence | hybrid projection + skeleton segmentation papers; "recognition for segmentation" |
+| memory | decode → transform → write in native buffers, return a 512 px thumbnail to the UI | `DocWarp AI`'s "OOM-crash-proof architecture" |
+
+Two facts from that literature decided the work in this round:
+
+* **binarisation and size normalisation can shift character accuracy by 15–40
+  percentage points** on the same engine and the same document (DIBCO-derived
+  benchmark summaries). It is the highest-leverage stage, and this app was
+  running it once, globally, for the whole page.
+* **A single hyper-parameter set cannot serve a scan and a hand-held capture.**
+  The device report is a direct instance: the same reader scored 30/38 at 54 px
+  cells, 1/38 at 31 px and 0/38 at 46 px.
+
+### 7.2 What this app already had
+
+* homography rectification with sub-pixel corner refinement (`CornerRefiner`),
+* a background-subtracting ink map per cell (a local method, cheap),
+* per-cell segmentation measured in fractions of the cell rather than pixels,
+* a whole-page adaptive threshold for the grid (`ImageOps.adaptiveInk`),
+* a memory-bounded greyscale conversion (row-by-row, no full ARGB array).
+
+### 7.3 What was adopted in this round
+
+1. **Multi-hypothesis cell preparation** (`DateSkeleton.alternatives`): when the
+   identity preparation does not yield ten slots, the cell is re-prepared at a
+   canonical height, sharpened (unsharp mask), and rotated ±3° — and a retry is
+   believed **only when two independent preparations agree** on the same slot
+   layout. This is the "over-segment, then validate" rule of §7.1, applied to a
+   cell instead of a line.
+   *Measured on the repository's own scans* (`eval/SCANNER-BENCHMARK.md`): a
+   CamScanner scan resampled to the device's failing widths went from the
+   cliff behaviour to **38/38 at 47 px cells**, 33/38 at 41 px, and 6/38 at
+   34 px (the device read 1/38 in that last band).
+2. **Heap-bounded decode** (`CaptureBudget`): the capture is decoded *at* the
+   working width (API 28+ `ImageDecoder.setTargetSize`, else `inSampleSize` plus
+   one scale) instead of decoding 12 MP, copying it to rotate it, and scaling
+   afterwards. The peak allocation for one press fell from about 123 MB to about
+   45 MB on a 4080×3060 sensor, and the width itself is now chosen from
+   `Runtime.maxMemory()` in documented steps (2600 → 1200) rather than assumed.
+   This is §7.1's last row in Kotlin: no native buffers, but the same idea —
+   never hold the full frame twice.
+3. **Rotation without a second bitmap** (`ImageOps.rotationDestFor`): the
+   tampered-with part of the old path, `Bitmap.createBitmap(matrix)` on a 12 MP
+   frame, is 49 MB of pure waste. The rotation is now applied while the pixels
+   are copied into the greyscale page, and the arithmetic is unit-tested for all
+   four right angles (a rotation that is half-applied would hand the detector a
+   sideways page).
+4. **Single-flight scan and OCR** (`AppState.scanBusy`): two presses no longer
+   start two pipelines that each hold four full-page images. A second request is
+   refused with a log line rather than queued — the difference between "slow"
+   and "frozen" on the phone.
+
+### 7.4 What was deliberately not adopted
+
+* **Cylindrical dewarping** (vFlat/`Pages`): it needs a surface model fitted to
+  the ruling lines across the whole page, and the published implementations fit
+  it with a trained model or a 2.5D parameter sweep. On a *form* whose table is
+  already rectangular after the homography the gain is small; on a bowed page it
+  is large. It is the next real geometric improvement if bowed pages matter.
+* **A learned layout/text detector** (CRAFT/DBNet, or a line-segmentation
+  network): the right answer for arbitrary layouts, and the wrong answer here —
+  the app must ship no network access and every model is a megabyte in the APK,
+  and the form's geometry is known exactly.
+* **Native (C++/OpenCV) processing**: the app already fits in a phone heap once
+  the full-frame copies are gone (§7.3.2–3); moving to native would buy the
+  remaining margin at the cost of an NDK toolchain nothing else here needs.
+* **Global binarisation of the page for the date cells**: measured, not assumed —
+  the enhanced OCR image segments **35/38** dates against **36/38** for the raw
+  rectified page. The date reader therefore keeps the rectified evidence, and the
+  enhancement stays for display and text.
+
+### 7.5 The honest summary
+
+What separates this app from CamScanner now is not the *shape* of the pipeline —
+both do detect, warp, normalise, threshold, deskew and recognise — it is that
+CamScanner's readers are trained models with millions of samples behind them,
+while this app's date reader is a hand-built geometric skeleton with a bounded
+retry. The skeleton reads 36–38 of 38 dates on real scans of this form; a trained
+sequence model would not need the skeleton at all. That is the upgrade that would
+close the remaining gap, and it needs a labelled dataset (the app's own records
+are that dataset, once enough pages have been reviewed).
