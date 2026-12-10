@@ -233,7 +233,7 @@ class CornerRefinerTest {
     fun `a wild line fit cannot fold the quad`() {
         // Half paper, half noise: the gradient places a line wherever it likes.
         val g = ScannerScenes.deskPhoto()
-        for (y in 0 until 40) for (x in 0 until g.w) g[x, y] = (x * 7 % 250).toByte()
+        for (y in 0 until 40) for (x in 0 until g.w) g[x, y] = (x * 7 % 250)
         val q = ScannerScenes.deskPhotoCorners
         val out = CornerRefiner.refine(g, q)
         assertTrue("refined quad must stay convex", ImageOps.isConvexQuad(out.x, out.y))
