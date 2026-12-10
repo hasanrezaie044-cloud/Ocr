@@ -141,10 +141,21 @@ class OcrEngine(context: Context) {
     /** One reading of one region, with the reader that produced it. */
     data class RegionReading(val text: String?, val engine: String)
 
-    /** Place names that occur on this form.  Closed set = far fewer errors. */
+    /**
+     * Route/origin names that occur on this form: *domain* vocabulary, not
+     * values extracted from any one scan.
+     *
+     * A closed set is what turns «مفهان» and «فواد» into the words they are,
+     * and it is only allowed to do so through [TextReader]'s edit-distance
+     * snap, which is capped at two edits, refuses generic columns, and marks
+     * every snapped cell for review.  Two entries were misspelt («بهرستان»,
+     * «گل فردوس»); a vocabulary that contains the error it is meant to correct
+     * can *introduce* that error, so the spellings here are the ones printed on
+     * the form.
+     */
     private val placeVocabulary = listOf(
-        "فولاد", "اصفهان", "بهارستان", "فولاد و بالعکس",
-        "کارتکس نیمه اول", "گل فردوس", "بهرستان"
+        "فولاد", "اصفهان", "بهارستان", "باغ فردوس",
+        "فولاد و بالعکس", "نواد و بالعکس", "کارتکس نیمه اول"
     )
 
     data class Diagnostics(

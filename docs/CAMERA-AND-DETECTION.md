@@ -593,3 +593,62 @@ The short version:
   a mis-framed shot costs a tap instead of a wrong document;
 * the OCR input is chosen per page from stroke energy, ink mass, clipping and
   contrast, instead of being forced to the untouched page.
+
+---
+
+## 6. v1.6.1: the gallery entry was not the camera entry
+
+One document, scanned twice through 1.5.4, produced two different tables. The
+confidence report on the phone:
+
+| | camera | gallery |
+|---|---|---|
+| rows | 38 | 38 |
+| columns | **11** | **14** |
+| matched rules | **12** | **0** |
+| grid confidence | 1.00 | 0.50 |
+| cells with text | 65 | **287** |
+| dates recognised | **29** | **1** |
+
+Neither difference came from the recognisers. Both were in how the input was
+prepared:
+
+1. **Working width.** `ImageLoader` decoded imports at 1700 px while the camera
+   decoded at 2600 px. The same page therefore reached the recognisers 35 %
+   smaller through the gallery, and the date reader is measured to need the
+   larger cells (171×54 px reads 29/38, 135×37 px reads 0/38). Imports now go
+   through `CaptureBudget` with the camera's ceiling, and PDF renders — which
+   have no source pixels to sample down from — are heap-fitted before
+   allocation.
+2. **The page was never cut out.** `allowExtent` was `false` for imports, on the
+   theory that a gallery pick has paper all round. A photo of a sheet on a desk
+   picked from the gallery is pixel-wise the same photograph the camera would
+   have taken, so refusing to crop it handed the desk, the shadow and the page
+   to the grid detector as one image. That image has long black strokes in it —
+   furniture, not print — and two of them were enough to be called columns.
+   Both entries now use the extent fallback, and `extentQuad`'s own guards
+   still refuse the whole-frame case (≥ 45 % fill of its own box, a brightness
+   step ≥ 0.10, at least one edge inside the frame).
+
+Three guards were added so the same failure cannot be silent again:
+
+* `FormGridDetector` now requires four measured columns, four rows and 25 % of
+  the page width before it will call an unmodelled table a table, and reports
+  `templateMatched` in its `Grid`;
+* `OcrEngine` refuses a generic grid that spans a frame whose page was never
+  cut out, instead of exporting invented columns (recoverable in one tap via
+  the corner editor);
+* `DateSkeleton` gains a padded preparation, so a digit touching the crop edge
+  keeps its 4-2-2 slot instead of being stripped as rule residue.
+
+`GalleryCameraParityTest` pins the contract on a rendered sheet: a page on a
+desk must be cropped by both entries, both must find 11 columns and the same
+row count, a bright patch with no print must yield no grid, and a table of two
+strokes must not be a table.
+
+**Unverified here:** the numbers above are the ones the phone reported. The
+original photograph (`1000967868.jpg`) was not among the attached files — only
+the app's CSV/PDF exports and screenshots — so this fix has been measured on
+rendered fixtures and on the four reference scans in `samples/`
+(`eval/SCANNER-BENCHMARK.md`), not on that capture. Re-running it through both
+entries and comparing the same six rows of the table is the outstanding check.
