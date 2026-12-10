@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.School
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.background
@@ -104,6 +105,7 @@ fun HomeScreen(
     onCamera: () -> Unit,
     onImport: () -> Unit,
     onSettings: () -> Unit,
+    onTraining: () -> Unit,
     onDelete: (Long) -> Unit,
     onSearch: suspend (String) -> List<Record>,
     onDismissProgress: () -> Unit,
@@ -185,7 +187,8 @@ fun HomeScreen(
                     onDelete = { confirmDelete = it },
                     onDismissProgress = onDismissProgress,
                     onSessionShare = onSessionShare,
-                    onSessionClear = onSessionClear
+                    onSessionClear = onSessionClear,
+                    onTraining = onTraining
                 )
             }
         }
@@ -232,10 +235,44 @@ private fun HomeTab(
     onDelete: (Record) -> Unit,
     onDismissProgress: () -> Unit,
     onSessionShare: () -> Unit,
-    onSessionClear: () -> Unit
+    onSessionClear: () -> Unit,
+    onTraining: () -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
         HeroScanCard(onCamera = onCamera, onImport = onImport)
+
+        // The training centre, one tap from the front door.  It is placed here
+        // rather than buried in settings because it is the only part of the app
+        // that makes the engine better over time, and a feature nobody finds
+        // collects nothing.
+        Card(
+            onClick = onTraining,
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+        ) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.School,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "مرکز آموزش OCR",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Text(
+                        "جمع‌آوری نمونهٔ تأییدشده، ساخت مجموعه و مدیریت مدل",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+            }
+        }
 
         // Scan session banner.  The scanner can hold several accepted pages
         // before they are filed; without this the pages would be invisible

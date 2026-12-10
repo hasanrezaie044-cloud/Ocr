@@ -417,6 +417,96 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
+  # The training system has its own tests, and they are split in two for one
+  # reason: the fast half must run everywhere (it needs no machine-learning
+  # stack) while the slow half has to execute a real training step.  Both are
+  # mandatory — a dataset that silently leaks a document into the test set, or a
+  # trainer that writes a model card for a model it never trained, is exactly
+  # the kind of failure a green Android build would hide.
+  # ---------------------------------------------------------------------------
+  training-fast:
+    name: Training pipeline (dataset, normalisation, gate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install test dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install pytest pillow
+
+      - name: Self-check the normaliser against the fixture the app's unit test uses
+        run: |
+          set -euo pipefail
+          python tools/training/persian_norm.py
+          python -c "import json;d=json.load(open('app/src/test/resources/normalization_cases.json'));print(len(d),'shared fixture cases')"
+
+      - name: Run the fast training tests
+        run: |
+          set -euo pipefail
+          cd tools/training
+          python -m pytest -q -m "not slow" --junitxml=training-fast.xml
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: training-fast-report
+          path: tools/training/training-fast.xml
+          if-no-files-found: warn
+
+  training-train:
+    name: Training pipeline (real training run)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install the trainer's dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install pytest pillow numpy onnx onnxruntime
+          # The CPU wheel index keeps this to a few hundred megabytes instead of
+          # pulling the CUDA build, which this job can never use.
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Confirm the trainer's own consistency checks
+        run: |
+          set -euo pipefail
+          cd tools/training
+          python -c "import text_model; print(text_model.TARGET_SHAPES)"
+
+      - name: Train one epoch on a synthetic corpus, export, evaluate (slow tests)
+        run: |
+          set -euo pipefail
+          cd tools/training
+          python -m pytest -q -m slow --junitxml=training-slow.xml -rA
+
+      - name: Keep the run's model card as evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: training-run-evidence
+          path: |
+            tools/training/training-slow.xml
+          if-no-files-found: warn
+
+  # ---------------------------------------------------------------------------
   # The evaluation job measures recognition against the hand-verified ground
   # truth.  It runs the real pipeline over the four reference scans, so the
   # published numbers come from running the code, never from a document.

@@ -1,5 +1,7 @@
 package ir.atieh.formocr.pipeline
 
+import ir.atieh.formocr.pipeline.training.TrialTextReader
+
 import android.content.Context
 import java.io.File
 import kotlin.math.abs
@@ -30,8 +32,19 @@ class OcrEngine(context: Context) {
     private val tessdataDir: String? = installTraineddata(context)
     private val textEngine: TextEngine? = tessdataDir?.let { TextEngine.open(it, "fas") }
     private val singleCharEngine: TextEngine? = tessdataDir?.let { TextEngine.openSingleChar(it, "fas") }
-    private val paddleText = PaddleTextRecognizer(context)
-    private val textReader = TextReader(textEngine, paddleText)
+    /**
+     * A text model the user trained and promoted, or null.
+     *
+     * When one exists it *replaces* PaddleOCR rather than running beside it: two
+     * recognition graphs resident at once is ~10 MB of weights and twice the
+     * pressure on a mid-range phone, for no gain — the user model was promoted
+     * precisely because it measured better on this form.
+     */
+    private val userText = runCatching { TrialTextReader.open(context) }.getOrNull()
+    private val paddleText: PaddleTextRecognizer? =
+        if (userText == null) PaddleTextRecognizer(context) else null
+    private val lineReader: LineReader? = userText ?: paddleText
+    private val textReader = TextReader(textEngine, lineReader)
 
     /** `yyyy/mm/dd` as the exporters write it. */
     private val DATE_SHAPE = Regex("""\d{4}/\d{2}/\d{2}""")
@@ -46,8 +59,11 @@ class OcrEngine(context: Context) {
         } else {
             AppLog.add("مدل ارقام بارگذاری نشد: ${recognizer.error ?: "?"}")
         }
-        if (paddleText.available) AppLog.add("مدل متن PaddleOCR آماده شد (ONNX)")
-        else AppLog.add("مدل متن PaddleOCR آماده نشد: ${paddleText.error ?: "?"}")
+        if (lineReader?.available == true) {
+            AppLog.add("مدل متن آماده شد: ${lineReader.label}")
+        } else {
+            AppLog.add("مدل متن آماده نشد: ${paddleText?.error ?: userText?.error ?: "?"}")
+        }
         if (textEngine != null) {
             AppLog.add("موتور کمکی Tesseract آماده شد")
         } else {
@@ -59,6 +75,57 @@ class OcrEngine(context: Context) {
             AppLog.add("موتور تکی‌ارقام آماده نشد: ${TextEngine.singleCharError ?: "?"}")
         }
     }
+
+    /**
+     * Reads one arbitrary region, for the training centre.
+     *
+     * The training centre shows the user a crop, asks the engine what it thinks,
+     * and lets them correct it.  That "engine reading" must be the *same* engine
+     * the pipeline uses, or the samples would be collected against a different
+     * reader than the one being trained — which is exactly how a dataset ends up
+     * measuring nothing.
+     *
+     * Returns the reading and which reader produced it, so the sample can record
+     * its provenance.
+     */
+    fun readRegion(
+        region: Gray,
+        category: ir.atieh.formocr.pipeline.training.SampleCategory
+    ): RegionReading {
+        val t0 = System.currentTimeMillis()
+        return try {
+            when (category) {
+                ir.atieh.formocr.pipeline.training.SampleCategory.DATE -> {
+                    val r = dateReader.read(region, TableColumn.of(Column.DATE), 0)
+                    RegionReading(r.value?.normalized, "date-skeleton")
+                }
+                ir.atieh.formocr.pipeline.training.SampleCategory.DIGITS,
+                ir.atieh.formocr.pipeline.training.SampleCategory.AMOUNT,
+                ir.atieh.formocr.pipeline.training.SampleCategory.CODE -> {
+                    val r = numericReader.read(region, TableColumn.of(Column.SERIAL), 0)
+                    RegionReading(r.value?.normalized, "digit-crnn")
+                }
+                else -> {
+                    val r = textReader.read(region, TableColumn.of(Column.ORIGIN), 0, placeVocabulary)
+                    RegionReading(
+                        r.value?.normalized,
+                        if (lineReader?.available == true) lineReader.label else "tesseract"
+                    )
+                }
+            }
+        } catch (t: Throwable) {
+            AppLog.add("آزمایشگاه: خواندن ناحیه ناموفق (${category.key})", t)
+            RegionReading(null, "none")
+        }.also {
+            AppLog.add(
+                "آزمایشگاه: ${category.labelFa} در ${System.currentTimeMillis() - t0}ms " +
+                    "با ${it.engine} → «${it.text ?: "خالی"}»"
+            )
+        }
+    }
+
+    /** One reading of one region, with the reader that produced it. */
+    data class RegionReading(val text: String?, val engine: String)
 
     /** Place names that occur on this form.  Closed set = far fewer errors. */
     private val placeVocabulary = listOf(
@@ -426,7 +493,7 @@ class OcrEngine(context: Context) {
         AppLog.add(
             "خوانده شد: ${rowsOut.size} ردیف، " +
                 "$textCellsRead سلول متنی، $datesRead تاریخ، " +
-                "موتور متن=${if (paddleText.available) "PaddleOCR" else if (textEngine != null) "Tesseract" else "خاموش"}"
+                "موتور متن=${lineReader?.label ?: if (textEngine != null) "Tesseract" else "خاموش"}"
         )
 
         val uncertainCount = rowsOut.sumOf { r -> r.values.values.count { it.uncertain } }
@@ -451,7 +518,12 @@ class OcrEngine(context: Context) {
             meta = OcrMeta(
                 engine = "atieh-formocr/1.0",
                 digitModel = if (recognizer.available) "crnn-ctc/onnx" else "unavailable",
-                textModel = if (paddleText.available) "paddleocr-v5-arabic-onnx" else if (textEngine != null) "tesseract5-fas" else "unavailable",
+                textModel = when {
+                    userText != null -> "user-onnx:" + userText.description
+                    paddleText?.available == true -> "paddleocr-v5-arabic-onnx"
+                    textEngine != null -> "tesseract5-fas"
+                    else -> "unavailable"
+                },
                 gridConfidence = grid.confidence,
                 uncertainFields = uncertainCount,
                 totalFields = totalFields,
@@ -463,8 +535,9 @@ class OcrEngine(context: Context) {
             Diagnostics(
                 digitModel = recognizer.available,
                 digitError = recognizer.error,
-                textEngine = paddleText.available || textEngine != null,
-                textError = if (paddleText.available) null else paddleText.error ?: TextEngine.error,
+                textEngine = lineReader?.available == true || textEngine != null,
+                textError = if (lineReader?.available == true) null
+                    else paddleText?.error ?: userText?.error ?: TextEngine.error,
                 gridConfidence = grid.confidence,
                 ruleHits = grid.ruleHits,
                 columnsSeen = grid.columns.size,
@@ -503,7 +576,7 @@ class OcrEngine(context: Context) {
     fun selfTestText(): String? {
         val img = Synthetic.text("۱۴۰۵/۰۷/۰۱", 60, 460)
         return try {
-            if (paddleText.available) paddleText.readLine(img) else textEngine?.readLine(img)
+            if (lineReader?.available == true) lineReader.readLine(img) else textEngine?.readLine(img)
         } catch (t: Throwable) {
             AppLog.add("آزمون متن شکست خورد", t)
             throw t
@@ -515,9 +588,10 @@ class OcrEngine(context: Context) {
         "مدل ارقام" to if (recognizer.available) "آماده" else "بارگذاری نشد",
         "خطای مدل ارقام" to (recognizer.error ?: "—"),
         "موتور متن فارسی" to
-            if (paddleText.available) "آماده (PaddleOCR v5 / ONNX، آزمایشی)"
+            if (userText != null) "آماده (مدل آموزش‌دیدهٔ کاربر: ${userText.description})"
+            else if (paddleText?.available == true) "آماده (PaddleOCR v5 / ONNX، آزمایشی)"
             else if (textEngine != null) "آماده (Tesseract جایگزین)" else "بارگذاری نشد",
-        "خطای PaddleOCR" to (paddleText.error ?: "—"),
+        "خطای PaddleOCR" to (paddleText?.error ?: if (userText == null) "—" else "مدل کاربر فعال است"),
         "خطای موتور متن کمکی" to (TextEngine.error ?: "—"),
         "نسخهٔ Tesseract" to (textEngine?.version() ?: "نامشخص"),
         "پوشهٔ دادهٔ آموزش" to (tessdataDir ?: "موجود نیست")
@@ -571,7 +645,8 @@ class OcrEngine(context: Context) {
 
     fun close() {
         recognizer.close()
-        paddleText.close()
+        paddleText?.close()
+        userText?.close()
         textEngine?.close()
     }
 }

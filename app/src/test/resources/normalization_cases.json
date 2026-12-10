@@ -1,0 +1,62 @@
+[
+  {
+    "why": "Arabic Yeh becomes Persian Yeh",
+    "raw": "علي",
+    "expected": "علی"
+  },
+  {
+    "why": "Alef Maksura is a Yeh on this form",
+    "raw": "مصطفى",
+    "expected": "مصطفی"
+  },
+  {
+    "why": "Arabic Kaf becomes Persian Kaf",
+    "raw": "كارتكس",
+    "expected": "کارتکس"
+  },
+  {
+    "why": "Arabic-Indic digits become Persian digits",
+    "raw": "١٢٣٤٥٦٧٨٩٠",
+    "expected": "۱۲۳۴۵۶۷۸۹۰"
+  },
+  {
+    "why": "Latin digits are left alone: serials carry them",
+    "raw": "1000967868",
+    "expected": "1000967868"
+  },
+  {
+    "why": "half-space (ZWNJ) is orthographic and must survive",
+    "raw": "می‌رود",
+    "expected": "می‌رود"
+  },
+  {
+    "why": "tatweel is a stretching device, not a letter",
+    "raw": "مـحـمـد",
+    "expected": "محمد"
+  },
+  {
+    "why": "whitespace runs collapse to one space and the ends are trimmed",
+    "raw": "  فولاد   و   بالعکس  ",
+    "expected": "فولاد و بالعکس"
+  },
+  {
+    "why": "punctuation is preserved",
+    "raw": "اصفهان، فولاد؛ ۱۴۰۵/۰۷/۱۴",
+    "expected": "اصفهان، فولاد؛ ۱۴۰۵/۰۷/۱۴"
+  },
+  {
+    "why": "bidi marks are invisible and must not distinguish two equal transcripts",
+    "raw": "‏اصفهان‎",
+    "expected": "اصفهان"
+  },
+  {
+    "why": "a newline inside a cell is a space",
+    "raw": "فولاد\nبالعکس",
+    "expected": "فولاد بالعکس"
+  },
+  {
+    "why": "empty input stays empty",
+    "raw": "",
+    "expected": ""
+  }
+]

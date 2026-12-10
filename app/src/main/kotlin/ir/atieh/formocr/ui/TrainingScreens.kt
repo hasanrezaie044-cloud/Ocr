@@ -1,0 +1,907 @@
+package ir.atieh.formocr.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Divider
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Image
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import ir.atieh.formocr.data.TrainingSampleEntity
+import ir.atieh.formocr.pipeline.Gray
+import ir.atieh.formocr.pipeline.PersianText
+import ir.atieh.formocr.pipeline.training.DatasetBuilder
+import ir.atieh.formocr.pipeline.training.ModelCategory
+import ir.atieh.formocr.pipeline.training.ModelStatus
+import ir.atieh.formocr.pipeline.training.SampleCategory
+import ir.atieh.formocr.pipeline.training.SplitName
+import ir.atieh.formocr.ui.theme.ReviewColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private fun fa(s: Any): String = PersianText.toPersianDigits(s.toString())
+
+private fun day(ms: Long): String =
+    SimpleDateFormat("yyyy/MM/dd", Locale.US).format(Date(ms))
+
+// ===========================================================================
+// Training centre
+// ===========================================================================
+
+/**
+ * The OCR Training Centre.
+ *
+ * It is a *collection* tool, and it says so on the screen: samples become
+ * training data only after verification, a dataset is only buildable when the
+ * verified counts are high enough, and the model that comes back from a training
+ * run starts in trial mode.  Nothing here pretends that saving a picture teaches
+ * the app anything.
+ */
+@Composable
+fun TrainingCenterScreen(
+    vm: TrainingViewModel,
+    appVersion: String,
+    onBack: () -> Unit,
+    onNewSample: () -> Unit,
+    onModels: () -> Unit
+) {
+    val samples by vm.samples.collectAsStateWithLifecycle()
+    val counts by vm.counts.collectAsStateWithLifecycle()
+    val search by vm.search.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
+    val dataset by vm.dataset.collectAsStateWithLifecycle()
+    val busy by vm.editorBusy.collectAsStateWithLifecycle()
+
+    var editing by remember { mutableStateOf<TrainingSampleEntity?>(null) }
+    var lastExport by remember { mutableStateOf<String?>(null) }
+
+    val zipPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri: Uri? -> uri?.let { vm.exportDataset(it, appVersion) { msg -> lastExport = msg } } }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("مرکز آموزش OCR", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "جمع‌آوری دادهٔ تأییدشده — آموزش روی رایانه انجام می‌شود",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowForward, contentDescription = "بازگشت")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { vm.refresh() }) {
+                        Icon(Icons.Default.Refresh, contentDescription = "تازه‌سازی")
+                    }
+                }
+            )
+        }
+    ) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad)) {
+            if (busy) {
+                Text(
+                    "در حال کار…",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    MessageCard(message ?: lastExport, onDismiss = { vm.dismissMessage(); lastExport = null })
+                }
+                item { CountsCard(counts) }
+                item {
+                    ActionGrid(
+                        onNewSample = onNewSample,
+                        onBuild = { vm.buildDataset() },
+                        onExport = { zipPicker.launch("formocr-dataset-${System.currentTimeMillis()}.zip") },
+                        onModels = onModels,
+                        canExport = dataset != null
+                    )
+                }
+                dataset?.let { d ->
+                    item { DatasetCard(d) }
+                }
+                item {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { vm.setSearch(it) },
+                        label = { Text("جست‌وجو در نمونه‌ها") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (samples.isEmpty()) {
+                    item {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("هنوز نمونه‌ای ندارید", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "سریع‌ترین راه: یک فرم را اسکن کنید، خانه‌های اشتباه را در صفحهٔ بازبینی اصلاح کنید " +
+                                        "و همان خانه را با یک دکمه به‌عنوان نمونه ذخیره کنید. " +
+                                        "یا از دکمهٔ «نمونهٔ تازه» یک ناحیه از تصویر را انتخاب کنید.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+                items(samples, key = { it.id }) { row ->
+                    SampleCard(
+                        row = row,
+                        onToggleVerified = { vm.setVerified(row.id, it) },
+                        onEdit = { editing = row },
+                        onDelete = { vm.delete(row.id) }
+                    )
+                }
+            }
+        }
+    }
+
+    editing?.let { row ->
+        EditSampleDialog(
+            row = row,
+            onDismiss = { editing = null },
+            onSave = { text, verified ->
+                vm.setText(row.id, text, verified)
+                editing = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun MessageCard(message: String?, onDismiss: () -> Unit) {
+    if (message == null) return
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = onDismiss) { Text("باشه") }
+        }
+    }
+}
+
+@Composable
+private fun CountsCard(counts: TrainingViewModel.Counts) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(fa(counts.verified), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "نمونهٔ تأییدشده از ${fa(counts.total)} نمونه",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatBox("تأییدشده", counts.verified, ReviewColors.confident, Modifier.weight(1f))
+                StatBox("تأییدنشده", counts.unverified, ReviewColors.uncertain, Modifier.weight(1f))
+            }
+            Divider()
+            Text("دسته‌ها", style = MaterialTheme.typography.labelMedium)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                for (c in listOf(SampleCategory.TEXT, SampleCategory.DIGITS, SampleCategory.DATE)) {
+                    AssistChip(
+                        onClick = { },
+                        label = { Text("${c.labelFa} ${fa(counts.byCategory[c] ?: 0)}", fontSize = 11.sp) }
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (c in listOf(SampleCategory.AMOUNT, SampleCategory.CODE, SampleCategory.TABLE)) {
+                    AssistChip(
+                        onClick = { },
+                        label = { Text("${c.labelFa} ${fa(counts.byCategory[c] ?: 0)}", fontSize = 11.sp) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatBox(label: String, value: Int, color: Color, modifier: Modifier = Modifier) {
+    Surface(color = color.copy(alpha = 0.14f), shape = RoundedCornerShape(14.dp), modifier = modifier) {
+        Column(Modifier.padding(12.dp)) {
+            Text(fa(value), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = color)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = color)
+        }
+    }
+}
+
+@Composable
+private fun ActionGrid(
+    onNewSample: () -> Unit,
+    onBuild: () -> Unit,
+    onExport: () -> Unit,
+    onModels: () -> Unit,
+    canExport: Boolean
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Button(
+            onClick = onNewSample,
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("نمونهٔ تازه از تصویر")
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = onBuild,
+                modifier = Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("ساخت مجموعه", fontSize = 13.sp)
+            }
+            OutlinedButton(
+                onClick = onExport,
+                enabled = canExport,
+                modifier = Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("برون‌بری زیپ", fontSize = 13.sp)
+            }
+        }
+        OutlinedButton(
+            onClick = onModels,
+            modifier = Modifier.fillMaxWidth().height(46.dp),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("مدیریت مدل‌ها", fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun DatasetCard(d: DatasetBuilder.Result) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("مجموعهٔ ساخته‌شده", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SplitBox("آموزش", d.count(SplitName.TRAIN), Modifier.weight(1f))
+                SplitBox("اعتبارسنجی", d.count(SplitName.VALIDATION), Modifier.weight(1f))
+                SplitBox("آزمون", d.count(SplitName.TEST), Modifier.weight(1f))
+            }
+            Text(
+                "برگه‌ها: ${fa(d.groups)} • تکراری: ${fa(d.duplicates.size)} • ردشده: ${fa(d.rejected.size)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (!d.ready) {
+                Text(
+                    "دادهٔ کافی برای آموزش نیست. حد لازم هر دسته: " +
+                        d.readiness.joinToString("، ") { "${it.category.labelFa} ${fa(it.count)}/${fa(it.needed)}" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ReviewColors.uncertain
+                )
+            }
+            for (w in d.warnings) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Warning, contentDescription = null, tint = ReviewColors.uncertain, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(w, style = MaterialTheme.typography.labelSmall, color = ReviewColors.uncertain)
+                }
+            }
+            if (d.rejected.isNotEmpty()) {
+                Text(
+                    "نمونه‌های ردشده: " + d.rejected.take(4)
+                        .joinToString("، ") { "#${fa(it.id)} ${it.reason}" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SplitBox(label: String, value: Int, modifier: Modifier = Modifier) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(12.dp), modifier = modifier) {
+        Column(Modifier.padding(10.dp)) {
+            Text(fa(value), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(label, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+@Composable
+private fun SampleCard(
+    row: TrainingSampleEntity,
+    onToggleVerified: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val category = SampleCategory.of(row.category)
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AssistChip(onClick = onEdit, label = { Text(category.labelFa, fontSize = 11.sp) })
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    row.groupId,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(day(row.createdAt), style = MaterialTheme.typography.labelSmall)
+            }
+            Text(row.text, style = MaterialTheme.typography.bodyLarge, maxLines = 3)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("تأییدشده", style = MaterialTheme.typography.labelSmall)
+                Spacer(Modifier.width(6.dp))
+                Switch(checked = row.verified, onCheckedChange = onToggleVerified)
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.Edit, contentDescription = "ویرایش", modifier = Modifier.size(18.dp))
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditSampleDialog(
+    row: TrainingSampleEntity,
+    onDismiss: () -> Unit,
+    onSave: (String, Boolean) -> Unit
+) {
+    var text by remember { mutableStateOf(row.text) }
+    var verified by remember { mutableStateOf(row.verified) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("اصلاح متن نمونه #${fa(row.id)}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    SampleCategory.of(row.category).labelFa + " • " + row.groupId,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("متن صحیح") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("تأییدشده", style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.width(8.dp))
+                    Switch(checked = verified, onCheckedChange = { verified = it })
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(text, verified) }) { Text("ذخیره") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("انصراف") } }
+    )
+}
+
+// ===========================================================================
+// Sample editor
+// ===========================================================================
+
+/**
+ * Picks a region out of a picture, asks the shipped engine what it reads, and
+ * stores the pair (crop, corrected transcript).
+ *
+ * The reading is always shown *next to* the image and always editable: the app
+ * never stores its own output as ground truth.
+ */
+@Composable
+fun SampleEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
+    val image by vm.editorImage.collectAsStateWithLifecycle()
+    val text by vm.editorText.collectAsStateWithLifecycle()
+    val category by vm.editorCategory.collectAsStateWithLifecycle()
+    val busy by vm.editorBusy.collectAsStateWithLifecycle()
+    val rect by vm.editorRect.collectAsStateWithLifecycle()
+    val engine by vm.editorEngine.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
+
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? -> uri?.let { vm.loadEditor(it) } }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("نمونهٔ تازه", style = MaterialTheme.typography.titleMedium) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowForward, contentDescription = "بازگشت")
+                    }
+                }
+            )
+        }
+    ) { pad ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(pad)
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            MessageCard(message, onDismiss = { vm.dismissMessage() })
+
+            if (image == null) {
+                Button(
+                    onClick = { picker.launch("image/*") },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("انتخاب تصویر")
+                }
+                Text(
+                    "بعد از انتخاب تصویر، با کشیدن انگشت یک ناحیه (یک خط متن یا یک خانه) را انتخاب کنید.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                RegionPicker(
+                    image = image!!,
+                    committed = rect,
+                    onCommit = { l, t, r, b -> vm.setRect(l, t, r, b) }
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { picker.launch("image/*") },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) { Text("تصویر دیگر", fontSize = 12.sp) }
+                    Button(
+                        onClick = { vm.recognizeSelection() },
+                        enabled = rect != null && !busy,
+                        modifier = Modifier.weight(1.4f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("خواندن با موتور", fontSize = 12.sp)
+                    }
+                }
+                Text(
+                    if (rect == null) "ناحیه‌ای انتخاب نشده" else
+                        "ناحیه: ${fa(rect!![2] - rect!![0])}×${fa(rect!![3] - rect!![1])} پیکسل" +
+                            (engine?.let { " • موتور: $it" } ?: ""),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Text("دسته", style = MaterialTheme.typography.labelMedium)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (c in listOf(SampleCategory.TEXT, SampleCategory.DIGITS, SampleCategory.DATE)) {
+                        FilterChip(
+                            selected = category == c,
+                            onClick = { vm.setCategory(c) },
+                            label = { Text(c.labelFa, fontSize = 11.sp) }
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (c in listOf(SampleCategory.AMOUNT, SampleCategory.CODE, SampleCategory.TABLE)) {
+                        FilterChip(
+                            selected = category == c,
+                            onClick = { vm.setCategory(c) },
+                            label = { Text(c.labelFa, fontSize = 11.sp) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { vm.setEditorText(it) },
+                    label = { Text("متن صحیح (زمینهٔ حقیقت)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2
+                )
+                Text(
+                    "چیزی که موتور خوانده فقط پیشنهاد است؛ متن نهایی همان است که شما تأیید می‌کنید.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = { vm.saveSelection(verified = true) },
+                    enabled = rect != null && text.isNotBlank() && !busy,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Default.Check, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("ذخیره به‌عنوان نمونهٔ تأییدشده")
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Drag a rectangle over the picture and return it in **image pixels**.
+ *
+ * The scale between the drawn size and the source is computed from the box the
+ * image actually occupies (aspect-fit), because a rect stored in screen pixels
+ * would crop the wrong part of the page on any other screen size.
+ */
+@Composable
+private fun RegionPicker(
+    image: Gray,
+    committed: IntArray?,
+    onCommit: (Int, Int, Int, Int) -> Unit
+) {
+    var box by remember { mutableStateOf(IntSize.Zero) }
+    var startPoint by remember { mutableStateOf<Offset?>(null) }
+    var endPoint by remember { mutableStateOf<Offset?>(null) }
+
+    val bitmap = remember(image) { image.previewBitmap(1400) }
+
+    fun toImage(p: Offset): Offset {
+        if (box.width == 0 || box.height == 0) return Offset.Zero
+        val scale = minOf(box.width.toFloat() / image.w, box.height.toFloat() / image.h)
+        val dispW = image.w * scale
+        val dispH = image.h * scale
+        val offX = (box.width - dispW) / 2f
+        val offY = (box.height - dispH) / 2f
+        val ix = ((p.x - offX) / scale).coerceIn(0f, image.w.toFloat())
+        val iy = ((p.y - offY) / scale).coerceIn(0f, image.h.toFloat())
+        return Offset(ix, iy)
+    }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(image.w.toFloat() / image.h.toFloat())
+            .background(Color(0xFF101615), RoundedCornerShape(12.dp))
+            .onSizeChanged { box = it }
+            .pointerInput(image) {
+                detectDragGestures(
+                    onDragStart = { p ->
+                        startPoint = p
+                        endPoint = p
+                    },
+                    onDrag = { change, _ -> endPoint = change.position },
+                    onDragEnd = {
+                        val a = startPoint
+                        val b = endPoint
+                        startPoint = null
+                        endPoint = null
+                        if (a != null && b != null) {
+                            val ia = toImage(a)
+                            val ib = toImage(b)
+                            val l = minOf(ia.x, ib.x).toInt()
+                            val t = minOf(ia.y, ib.y).toInt()
+                            val r = maxOf(ia.x, ib.x).toInt()
+                            val bt = maxOf(ia.y, ib.y).toInt()
+                            if (r - l >= 8 && bt - t >= 8) onCommit(l, t, r, bt)
+                        }
+                    }
+                )
+            }
+    ) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize()
+        )
+        Canvas(Modifier.fillMaxSize()) {
+            val scale = minOf(size.width / image.w, size.height / image.h)
+            val offX = (size.width - image.w * scale) / 2f
+            val offY = (size.height - image.h * scale) / 2f
+            val a = startPoint
+            val b = endPoint
+            if (a != null && b != null) {
+                drawRect(
+                    color = Color(0xFF30D5C8),
+                    topLeft = Offset(minOf(a.x, b.x), minOf(a.y, b.y)),
+                    size = Size(kotlin.math.abs(b.x - a.x), kotlin.math.abs(b.y - a.y)),
+                    style = Stroke(width = 3f)
+                )
+            }
+            committed?.let { r ->
+                drawRect(
+                    color = Color(0xFFFFD60A),
+                    topLeft = Offset(offX + r[0] * scale, offY + r[1] * scale),
+                    size = Size((r[2] - r[0]) * scale, (r[3] - r[1]) * scale),
+                    style = Stroke(width = 3f)
+                )
+            }
+        }
+        Text(
+            "برای انتخاب ناحیه، انگشت را روی تصویر بکشید",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xCCFFFFFF),
+            modifier = Modifier.align(Alignment.TopCenter).padding(6.dp)
+        )
+    }
+}
+
+// ===========================================================================
+// Model manager
+// ===========================================================================
+
+/**
+ * Model management: what is running, what is on trial, and how to go back.
+ *
+ * Every number shown here was written by the training run's evaluation.  A card
+ * with no metrics is shown as «ارزیابی‌نشده» and the gate refuses it — an
+ * unmeasured model is not a candidate.
+ */
+@Composable
+fun ModelManagerScreen(vm: TrainingViewModel, onBack: () -> Unit) {
+    val registry by vm.registry.collectAsStateWithLifecycle()
+    val message by vm.message.collectAsStateWithLifecycle()
+    var confirmRollback by remember { mutableStateOf(false) }
+
+    val importer = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? -> uri?.let { vm.importModel(it) } }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("مدیریت مدل‌ها", style = MaterialTheme.typography.titleMedium) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowForward, contentDescription = "بازگشت")
+                    }
+                }
+            )
+        }
+    ) { pad ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(pad).navigationBarsPadding(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item { MessageCard(message, onDismiss = { vm.dismissMessage() }) }
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("مدل‌ها", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            "مدلی که با tools/training آموزش دیده و ارزیابی شده را از فایل زیپ نصب کنید. " +
+                                "مدل تازه همیشه «آزمایشی» است و تنها با سنجهٔ بهتر و بدون افت در دسته‌های دیگر فعال می‌شود.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { importer.launch("application/zip") },
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("نصب مدل", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { confirmRollback = true },
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("بازگشت به نسخهٔ قبل", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+            if (registry.models.isEmpty()) {
+                item {
+                    Card(Modifier.fillMaxWidth()) {
+                        Text(
+                            "هیچ مدل نصب‌شده‌ای نیست؛ برنامه از مدل‌های همراهِ خودش استفاده می‌کند " +
+                                "(PaddleOCR برای متن و CRNN برای ارقام).",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+            }
+            for (category in ModelCategory.entries) {
+                val cards = registry.history(category)
+                if (cards.isEmpty()) continue
+                item {
+                    Text(
+                        category.labelFa,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                items(cards, key = { it.id }) { card ->
+                    val gate = if (card.status == ModelStatus.TRIAL) vm.gateFor(card.id) else null
+                    ModelCardView(card = card, gate = gate, onPromote = { vm.promoteModel(card.id) })
+                }
+            }
+        }
+    }
+
+    if (confirmRollback) {
+        AlertDialog(
+            onDismissRequest = { confirmRollback = false },
+            title = { Text("بازگشت به نسخهٔ قبلی") },
+            text = {
+                Text(
+                    "برای هر دسته، آخرین نسخهٔ بایگانی‌شده دوباره فعال می‌شود. " +
+                        "این کار دادهٔ شما را تغییر نمی‌دهد."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.rollbackModel(ModelCategory.TEXT)
+                    vm.rollbackModel(ModelCategory.DIGITS)
+                    confirmRollback = false
+                }) { Text("بازگردان") }
+            },
+            dismissButton = { TextButton(onClick = { confirmRollback = false }) { Text("انصراف") } }
+        )
+    }
+}
+
+@Composable
+private fun ModelCardView(
+    card: ir.atieh.formocr.pipeline.training.ModelCard,
+    gate: ir.atieh.formocr.pipeline.training.PromotionGate.Decision?,
+    onPromote: () -> Unit
+) {
+    val statusColor = when (card.status) {
+        ModelStatus.PRODUCTION -> ReviewColors.confident
+        ModelStatus.TRIAL -> ReviewColors.uncertain
+        ModelStatus.ARCHIVED -> MaterialTheme.colorScheme.outline
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(card.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Surface(color = statusColor.copy(alpha = 0.18f), shape = RoundedCornerShape(8.dp)) {
+                    Text(
+                        card.status.labelFa,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            Text(
+                "نسخه ${fa(card.version)} • ${day(card.trainedAt)} • ${fa(card.sampleCount)} نمونه",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val cer = card.cer
+            val wer = card.wer
+            Text(
+                if (cer == null) "ارزیابی‌نشده — بدون سنجه"
+                else "CER ${fa("%.3f".format(cer))} • WER ${wer?.let { fa("%.3f".format(it)) } ?: "—"} • " +
+                    "آزمون ${fa(card.testSamples)} نمونه",
+                style = MaterialTheme.typography.bodySmall
+            )
+            card.metrics["dates_exact"]?.let {
+                Text("دقت تاریخ ${fa("%.2f".format(it * 100))}٪", style = MaterialTheme.typography.labelSmall)
+            }
+            gate?.let { d ->
+                Text(
+                    if (d.promote) "قابل‌ارتقا: " + d.notesFa.joinToString(" ")
+                    else "ارتقا مسدود: " + d.reasonsFa.joinToString(" "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (d.promote) ReviewColors.confident else ReviewColors.uncertain
+                )
+            }
+            if (card.status == ModelStatus.TRIAL) {
+                Button(
+                    onClick = onPromote,
+                    enabled = gate?.promote == true,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("فعال‌سازی این نسخه", fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}

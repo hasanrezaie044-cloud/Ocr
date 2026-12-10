@@ -13,13 +13,15 @@ import kotlin.math.ceil
  * This is a line recognizer, not a document or table detector. OCR receives
  * already extracted grayscale cells. Numeric and date models remain separate.
  */
-class PaddleTextRecognizer(context: Context) : AutoCloseable {
+class PaddleTextRecognizer(context: Context) : AutoCloseable, ir.atieh.formocr.pipeline.LineReader {
     private var env: OrtEnvironment? = null
     private var session: OrtSession? = null
     private var chars: List<String> = emptyList()
     var error: String? = null
         private set
-    val available: Boolean get() = session != null
+    override val available: Boolean get() = session != null
+
+    override val label: String get() = "PaddleOCR v5"
 
     init {
         try {
@@ -44,7 +46,7 @@ class PaddleTextRecognizer(context: Context) : AutoCloseable {
         }
     }
 
-    fun readLine(cell: Gray): String? {
+    override fun readLine(cell: Gray): String? {
         val s = session ?: return null
         return try {
             // Paddle's RecResizeImg: height 48, aspect-preserving width up to

@@ -116,7 +116,11 @@ class NumericReader(private val recognizer: DigitRecognizer) {
  * raw reading is close enough, so a confidently-wrong or empty reading is
  * surfaced for review rather than forced onto a vocabulary entry.
  */
-class TextReader(private val engine: TextEngine?, private val paddle: PaddleTextRecognizer? = null) {
+class TextReader(
+    private val engine: TextEngine?,
+    /** Line-level reader: a user-trained model when installed, else PaddleOCR. */
+    private val paddle: ir.atieh.formocr.pipeline.LineReader? = null
+) {
 
     /** Maximum edit distance that may still be snapped to a vocabulary entry. */
     private val maxSnapDistance = 2

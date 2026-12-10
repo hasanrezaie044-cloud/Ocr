@@ -21,6 +21,9 @@ object Routes {
     const val REVIEW = "review/{id}"
     const val SETTINGS = "settings"
     const val DIAGNOSTICS = "diagnostics"
+    const val TRAINING = "training"
+    const val SAMPLE_EDITOR = "training/sample"
+    const val MODELS = "training/models"
 
     fun review(id: Long) = "review/$id"
 }
@@ -28,7 +31,8 @@ object Routes {
 @Composable
 fun FormOcrNavHost(
     nav: NavHostController = rememberNavController(),
-    vm: AppViewModel = viewModel()
+    vm: AppViewModel = viewModel(),
+    training: TrainingViewModel = viewModel()
 ) {
     val records by vm.records.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
@@ -88,6 +92,7 @@ fun FormOcrNavHost(
                 onCamera = { nav.navigate(Routes.CAMERA) },
                 onImport = { nav.navigate(Routes.IMPORT) },
                 onSettings = { nav.navigate(Routes.SETTINGS) },
+                onTraining = { nav.navigate(Routes.TRAINING) },
                 onDelete = { vm.deleteRecord(it) },
                 onSearch = { q -> vm.search(q) },
                 onDismissProgress = { vm.clearProgress() },
@@ -157,7 +162,15 @@ fun FormOcrNavHost(
                 },
                 confirming = progress?.finished == false,
                 error = progress?.takeIf { it.finished }?.error,
-                onCancelScan = { vm.abortScan() }
+                onCancelScan = { vm.abortScan() },
+                onSaveSample = { cell, text ->
+                    val rec = openRecord
+                    if (rec == null) {
+                        vm.reportError("سند باز نیست؛ نمونه ذخیره نشد.")
+                    } else {
+                        training.addCellSample(rec.id, rec.imagePath, cell, text)
+                    }
+                }
             )
         }
         composable(Routes.CROP) {
@@ -215,6 +228,26 @@ fun FormOcrNavHost(
         }
         composable(Routes.DIAGNOSTICS) {
             DiagnosticsScreen(onBack = { nav.popBackStack() })
+        }
+        composable(Routes.TRAINING) {
+            val version = remember {
+                runCatching {
+                    context.packageManager.getPackageInfo(context.packageName, 0).versionName
+                }.getOrNull() ?: "?"
+            }
+            TrainingCenterScreen(
+                vm = training,
+                appVersion = version,
+                onBack = { nav.popBackStack() },
+                onNewSample = { nav.navigate(Routes.SAMPLE_EDITOR) },
+                onModels = { training.refreshModels(); nav.navigate(Routes.MODELS) }
+            )
+        }
+        composable(Routes.SAMPLE_EDITOR) {
+            SampleEditorScreen(vm = training, onBack = { nav.popBackStack() })
+        }
+        composable(Routes.MODELS) {
+            ModelManagerScreen(vm = training, onBack = { nav.popBackStack() })
         }
     }
 }

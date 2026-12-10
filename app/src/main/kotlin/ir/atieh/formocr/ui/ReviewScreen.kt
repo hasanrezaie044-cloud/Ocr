@@ -118,7 +118,12 @@ fun ReviewScreen(
     onExportCsv: (Uri) -> Unit,
     onExportXlsx: (Uri) -> Unit,
     onExportPdf: (Uri) -> Unit,
-    onSharePdf: () -> Unit = {}
+    onSharePdf: () -> Unit = {},
+    /**
+     * Hands a corrected cell to the training centre as a verified sample.
+     * Null when the collector is not wired (previews, tests).
+     */
+    onSaveSample: ((Cell, String) -> Unit)? = null
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -302,6 +307,12 @@ fun ReviewScreen(
             onSave = { v ->
                 onCorrect(cell, v)
                 editing = null
+            },
+            onSaveSample = onSaveSample?.let { save ->
+                { v ->
+                    save(cell, v)
+                    editing = null
+                }
             }
         )
     }
@@ -843,7 +854,12 @@ private fun StatPill(label: String, value: Int, color: Color, modifier: Modifier
 // ------------------------------------------------------------------ editor
 
 @Composable
-private fun EditDialog(cell: Cell, onDismiss: () -> Unit, onSave: (String?) -> Unit) {
+private fun EditDialog(
+    cell: Cell,
+    onDismiss: () -> Unit,
+    onSave: (String?) -> Unit,
+    onSaveSample: ((String) -> Unit)? = null
+) {
     var text by remember { mutableStateOf(cell.effectiveText) }
     val isNumeric = TableColumn.fromKey(cell.columnKey).kind !=
         ir.atieh.formocr.pipeline.ColumnKind.TEXT
@@ -874,14 +890,22 @@ private fun EditDialog(cell: Cell, onDismiss: () -> Unit, onSave: (String?) -> U
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "مقدار شما جدا از خواندهٔ ماشین ذخیره می‌شود و در گزارش صحت تأثیری ندارد.",
+                    "مقدار شما جدا از خواندهٔ ماشین ذخیره می‌شود و در گزارش صحت تأثیری ندارد. " +
+                        "«به نمونه‌های آموزش» همین خانه را با تصویرش برای بهبود موتور ذخیره می‌کند.",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(text.ifBlank { null }) }) { Text("ذخیره") }
+            Row {
+                if (onSaveSample != null) {
+                    TextButton(onClick = { onSaveSample(text) }, enabled = text.isNotBlank()) {
+                        Text("به نمونه‌های آموزش")
+                    }
+                }
+                TextButton(onClick = { onSave(text.ifBlank { null }) }) { Text("ذخیره") }
+            }
         },
         dismissButton = {
             Row {

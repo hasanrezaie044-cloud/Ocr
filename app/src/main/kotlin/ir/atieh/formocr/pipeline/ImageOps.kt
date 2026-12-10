@@ -59,6 +59,27 @@ object ImageOps {
      * wants a fixed working width regardless of the megapixel count of the
      * source, and it cannot express that with a growth factor.
      */
+    /**
+     * Plain rectangle copy, clamped to the image.
+     *
+     * Used by the training centre to cut a hand-selected region out of a page;
+     * unlike [cropResize] it never scales, because a training crop must keep the
+     * ink exactly as the camera produced it.
+     */
+    fun crop(src: Gray, x0: Int, y0: Int, x1: Int, y1: Int): Gray {
+        val l = x0.coerceIn(0, src.w - 1)
+        val t = y0.coerceIn(0, src.h - 1)
+        val r = x1.coerceIn(l + 1, src.w)
+        val b = y1.coerceIn(t + 1, src.h)
+        val w = r - l
+        val h = b - t
+        val out = ByteArray(w * h)
+        for (y in 0 until h) {
+            System.arraycopy(src.data, (t + y) * src.w + l, out, y * w, w)
+        }
+        return Gray(w, h, out)
+    }
+
     fun resizeToWidth(src: Gray, targetWidth: Int): Gray {
         val w = targetWidth.coerceAtLeast(8)
         if (src.w == w) return src
