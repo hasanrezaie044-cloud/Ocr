@@ -104,10 +104,17 @@ object ScannerScenes {
      */
     fun scanLike(): Gray {
         val g = Gray.of(700, 990, 245)
-        box(g, 60, 80, 640, 900, 200, 2)
-        for (k in 1..12) {
-            val y = 160 + k * 55
-            for (x in 70 until 630) if (y < g.h) g[x, y] = 150
+        // No enclosing frame: a real scan (measured: brightness step 0.01-0.12
+        // across its own printed frame) has paper all round, which is precisely
+        // why nothing may be cropped out of it.
+        for (k in 1..13) {
+            val y = 130 + k * 55
+            if (y >= g.h) break
+            for (x in 70 until 630) g[x, y] = 150
+        }
+        // A couple of vertical rules, so the page is not featureless.
+        for (x in intArrayOf(140, 420)) {
+            for (y in 180 until 860) g[x, y] = 150
         }
         return g
     }

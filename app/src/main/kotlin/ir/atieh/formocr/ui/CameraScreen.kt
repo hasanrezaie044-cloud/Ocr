@@ -689,15 +689,11 @@ fun CameraScreen(
             Box(
                 Modifier
                     .size(76.dp)
+                    .border(3.dp, readyColor, CircleShape)
                     .background(Color.White, CircleShape)
                     .padding(8.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .border(3.dp, readyColor, CircleShape)
-                )
                 IconButton(
                     // DISABLED ONLY WHILE A CAPTURE IS IN FLIGHT.
                     //
@@ -841,7 +837,6 @@ fun CameraScreen(
                                 CircleShape
                             )
                     )
-                }
                 }
             }
             // Spacer keeps the shutter optically centered while the gallery
