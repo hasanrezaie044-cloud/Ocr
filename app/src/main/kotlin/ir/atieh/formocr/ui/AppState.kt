@@ -142,7 +142,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
-            process(page, label, onDone, alreadyRectified = page !== pending)
+            process(page, label, alreadyRectified = page !== pending, onDone = onDone)
             clearPendingCapture()
         }
     }
@@ -201,7 +201,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * progress ticks, because a full page takes a second or two on a mid-range
      * phone and blocking the main thread there would ANR.
      */
-    fun process(gray: Gray, sourceLabel: String, onDone: (Long?) -> Unit, alreadyRectified: Boolean = false) {
+    // alreadyRectified must stay before onDone: the two UI call sites pass
+    // the callback as a trailing lambda, which only binds to a function-typed
+    // LAST parameter (a Boolean there swallows the lambda and fails compile).
+    fun process(gray: Gray, sourceLabel: String, alreadyRectified: Boolean = false, onDone: (Long?) -> Unit) {
         viewModelScope.launch {
             _progress.value = Progress(stage = "آماده‌سازی موتور OCR")
             ir.atieh.formocr.pipeline.AppLog.add("شروع پردازش ($sourceLabel), فریم=${gray.w}x${gray.h}")
