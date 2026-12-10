@@ -3,15 +3,18 @@ package ir.atieh.formocr.pipeline
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Decodes a picture to the upright, greyscale [Gray] the pipeline expects.
@@ -275,26 +278,56 @@ object ImageLoader {
                 Runtime.getRuntime().maxMemory(), opts.outWidth, opts.outHeight, width
             )
         )
-        val sample = sampleFor(opts.outWidth, opts.outHeight, width)
-        val bmp = BitmapFactory.decodeFile(
+        val bmp = decodeToWidth(file, width, opts.outWidth, opts.outHeight) ?: return null
+        val rotation = readExifRotationFile(file)
+        return finish(bmp, rotation, width)
+    }
+
+    /**
+     * Decode [file] **at** [width], not "somewhere near it".
+     *
+     * The old path chose a power-of-two `inSampleSize` and then relied on
+     * [finish] to shrink the result.  For a 4080 px photo and a 2600 px working
+     * width that meant decoding the whole frame (49 MB of ARGB), copying it to
+     * rotate, and scaling it down — a third of a mid-range heap for a page that
+     * ends up 20 MB.  It also made the imported page a different width from the
+     * captured one (2040 vs 2600), which is the parity bug this whole change is
+     * about.
+     *
+     * API 28+ decodes straight to the target size (`ImageDecoder`), the same
+     * call the capture path uses.  API 26-27 subsamples to the smallest
+     * power-of-two that still has at least [width] pixels and then performs one
+     * bilinear scale — never allocating the full frame.
+     */
+    private fun decodeToWidth(file: File, width: Int, srcW: Int, srcH: Int): Bitmap? {
+        val targetH = (srcH.toDouble() * width / srcW).roundToInt().coerceAtLeast(1)
+        if (Build.VERSION.SDK_INT >= 28) {
+            val decoded = try {
+                val source = ImageDecoder.createSource(file)
+                ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                    decoder.setTargetSize(width, targetH)
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+            } catch (t: Throwable) {
+                AppLog.add("گالری: رمزگشایی با ImageDecoder ناموفق؛ روش نمونه‌برداری", t)
+                null
+            }
+            if (decoded != null) return decoded
+        }
+        var sample = 1
+        while (srcW / (sample * 2) >= width) sample *= 2
+        val sampled = BitmapFactory.decodeFile(
             file.absolutePath,
             BitmapFactory.Options().apply {
                 inSampleSize = sample
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
         ) ?: return null
-        val rotation = readExifRotationFile(file)
-        return finish(bmp, rotation, width)
-    }
-
-    private fun sampleFor(w: Int, h: Int, targetWidth: Int): Int {
-        var sample = 1
-        while (w / sample > targetWidth * 2 &&
-            (w / sample).toLong() * (h / sample) > MAX_PIXELS / 4
-        ) {
-            sample *= 2
-        }
-        return max(1, sample)
+        if (sampled.width <= width) return sampled
+        val scaledH = (sampled.height.toDouble() * width / sampled.width).roundToInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(sampled, width, scaledH, true)
+        if (scaled !== sampled) sampled.recycle()
+        return scaled
     }
 
     /**
