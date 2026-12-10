@@ -377,7 +377,10 @@ class FormGridDetector(
         val slopes = FloatArray(rowTopsArr.size) { i ->
             ruleSlope(hMask, rowTopsArr[i], gCut.first(), gCut.last(), centre, gray.h)
         }
-        val confidence = (min(1f, vRules.size / 12f) * 0.8f + 0.2f).coerceIn(0f, 1f)
+        // Number of vertical strokes is not evidence of a correct column fit:
+        // text and page borders can be mistaken for rules.  A generic table has
+        // no validated semantic template, so never label it 100% confident.
+        val confidence = (min(1f, vRules.size / 12f) * 0.4f + 0.1f).coerceIn(0f, 0.5f)
         return Grid(
             columnBounds = gCut,
             columns = gCols,

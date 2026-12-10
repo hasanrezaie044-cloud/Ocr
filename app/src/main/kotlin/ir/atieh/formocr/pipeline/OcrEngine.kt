@@ -30,7 +30,8 @@ class OcrEngine(context: Context) {
     private val tessdataDir: String? = installTraineddata(context)
     private val textEngine: TextEngine? = tessdataDir?.let { TextEngine.open(it, "fas") }
     private val singleCharEngine: TextEngine? = tessdataDir?.let { TextEngine.openSingleChar(it, "fas") }
-    private val textReader = TextReader(textEngine)
+    private val paddleText = PaddleTextRecognizer(context)
+    private val textReader = TextReader(textEngine, paddleText)
 
     /** `yyyy/mm/dd` as the exporters write it. */
     private val DATE_SHAPE = Regex("""\d{4}/\d{2}/\d{2}""")
@@ -45,8 +46,10 @@ class OcrEngine(context: Context) {
         } else {
             AppLog.add("مدل ارقام بارگذاری نشد: ${recognizer.error ?: "?"}")
         }
+        if (paddleText.available) AppLog.add("مدل متن PaddleOCR آماده شد (ONNX)")
+        else AppLog.add("مدل متن PaddleOCR آماده نشد: ${paddleText.error ?: "?"}")
         if (textEngine != null) {
-            AppLog.add("موتور متن Tesseract آماده شد")
+            AppLog.add("موتور کمکی Tesseract آماده شد")
         } else {
             AppLog.add("موتور متن آماده نشد: ${TextEngine.error ?: "?"}")
         }
@@ -122,7 +125,8 @@ class OcrEngine(context: Context) {
     }
 
     /** Runs the full pipeline. */
-    fun process(page: Gray): Outcome? {
+    @Synchronized
+    fun process(page: Gray, alreadyRectified: Boolean = false): Outcome? {
         val t0 = System.currentTimeMillis()
         AppLog.add("دریافت صفحه: ${page.w}x${page.h}")
 
@@ -142,7 +146,9 @@ class OcrEngine(context: Context) {
         // for an already-cropped scan: the page fills the frame and there is no
         // background to find an edge against.  In that case the whole image is
         // the document and nothing is warped.
-        val sheetResult = DocumentDetector.locate(page)
+        val sheetResult = if (alreadyRectified)
+            DocumentDetector.Result(null, "صفحه قبلاً با گوشه‌های تأییدشده برش خورده است")
+        else DocumentDetector.locate(page)
         val sheet = sheetResult.quad
         // The *reason* is logged, not just the outcome.  "No quad" has three
         // very different causes -- no paper in view, a paper that fills the
@@ -177,7 +183,7 @@ class OcrEngine(context: Context) {
         } else {
             // Not a failure.  Logged because "no quad" versus "quad but bad
             // warp" are different problems and only the log distinguishes them.
-            AppLog.add("برگه: کادر برگه تشخیص داده نشد؛ کل تصویر به‌عنوان برگه")
+            if (!alreadyRectified) AppLog.add("برگه: کادر برگه تشخیص داده نشد؛ کل تصویر به‌عنوان برگه")
             page
         }
 
@@ -398,7 +404,7 @@ class OcrEngine(context: Context) {
         AppLog.add(
             "خوانده شد: ${rowsOut.size} ردیف، " +
                 "$textCellsRead سلول متنی، $datesRead تاریخ، " +
-                "موتور متن=${if (textEngine != null) "فعال" else "خاموش"}"
+                "موتور متن=${if (paddleText.available) "PaddleOCR" else if (textEngine != null) "Tesseract" else "خاموش"}"
         )
 
         val uncertainCount = rowsOut.sumOf { r -> r.values.values.count { it.uncertain } }
@@ -423,7 +429,7 @@ class OcrEngine(context: Context) {
             meta = OcrMeta(
                 engine = "atieh-formocr/1.0",
                 digitModel = if (recognizer.available) "crnn-ctc/onnx" else "unavailable",
-                textModel = if (textEngine != null) "tesseract5-fas" else "unavailable",
+                textModel = if (paddleText.available) "paddleocr-v5-arabic-onnx" else if (textEngine != null) "tesseract5-fas" else "unavailable",
                 gridConfidence = grid.confidence,
                 uncertainFields = uncertainCount,
                 totalFields = totalFields,
@@ -435,14 +441,14 @@ class OcrEngine(context: Context) {
             Diagnostics(
                 digitModel = recognizer.available,
                 digitError = recognizer.error,
-                textEngine = textEngine != null,
-                textError = TextEngine.error,
+                textEngine = paddleText.available || textEngine != null,
+                textError = if (paddleText.available) null else paddleText.error ?: TextEngine.error,
                 gridConfidence = grid.confidence,
                 ruleHits = grid.ruleHits,
                 columnsSeen = grid.columns.size,
                 rowsSeen = grid.rows,
                 millis = doc.meta.durationMillis,
-                sheetFound = sheet != null
+                sheetFound = alreadyRectified || sheet != null
             ),
             page = deskewed
         )
@@ -473,10 +479,9 @@ class OcrEngine(context: Context) {
      * column on every device.
      */
     fun selfTestText(): String? {
-        val engine = textEngine ?: return null
         val img = Synthetic.text("۱۴۰۵/۰۷/۰۱", 60, 460)
         return try {
-            engine.readLine(img)
+            if (paddleText.available) paddleText.readLine(img) else textEngine?.readLine(img)
         } catch (t: Throwable) {
             AppLog.add("آزمون متن شکست خورد", t)
             throw t
@@ -488,9 +493,10 @@ class OcrEngine(context: Context) {
         "مدل ارقام" to if (recognizer.available) "آماده" else "بارگذاری نشد",
         "خطای مدل ارقام" to (recognizer.error ?: "—"),
         "موتور متن فارسی" to
-            if (textEngine != null) "آماده (Tesseract ${textEngine.languageTag})"
-            else "بارگذاری نشد",
-        "خطای موتور متن" to (TextEngine.error ?: "—"),
+            if (paddleText.available) "آماده (PaddleOCR v5 / ONNX، آزمایشی)"
+            else if (textEngine != null) "آماده (Tesseract جایگزین)" else "بارگذاری نشد",
+        "خطای PaddleOCR" to (paddleText.error ?: "—"),
+        "خطای موتور متن کمکی" to (TextEngine.error ?: "—"),
         "نسخهٔ Tesseract" to (textEngine?.version() ?: "نامشخص"),
         "پوشهٔ دادهٔ آموزش" to (tessdataDir ?: "موجود نیست")
     )
@@ -543,6 +549,7 @@ class OcrEngine(context: Context) {
 
     fun close() {
         recognizer.close()
+        paddleText.close()
         textEngine?.close()
     }
 }

@@ -41,7 +41,7 @@ private val PersianTypography = Typography(
 private val Light = lightColorScheme(
     // CamScanner-style vivid teal on white: the primary is used for the
     // shutter ring, the hero scan card and the confirm actions.
-    primary = Color(0xFF00B39A),
+    primary = Color(0xFF006A73),
     onPrimary = Color.White,
     primaryContainer = Color(0xFFC9F2EA),
     onPrimaryContainer = Color(0xFF00382F),
@@ -49,9 +49,9 @@ private val Light = lightColorScheme(
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFDCEBE7),
     onSecondaryContainer = Color(0xFF0B2B24),
-    background = Color(0xFFF6FAF8),
+    background = Color(0xFFF8F5F0),
     onBackground = Color(0xFF0F1D1A),
-    surface = Color(0xFFFFFFFF),
+    surface = Color(0xFFFFFBF6),
     onSurface = Color(0xFF0F1D1A),
     surfaceVariant = Color(0xFFE7EFEC),
     onSurfaceVariant = Color(0xFF3E4E49),

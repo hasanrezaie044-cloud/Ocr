@@ -16,3 +16,9 @@ app/build/
 # Python bytecode from the offline training/eval mirror
 __pycache__/
 *.pyc
+
+# Local OCR conversion environment and source download; converted asset is tracked.
+/.cache/
+/.venv/
+/google_drive/
+/backup/

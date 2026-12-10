@@ -427,7 +427,7 @@ fun CameraScreen(
         // the level hint is a separate, secondary line.  Conflating the two is
         // the mistake this whole screen exists to avoid.
         val status = when (overlay.stage) {
-            ScanStage.SEARCHING_DOCUMENT -> "در حال جستجوی برگه"
+            ScanStage.SEARCHING_DOCUMENT -> "همهٔ لبه‌های برگه را داخل کادر قرار دهید"
             ScanStage.DOCUMENT_FOUND -> "برگه شناسایی شد"
             ScanStage.SEARCHING_TABLE -> "در حال تشخیص جدول"
             ScanStage.TABLE_FOUND -> "جدول شناسایی شد"

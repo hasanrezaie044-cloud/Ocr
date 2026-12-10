@@ -68,7 +68,7 @@ class FormOcrApp : Application() {
         CrashLog.install(this)
         appScope.launch {
             try {
-                engineRef = OcrEngine(this@FormOcrApp)
+                engine()
             } catch (t: Throwable) {
                 engineError = t.message ?: t.javaClass.simpleName
                 CrashLog.record("بارگذاری موتور ناموفق", t)

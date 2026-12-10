@@ -126,7 +126,7 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "• خواندن ارقام با یک شبکهٔ CRNN آموزش‌دیده روی همین فرم‌ها انجام می‌شود.\n" +
-                            "• متن مقصد/مبداء با Tesseract فارسی و سپس تطبیق با فهرست بستهٔ مکان‌ها.\n" +
+                            "• متن مقصد/مبداء با PaddleOCR آزمایشی (یا Tesseract جایگزین) و تطبیق با فهرست مکان‌ها؛ نتیجه باید بازبینی شود.\n" +
                             "• هر مقداری که مطمئن نباشد در صفحهٔ بازبینی با رنگ کهربایی نشان داده می‌شود.",
                         style = MaterialTheme.typography.bodyMedium
                     )

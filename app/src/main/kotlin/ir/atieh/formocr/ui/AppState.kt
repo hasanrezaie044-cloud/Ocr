@@ -142,7 +142,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
-            process(page, label, onDone)
+            process(page, label, onDone, alreadyRectified = page !== pending)
             clearPendingCapture()
         }
     }
@@ -201,13 +201,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * progress ticks, because a full page takes a second or two on a mid-range
      * phone and blocking the main thread there would ANR.
      */
-    fun process(gray: Gray, sourceLabel: String, onDone: (Long?) -> Unit) {
+    fun process(gray: Gray, sourceLabel: String, onDone: (Long?) -> Unit, alreadyRectified: Boolean = false) {
         viewModelScope.launch {
             _progress.value = Progress(stage = "آماده‌سازی موتور OCR")
             ir.atieh.formocr.pipeline.AppLog.add("شروع پردازش ($sourceLabel), فریم=${gray.w}x${gray.h}")
             try {
                 val outcome = withContext(Dispatchers.Default) {
-                    appCtx.engine().process(gray)
+                    appCtx.engine().process(gray, alreadyRectified = alreadyRectified)
                 }
                 if (outcome == null) {
                     // Before telling the user what to do about their photo,
@@ -297,6 +297,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // Honesty line: when the sheet could not be cut out (the whole frame
         // was used as the page), the record says so instead of presenting the
         // result as a cleanly rectified scan.
+        if (doc.geometry.columns.any { it.isGeneric }) {
+            sb.append(" | ⚠ قالب فرم شناسایی نشد؛ مرز و نوع ستون‌ها را بررسی کنید")
+        }
         if (!d.sheetFound) sb.append(" | ⚠ برگه از فریم جدا نشد؛ نتیجه از کل تصویر است")
         if (!d.digitModel) sb.append(" | مدل ارقام بارگذاری نشد: ").append(d.digitError ?: "?")
         if (!d.textEngine) sb.append(" | موتور متن بارگذاری نشد: ").append(d.textError ?: "?")
@@ -392,7 +395,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
  * same sign (a crossed or collapsed quad flips at least one).  Collinear
  * corners are rejected by the zero-length threshold.
  */
-private fun isQuadUsable(q: DocumentDetector.Quad): Boolean {
+internal fun isQuadUsable(q: DocumentDetector.Quad): Boolean {
     var sign = 0
     for (i in 0 until 4) {
         val j = (i + 1) % 4

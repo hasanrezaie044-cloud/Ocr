@@ -8,6 +8,7 @@ import ir.atieh.formocr.pipeline.AppLog
 import ir.atieh.formocr.pipeline.DocumentDetector
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageOps
+import ir.atieh.formocr.pipeline.LiveDocumentGuard
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -161,8 +162,15 @@ class DocumentAnalyzer(
         // Same cascade the still-image pipeline runs, so what the
         // outline promises and what the capture delivers cannot diverge.
         val docResult = DocumentDetector.locate(gray)
-        val docRaw = docResult.quad
-        lastReason = docResult.reason
+        // A bright-region bounding box can touch the analysis-frame edge, or
+        // lie outside CameraX's FILL_CENTER preview. Neither is a reliable lock:
+        // the user must be able to see all four edges before trusting it.
+        val docRaw = docResult.quad?.takeIf {
+            LiveDocumentGuard.isVisible(it, gray.w, gray.h, widgetWidth, widgetHeight)
+        }
+        val reason = if (docResult.quad != null && docRaw == null)
+            "همهٔ لبه‌های برگه را داخل کادر دوربین قرار دهید" else docResult.reason
+        lastReason = reason
         val doc = smoothDocument(docRaw)
 
         if (doc == null) {
@@ -171,7 +179,7 @@ class DocumentAnalyzer(
             smoothedTable = null
             agreement = 0
             lastStage = ScanStage.SEARCHING_DOCUMENT
-            logReasonThrottled(docResult.reason)
+            logReasonThrottled(reason)
             listener(ScanOverlay(null, null, lastStage))
             return
         }
@@ -198,7 +206,7 @@ class DocumentAnalyzer(
         val table = findTable(gray, doc)
         smoothedTable = if (table == null) null else smoothQuad(table, smoothedTable)
 
-        logReasonThrottled(docResult.reason)
+        logReasonThrottled(reason)
         val stage = when {
             smoothedTable != null && agreement >= STABLE_FRAMES -> ScanStage.READY
             smoothedTable != null -> ScanStage.TABLE_FOUND

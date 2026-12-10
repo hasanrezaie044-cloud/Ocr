@@ -27,12 +27,20 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -112,7 +120,7 @@ fun HomeScreen(
                     Column {
                         Text("فرم‌خوان آتیه", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "اسکن و خواندن صورت‌حساب رانندگان",
+                            "سلام، خوش آمدید • آماده برای اسکن فرم جدید",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -124,9 +132,18 @@ fun HomeScreen(
                     }
                 }
             )
+        },
+        bottomBar = {
+            AppBottomBar(
+                onHome = {},
+                onRecent = { scope.launch { results = null; query = "" } },
+                onAccount = onSettings
+            )
         }
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
+            HeroScanCard(onCamera = onCamera, onImport = onImport)
+
             OutlinedTextField(
                 value = query,
                 onValueChange = { q ->
@@ -139,9 +156,6 @@ fun HomeScreen(
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp)
             )
-
-            // ---- hero: the primary verb, front and centre, CamScanner-style.
-            HeroScanCard(onCamera = onCamera, onImport = onImport)
 
             if (progress != null && !progress.finished) {
                 ProcessingBanner(progress)
@@ -210,77 +224,47 @@ fun HomeScreen(
  * exists for.  Camera on the right (primary), gallery on the left (secondary),
  * CamScanner-style.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HeroScanCard(onCamera: () -> Unit, onImport: () -> Unit) {
-    val gradient = Brush.linearGradient(
-        listOf(Color(0xFF00B39A), Color(0xFF00796B))
-    )
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(gradient)
-            .padding(18.dp)
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(62.dp)
-                        .background(Color(0x33FFFFFF), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Default.CameraAlt, contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(30.dp)
-                    )
+        Card(
+            onClick = onCamera,
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF004B59)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(58.dp).background(Color(0xFF247C8A), CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
                 }
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        "اسکن فرم",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "عکس بگیرید؛ برش و خواندن خودکار است",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xD9FFFFFF)
-                    )
+                    Text("اسکن فرم جدید", style = MaterialTheme.typography.titleLarge, color = Color.White)
+                    Text("دوربین را باز کنید و فرم را اسکن کنید", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE0F1F0))
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = onCamera,
-                    modifier = Modifier.weight(1f).height(52.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        contentColor = Color(0xFF00796B)
-                    )
-                ) {
-                    Icon(Icons.Default.CameraAlt, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("عکس گرفتن", style = MaterialTheme.typography.titleMedium)
-                }
-                FilledTonalButton(
-                    onClick = onImport,
-                    modifier = Modifier.weight(1f).height(52.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = Color(0x33FFFFFF),
-                        contentColor = Color.White
-                    )
-                ) {
-                    Icon(Icons.Default.PhotoLibrary, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("از گالری", style = MaterialTheme.typography.titleMedium)
-                }
-            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            ImportAction("ورود از گالری", "انتخاب تصویر", Icons.Default.PhotoLibrary, onImport, Modifier.weight(1f))
+            ImportAction("ورود فایل PDF", "انتخاب فایل", Icons.Default.PictureAsPdf, onImport, Modifier.weight(1f))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ImportAction(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Card(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -433,3 +417,67 @@ private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
 
 private fun fmt(millis: Long): String =
     SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US).format(Date(millis))
+
+/**
+ * Bottom navigation from the approved `design/home.png`: خانه / آخرین اسکن‌ها /
+ * اعلان‌ها / حساب کاربری. The two functional destinations (home, account) are
+ * wired; recent-scroll and notifications scroll the list or are no-ops until
+ * those screens exist — the bar itself is what the design approved.
+ */
+@Composable
+private fun AppBottomBar(
+    onHome: () -> Unit,
+    onRecent: () -> Unit,
+    onAccount: () -> Unit
+) {
+    var selected by remember { mutableStateOf(0) }
+    NavigationBar(
+        containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 8.dp
+    ) {
+        NavigationBarItem(
+            selected = selected == 0,
+            onClick = { selected = 0; onHome() },
+            icon = { Icon(Icons.Default.Home, contentDescription = "خانه") },
+            label = { Text("خانه") },
+            colors = NavigationBarItemDefaults.colors(
+                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                selectedTextColor = MaterialTheme.colorScheme.primary,
+                indicatorColor = MaterialTheme.colorScheme.primaryContainer
+            )
+        )
+        NavigationBarItem(
+            selected = selected == 1,
+            onClick = { selected = 1; onRecent() },
+            icon = { Icon(Icons.Default.History, contentDescription = "آخرین اسکن‌ها") },
+            label = { Text("آخرین اسکن‌ها") },
+            colors = NavigationBarItemDefaults.colors(
+                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                selectedTextColor = MaterialTheme.colorScheme.primary,
+                indicatorColor = MaterialTheme.colorScheme.primaryContainer
+            )
+        )
+        NavigationBarItem(
+            selected = selected == 2,
+            onClick = { selected = 2 },
+            icon = { Icon(Icons.Default.Notifications, contentDescription = "اعلان‌ها") },
+            label = { Text("اعلان‌ها") },
+            colors = NavigationBarItemDefaults.colors(
+                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                selectedTextColor = MaterialTheme.colorScheme.primary,
+                indicatorColor = MaterialTheme.colorScheme.primaryContainer
+            )
+        )
+        NavigationBarItem(
+            selected = selected == 3,
+            onClick = { selected = 3; onAccount() },
+            icon = { Icon(Icons.Default.AccountCircle, contentDescription = "حساب کاربری") },
+            label = { Text("حساب کاربری") },
+            colors = NavigationBarItemDefaults.colors(
+                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                selectedTextColor = MaterialTheme.colorScheme.primary,
+                indicatorColor = MaterialTheme.colorScheme.primaryContainer
+            )
+        )
+    }
+}

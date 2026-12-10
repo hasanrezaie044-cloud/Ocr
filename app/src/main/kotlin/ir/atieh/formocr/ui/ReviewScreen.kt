@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -59,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -124,6 +126,9 @@ fun ReviewScreen(
     var editing by remember { mutableStateOf<Cell?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    // design/review.png: the eye on each row opens the image with that row
+    // highlighted, so «مشاهده» compares the OCR values against the paper.
+    var imageRow by remember { mutableStateOf<Int?>(null) }
 
     val csvPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv")
@@ -245,6 +250,19 @@ fun ReviewScreen(
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (columns.any { it.isGeneric }) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("قالب اصلی شناسایی نشد؛ ستون‌ها عمومی‌اند. مرزها و مقادیر را با تصویر بررسی کنید.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
             SegmentedTabs(
                 selected = tab,
                 onSelect = { tab = it },
@@ -257,10 +275,15 @@ fun ReviewScreen(
                     byRow = byRow,
                     filterUncertain = filterUncertain,
                     onToggleFilter = { filterUncertain = !filterUncertain },
-                    onEdit = { editing = it }
+                    onEdit = { editing = it },
+                    onView = { row ->
+                        imageRow = row
+                        tab = 1
+                    }
                 )
                 1 -> ImageCompare(
-                    image = image, display = display, mode = mode, onMode = onMode, cells = cells
+                    image = image, display = display, mode = mode, onMode = onMode,
+                    cells = cells, highlightRow = imageRow
                 )
                 else -> ConfidenceReport(cells = cells, record = record)
             }
@@ -287,7 +310,8 @@ private fun DataTable(
     byRow: Map<Int, List<Cell>>,
     filterUncertain: Boolean,
     onToggleFilter: () -> Unit,
-    onEdit: (Cell) -> Unit
+    onEdit: (Cell) -> Unit,
+    onView: (Int) -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -317,8 +341,9 @@ private fun DataTable(
         // horizontal scroll so 11 columns stay readable on a phone
         val hScroll = rememberScrollState()
         Row(Modifier.fillMaxWidth().height(40.dp).background(MaterialTheme.colorScheme.primaryContainer)) {
+            // 82dp = eye column (36) + row-number column (46), matching the rows.
             Box(
-                Modifier.width(46.dp).fillMaxHeight(),
+                Modifier.width(82.dp).fillMaxHeight(),
                 contentAlignment = Alignment.Center
             ) { Text("ردیف", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer) }
             Row(
@@ -350,6 +375,24 @@ private fun DataTable(
             items(rows, key = { it.key }) { (rowIdx, rowCells) ->
                 val byCol = rowCells.associateBy { it.columnKey }
                 Row(Modifier.fillMaxWidth().height(44.dp)) {
+                    // design/review.png: eye at the row's right edge opens the
+                    // image tab with this row highlighted.
+                    Box(
+                        Modifier.width(36.dp).fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        IconButton(
+                            onClick = { onView(rowIdx) },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.RemoveRedEye,
+                                contentDescription = "مشاهدهٔ ردیف در تصویر",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                     Box(
                         Modifier.width(46.dp).fillMaxHeight(),
                         contentAlignment = Alignment.Center
@@ -470,7 +513,8 @@ private fun ImageCompare(
     display: Gray?,
     mode: ScanMode,
     onMode: (ScanMode) -> Unit,
-    cells: List<Cell>
+    cells: List<Cell>,
+    highlightRow: Int? = null
 ) {
     if (image == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -479,6 +523,14 @@ private fun ImageCompare(
         return
     }
     var highlight by remember { mutableStateOf<Cell?>(null) }
+    // The table's eye action passes the row to see; highlight its first cell.
+    LaunchedEffect(highlightRow, cells) {
+        if (highlightRow != null) {
+            highlight = cells.firstOrNull {
+                it.rowIndex == highlightRow && (it.uncertain || it.wasCorrected)
+            } ?: cells.firstOrNull { it.rowIndex == highlightRow }
+        }
+    }
     // The shown page is whichever mode is selected.  While the enhancement is
     // still being computed (a second or so on a mid-range phone) the original is
     // shown rather than a blank -- a blank looks like the import failed.

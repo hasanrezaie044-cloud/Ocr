@@ -143,6 +143,7 @@ class TextEngine private constructor(
     }
 
     /** @return recognised text, or null when nothing was read. */
+    @Synchronized
     fun readLine(gray: Gray): String? {
         return try {
             // Tesseract needs 8-bit greyscale with one byte per pixel, which is

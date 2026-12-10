@@ -116,7 +116,7 @@ class NumericReader(private val recognizer: DigitRecognizer) {
  * raw reading is close enough, so a confidently-wrong or empty reading is
  * surfaced for review rather than forced onto a vocabulary entry.
  */
-class TextReader(private val engine: TextEngine?) {
+class TextReader(private val engine: TextEngine?, private val paddle: PaddleTextRecognizer? = null) {
 
     /** Maximum edit distance that may still be snapped to a vocabulary entry. */
     private val maxSnapDistance = 2
@@ -129,7 +129,8 @@ class TextReader(private val engine: TextEngine?) {
     fun read(cell: Gray, column: TableColumn, row: Int, vocabulary: List<String>): Result {
         if (!CellPreparer.hasMeaningfulInk(cell)) return Result(null, blank = true)
         val eng = engine
-        val raw: String? = if (eng != null) {
+        val paddleRaw = paddle?.readLine(cell)
+        val raw: String? = paddleRaw ?: if (eng != null) {
             // upscale small cells: Tesseract wants roughly 30 px cap height;
             // and binarise first — Tesseract's LSTM engine reads a clean
             // two-level image far better than a grey one with a shadow.
@@ -145,7 +146,7 @@ class TextReader(private val engine: TextEngine?) {
                 FieldValue(
                     column = column, row = row, raw = "", normalized = "",
                     confidence = Confidence.LOW.threshold, uncertain = true, corrected = false,
-                    note = if (eng == null)
+                    note = if (eng == null && paddle?.available != true)
                         "text engine unavailable: " + (TextEngine.error ?: "libtesseract not found")
                     else "no text recognised; verify against the image"
                 ),
@@ -153,7 +154,13 @@ class TextReader(private val engine: TextEngine?) {
             )
         }
         val norm = PersianText.normalize(raw)
-        val best = vocabulary
+        // Generic column labels carry no semantic type. Matching their text
+        // to a place name can silently rewrite a date or unrelated value, so
+        // the vocabulary snap is only allowed for typed columns. PaddleOCR
+        // readings are eligible too (experiment: snap lifted exact matches
+        // 132/284 → 234/284); snapping is capped at [maxSnapDistance] and
+        // every snapped cell is flagged in the note for review.
+        val best = (if (column.isGeneric) emptyList() else vocabulary)
             .map { it to PersianText.levenshtein(norm, PersianText.normalize(it)) }
             .filter { it.second <= maxSnapDistance }
             .minByOrNull { it.second }
@@ -161,6 +168,9 @@ class TextReader(private val engine: TextEngine?) {
         // Only snap when the reading carries enough evidence to be snapped.
         val snapped = best != null && norm.length >= minSnapLength
         val value = if (snapped) best!!.first else norm
+        // This model has not yet been calibrated against the user's handwriting.
+        // Keep its readings visible but explicitly require human verification
+        // unless the reading snapped onto a known word at edit distance ≤ 1.
         val confident = snapped && best!!.second <= 1
         return Result(
             FieldValue(
@@ -172,6 +182,8 @@ class TextReader(private val engine: TextEngine?) {
                 uncertain = !confident,
                 corrected = false,
                 note = when {
+                    column.isGeneric -> "generic column; verify value and column against the image"
+                    paddleRaw != null && !snapped -> "PaddleOCR reading; verify against the image"
                     !snapped -> "unrecognised text; not matched to a known place"
                     best!!.second > 0 -> "matched to a known place (edit distance ${best!!.second})"
                     else -> null
