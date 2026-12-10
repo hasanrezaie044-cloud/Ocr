@@ -214,6 +214,21 @@ jobs:
           fi
           echo "APK verified: valid zip, OCR assets present, no INTERNET permission."
           echo "Signing: $SIGNED"
+          # Signature first, then the pin.  The pin used to be checked *before*
+          # apksigner had written /tmp/release-certs.txt, so the comparison read
+          # an empty string and every bundled-key build failed here — a check
+          # that could never pass is not a check.
+          #
+          # Mandatory, not advisory: an apksigner failure means either a broken
+          # signing config or a sabotaged package — both are build failures.
+          if ! "$BADTOOLS/apksigner" verify --print-certs "$APK" > /tmp/release-certs.txt 2>&1; then
+            echo "::error::release APK signature does not verify (signing mode: $SIGNED)"
+            cat /tmp/release-certs.txt || true
+            exit 1
+          fi
+          echo "Signature verified (signing mode: $SIGNED):"
+          cat /tmp/release-certs.txt
+
           # The certificate is pinned.  An in-place update is only possible when
           # the new APK carries the same signer as the installed one, and this
           # check is what makes "same signer" a fact of the build instead of a
@@ -223,22 +238,16 @@ jobs:
           PINNED="e0dd58a60213 7c1ea42f93eb9c5df4a2047655ce303d4454adbd1b31a833 44a0"
           PINNED=$(echo "$PINNED" | tr -d ' ')
           if [ "$SIGNED" = "bundled-key" ]; then
+            if [ -z "$CERT_SHA" ]; then
+              echo "::error::apksigner printed no SHA-256 digest, so the signer cannot be verified"
+              exit 1
+            fi
             if [ "$CERT_SHA" != "$PINNED" ]; then
               echo "::error::release APK is not signed by the committed distribution key (got $CERT_SHA, expected $PINNED) — in-place updates would fail"
               exit 1
             fi
             echo "signer matches the committed distribution key: updates install in place"
           fi
-          # Mandatory, not advisory: the release build now falls back to the
-          # debug keystore, so an apksigner failure means either a broken
-          # signing config or a sabotaged package — both are build failures.
-          if ! "$BADTOOLS/apksigner" verify --print-certs "$APK" > /tmp/release-certs.txt 2>&1; then
-            echo "::error::release APK signature does not verify (signing mode: $SIGNED)"
-            cat /tmp/release-certs.txt || true
-            exit 1
-          fi
-          echo "Signature verified (signing mode: $SIGNED):"
-          cat /tmp/release-certs.txt
           if [ "$SIGNED" = "debug-fallback" ]; then
             echo "::notice::release APK signed with the DEBUG keystore fallback; configure the RELEASE_* secrets for a distribution key."
           fi
@@ -259,8 +268,6 @@ jobs:
             echo "::error::APK is version $VC/$VN but app/build.gradle.kts says $EXPECTED_VC/$EXPECTED_VN"
             exit 1
           fi
-          CERT_SHA=$(sed -n 's/.*SHA-256 digest: \(.*\)/\1/p' /tmp/release-certs.txt | head -1)
-
           # ---- the unit tests that ran -----------------------------------
           # Summed from the JUnit XML, not from a log line: a build that runs
           # zero tests must not look like a build that passed them.
