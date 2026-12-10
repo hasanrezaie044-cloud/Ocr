@@ -5,15 +5,15 @@
             with `./gradlew test` (the inputs are decoded from those JPEGs by
             `tools/bench/prepare_images.py`).
 
-                        | image | page | rows | columns | date cells | skeletons | rate | cell height | time | columns found |
-|---|---|---|---|---|---|---|---|---|---|
-            | | اسکن 1 | 1693x2400 | 38 | 11 | 38 | 36 | 94% | 53px | 813ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum
-| | اسکن 2 | 1700x2397 | 19 | 11 | 19 | 19 | 100% | 53px | 727ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum
-| | اسکن 3 | 1700x2373 | 38 | 11 | 38 | 36 | 94% | 52px | 762ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum
-| | اسکن 4 | 1104x2066 | 32 | 5 | 0 | 0 | 0% | 0px | 644ms | c0،c1،c2،c3،c4
-| | اسکن ۴ (بزرگ‌شده به ۱۷۰۰px) | 1283x2400 | 32 | 7 | 0 | 0 | 0% | 0px | 638ms | c0،c1،c2،c3،c4،c5،c6
-| | اسکرین‌شات اپ — خط لولهٔ جدید | 1109x2400 | 34 | 5 | 0 | 0 | 0% | 0px | 676ms | highway،hours،km،dest،origin
-| | همان تصویر — مسیر قدیمی (۱۷۰۰px) | 1700x3680 | 34 | 8 | 0 | 0 | 0% | 0px | 203ms | c0،c1،c2،c3،c4،c5،c6،c7
+                        | image | page | rows | columns | date cells | skeletons | rate | cell height | time | columns found | best generic date column |
+|---|---|---|---|---|---|---|---|---|---|---|
+            | | اسکن 1 | 1693x2400 | 38 | 11 | 38 | 36 | 94% | 53px | 733ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
+| | اسکن 2 | 1700x2397 | 19 | 11 | 19 | 19 | 100% | 53px | 732ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
+| | اسکن 3 | 1700x2373 | 38 | 11 | 38 | 36 | 94% | 52px | 640ms | serial،toll،food،hotel،highway،hours،km،dest،origin،date،rownum | —
+| | اسکن 4 | 1104x2066 | 32 | 5 | 0 | 0 | 0% | 0px | 443ms | c0،c1،c2،c3،c4 | c3 32/32
+| | اسکن ۴ (بزرگ‌شده به ۱۷۰۰px) | 1283x2400 | 32 | 7 | 0 | 0 | 0% | 0px | 529ms | c0،c1،c2،c3،c4،c5،c6 | c5 30/32
+| | اسکرین‌شات اپ — خط لولهٔ جدید | 1109x2400 | 34 | 5 | 0 | 0 | 0% | 0px | 581ms | highway،hours،km،dest،origin | —
+| | همان تصویر — مسیر قدیمی (۱۷۰۰px) | 1700x3680 | 34 | 8 | 0 | 0 | 0% | 0px | 165ms | c0،c1،c2،c3،c4،c5،c6،c7 | c7 32/34
 
             **What the columns mean**
 
@@ -28,5 +28,15 @@
               named when it read 0 of 38 dates from a camera capture; the device
               measurement that started this work was 171x54 px cells reading
               29/38 dates and 135x37 px cells reading 0/38.
-            * *columns found* — the columns the template fit actually placed,
-              which is what decides whether a date column exists at all.
+            * *columns found* — the columns that were placed.  `date`, `origin`,
+              … mean the eleven-column template of this form matched; `c0`,
+              `c1`, … mean it did not (a page with columns cut off, or an image
+              too small for the rules), and the table fell back to the printed
+              vertical rules — a generic table with no typed columns.
+            * *best generic date column* — for a generic table, the column with
+              the most cells whose ink segments into the 4-2-2 skeleton
+              (`DateSkeleton.outline`, which is exactly what
+              `CellReaders.looksLikeDate` tests).  This is the production
+              fallback for a cropped page, and it is the number that says
+              whether the dates in such a scan are still *recoverable* even
+              when the template did not fit.
