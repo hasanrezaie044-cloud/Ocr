@@ -1,15 +1,15 @@
 # Release APK verification
 
-Run 48587888810 on `arena/759ac913-ocr`, commit 5153afd255030ab0d9303f320d8bf6c080877915.
+Run 48589200502 on `arena/759ac913-ocr`, commit 3d7e39e5026ec412296447287aa5f4d650e16c1b.
 
 | property | value |
 |---|---|
 | package | ir.atieh.formocr |
 | versionCode | 6 |
 | versionName | 1.5.0 |
-| signing | debug-fallback (certificate SHA-256 `d93bd440adddf86d0a801b6da6df13082200366c2c043c2be329e68be88b12cf`) |
+| signing | debug-fallback (certificate SHA-256 `d18e96754a5adc98639197c2d78c8dc20b057fa9b6c89bc38f7a397a1a376968`) |
 | APK size | 38266272 bytes |
-| unit tests | 260 tests, 0 failures, 0 errors |
+| unit tests | 262 tests, 0 failures, 0 errors |
 | INTERNET permission | absent (asserted) |
 | ABIs | arm64-v8a only (asserted) |
 | OCR assets | digits_crnn.onnx, fas.traineddata, libtesseract/libleptonica/libonnxruntime (asserted) |
