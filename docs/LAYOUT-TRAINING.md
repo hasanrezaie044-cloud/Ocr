@@ -165,9 +165,14 @@ own boundary coverages as a confidence; `readingOrder()` is row-major,
 **right to left** for Persian. It is computed and logged on every scan
 (`ساختار: … ردیف × … ستون — … خانهٔ ادغامشده`).
 
-**Limitation, stated:** cell *extraction* still walks the full grid, so a merged
-value is still read per slot and can be duplicated. The structure is measured and
-reported; merging the OCR read itself is the next step, not a claim made here.
+**Since 1.10.0 the structure drives extraction:** `CellExtractor.extract` takes
+the structure and cuts a merged cell once, over the union of its slots, so one
+value is read once instead of two halves twice. The slots a merge covers produce
+no cell at all, and the merge's rectangle is what the review overlay draws. A
+structure whose dimensions do not match the grid's is ignored rather than trusted
+(`MergedCellExtractionTest`: nine slots minus one covered slot = eight cells, the
+merged crop is taller/wider than a single slot, no structure means nine cells, a
+mismatched structure means nine cells).
 
 ## Evaluation, and what it still cannot say
 
@@ -236,3 +241,22 @@ is not a defect of the line stage, it is information the user needs:
 Tests: `CornerConfidenceTest` — all four borders score every corner well, a
 missing bottom border scores the bottom corners low, a detected quad carries four
 values in 0..1, and the list is never a length other than 0 or 4.
+
+## 1.10.0 — the structure cuts the cells
+
+`CellExtractor.extract(grid, page, structure)` now honours the measured merges:
+
+* a merged cell is warped over `columnBounds[col] .. columnBounds[col+colSpan]`
+  and `rowTops[row] .. rowTops[row+rowSpan]`, with the outer rules' slopes, so the
+  crop follows the printed ruling exactly as a single cell does;
+* the slots the merge covers produce **no** cell, so the value is read once;
+* the merged rectangle is the cell's `CellRect`, which is what the review overlay
+  and the export geometry use — the highlight now covers what the value covers;
+* `CellExtractor.lastMergedRead` counts them and the scan log says
+  «خانه‌های ادغام‌شده: n خانه یک‌جا خوانده شد»;
+* a structure measured on a different grid size is ignored, never partially
+  applied — dropping slots on a mismatch would delete fields silently.
+
+Not done, and not claimed: a merge whose *boundary* is broken (a rule that fades
+in the middle of a printed line) is still resolved by `TableStructureBuilder`
+alone; the training UI does not yet let the user correct a merge by hand.

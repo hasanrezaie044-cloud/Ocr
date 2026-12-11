@@ -441,9 +441,9 @@ class OcrEngine(context: Context) {
          * presents as two correct-looking numbers in the wrong fields.
          *
          * It is measured here, on the rectified page, and reported in the log
-         * with its own numbers.  Cell extraction below still walks the full
-         * grid: merged cells are detected and reported, not yet used to merge
-         * the OCR read.  That limit is stated rather than hidden.
+         * with its own numbers, and it now *drives* cell extraction: a merged
+         * cell is cut once over the union of its slots, so one value is read
+         * once instead of two halves being read twice.
          */
         val structure = runCatching {
             TableStructureBuilder.build(deskewed, grid.rowTops, grid.columnBounds)
@@ -490,7 +490,13 @@ class OcrEngine(context: Context) {
         // relative to this frame and the review UI maps it back through the
         // same frame when it draws.  (The app stores the rectified page as the
         // record photograph — see AppState.process.)
-        val cells = CellExtractor.extract(grid, deskewed)
+        val cells = CellExtractor.extract(grid, deskewed, structure)
+        if (structure != null && CellExtractor.lastMergedRead > 0) {
+            AppLog.add(
+                "خانه‌های ادغام‌شده: ${CellExtractor.lastMergedRead} خانه یک‌جا خوانده شد " +
+                    "(هر ادغام به‌جای دو نیمه، یک مقدار)"
+            )
+        }
         // A table the template did not match has untyped columns, and one of
         // them may be the date column.  The cells decide it, not the header:
         // see ColumnTyper for the measurement this is based on.

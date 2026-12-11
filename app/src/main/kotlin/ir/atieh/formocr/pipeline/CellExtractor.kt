@@ -34,20 +34,46 @@ object CellExtractor {
      *                  sampled at the horizontal centre of the table
      * @param rowSlopes per-rule slope (dy/dx) so the warp follows the ruling
      */
-    fun extract(grid: FormGridDetector.Grid, page: Gray): List<Cell> {
+    fun extract(
+        grid: FormGridDetector.Grid,
+        page: Gray,
+        structure: TableStructure? = null
+    ): List<Cell> {
         val out = ArrayList<Cell>(grid.rowTops.size * grid.columns.size)
+        // A merged cell is read *once*, over the union of the slots it covers.
+        // Extracting every slot of a merge hands half of one value to the
+        // recogniser twice, and the result looks like a recognition error when
+        // it is a layout error -- the exact confusion this project exists to
+        // end.  The structure is only trusted when its dimensions match the
+        // grid's, otherwise the plain walk is used.
+        val merged = structure?.takeIf {
+            it.rows == grid.rows && it.cols == grid.columns.size
+        }
+        var mergedRead = 0
         for (ri in 0 until grid.rowTops.size - 1) {
             // rowTops/rowSlopes are integers on the grid but every geometric
             // use below is sub-pixel, so convert once at the top rather than
             // letting Int and Double leak into Float-only helpers.
             val top = grid.rowTops[ri].toFloat()
-            val bot = grid.rowTops[ri + 1].toFloat()
             val sTop = grid.rowSlopes.getOrElse(ri) { 0f }
-            val sBot = grid.rowSlopes.getOrElse(ri + 1) { 0f }
+            var bot = grid.rowTops[ri + 1].toFloat()
+            var sBot = grid.rowSlopes.getOrElse(ri + 1) { 0f }
             if (bot - top < 6f) continue
             for (ci in 0 until grid.columns.size) {
+                val cell = merged?.cellAt(ri, ci)
+                if (cell != null && (cell.row != ri || cell.col != ci)) continue
+                val rowEnd = minOf(ri + (cell?.rowSpan ?: 1), grid.rowTops.size - 1)
+                if (rowEnd > ri + 1) {
+                    bot = grid.rowTops[rowEnd].toFloat()
+                    sBot = grid.rowSlopes.getOrElse(rowEnd) { 0f }
+                } else {
+                    bot = grid.rowTops[ri + 1].toFloat()
+                    sBot = grid.rowSlopes.getOrElse(ri + 1) { 0f }
+                }
+                val colEnd = minOf(ci + (cell?.colSpan ?: 1), grid.columns.size)
+                if (rowEnd != ri + 1 || colEnd != ci + 1) mergedRead++
                 val x0 = grid.columnBounds[ci]
-                val x1 = grid.columnBounds[ci + 1]
+                val x1 = grid.columnBounds[colEnd]
                 if (x1 - x0 < 10) continue
                 // Kotlin will not mix Int and Float in arithmetic, so the
                 // column geometry is widened once here.
@@ -100,8 +126,17 @@ object CellExtractor {
                 )
             }
         }
+        lastMergedRead = mergedRead
         return out
     }
+
+    /**
+     * How many merged cells the last [extract] call read as one value instead of
+     * one per slot.  Reported in the scan log; zero on a grid without merges.
+     */
+    @Volatile
+    var lastMergedRead: Int = 0
+        private set
 
     private fun lerpAt(y: Float, slope: Float, x: Float, centreX: Float): Float =
         y + slope * (x - centreX)
