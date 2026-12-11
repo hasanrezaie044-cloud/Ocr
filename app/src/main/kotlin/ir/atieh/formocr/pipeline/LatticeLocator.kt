@@ -1,10 +1,13 @@
 package ir.atieh.formocr.pipeline
 
 import kotlin.math.abs
+import kotlin.math.atan
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Finds the sheet by finding the **printed lattice of a form**, for the shots
@@ -52,13 +55,13 @@ import kotlin.math.roundToInt
  * question being asked ("is there a background at all?"): a photographed sheet
  * always has scene at the frame edge, a scan has paper.
  *
- * Measured, outer 6 % of a 700 px working frame:
+ * Measured, outer 6 % of the frame at the 1400 px working width:
  *
  * | frame | median | share ≥ 210 | verdict |
  * |---|---|---|---|
  * | 2992² photograph, form on a wooden floor | 151 | 0.01 | crop |
- * | 825×1090 capture, form on a white sofa | 236 | 0.72 | crop |
- * | three reference scans this project ships | 254 | 0.92–0.93 | no crop |
+ * | 825×1030 capture, form on a white sofa | 238 | 0.78 | crop |
+ * | the four reference scans this project ships | 240–255 | 0.65–0.90 | no crop |
  *
  * The two populations are not close, and the sofa is on the correct side of the
  * line even though it is white paper on white upholstery.
@@ -66,12 +69,28 @@ import kotlin.math.roundToInt
 object LatticeLocator {
 
     /**
-     * Working width for the search. Wider than [DocumentDetector]'s 420 on
+     * Working width for the search.  Wider than [DocumentDetector]'s 420 on
      * purpose: a form's rules are 8-12 px apart in a 2400 px frame, and at 420
-     * they blur into one grey band. This runs once per capture, not per preview
+     * they blur into one grey band.  This runs once per capture, not per preview
      * frame.
+     *
+     * 1400 rather than 700, and the reason is measured on the one real
+     * photograph rather than argued: at 700 the form's *outer* rules — the left
+     * border and the narrow header columns — are thinner than a working pixel
+     * and never enter the rule mask, so the density box stopped 37-40 px short
+     * of the table's printed frame, i.e. it cut roughly 7 % of the table's width
+     * and with it the form's leftmost columns.  The grid then had to fit eleven
+     * columns into nine or ten, which is exactly the "columns moved" report.
+     * At 1400 the same code, same thresholds, lands within 14 px of the frame.
+     * Cost: one pass over 2 M pixels per capture.
      */
-    const val WORK_WIDTH = 700
+    const val WORK_WIDTH = 1400
+
+    /** Half-width of the band, as a share of the box, the side slopes are read in. */
+    private const val BAND_FRACTION = 0.20
+
+    /** A tilt larger than this is a bad fit, not a rotated sheet. */
+    private const val MAX_TILT_DEGREES = 12.0
 
     /** Local darkness that counts as printed ink, in grey levels. */
     private const val INK_CONTRAST = 18
@@ -201,7 +220,7 @@ object LatticeLocator {
         val borderMedian = border.median
 
         // ---- four sides, fitted to the rules themselves ---------------------
-        val quad = tiltedQuad(rules, w, h, bbox) ?: axisAlignedQuad(bbox)
+        val quad = tiltedBox(rules, w, h, bbox) ?: axisAlignedQuad(bbox)
         val k = gray.w.toFloat() / w
         val scaled = scaleTo(quad, k)
         // A tilted fit that is not a believable quad is a fit to the wrong
@@ -490,101 +509,113 @@ object LatticeLocator {
     // ----------------------------------------------------------------- quad
 
     /**
-     * Four lines fitted to the outermost rules of each side, intersected.
+     * The density box, rotated by the tilt of its own rules.
      *
-     * The bounds come from the density map, so the points fed to each fit are
-     * rule pixels of *this* lattice — which is the whole difference between this
-     * and `DocumentDetector.lineQuad`, whose "outermost gradient pixel on every
-     * scanline" latches onto the picture frame behind the sheet.
+     * The *extent* comes from the box and the *tilt* from the rules, and they
+     * are deliberately not the same fit: intersecting four fitted lines was
+     * measured to shrink the crop to 70-74 % of the box on both real captures,
+     * because the outermost line the fit can see is an interior rule — the
+     * printed border is thinner than the rule mask catches.  The box, at
+     * 1400 px, is the better extent (it lands within 14 px of the real
+     * photograph's printed frame), and the fitted slopes carry the rotation the
+     * box cannot express.  Measured tilts on the real captures: -0.58 degrees
+     * on the photograph, +0.40 on the sofa capture.
      *
-     * Returns null when any side has too few points or a fit that is not
-     * believable; the caller then falls back to the block bounds.
+     * Returns null when any side has too few points or a slope that is not
+     * believable; the caller then falls back to the axis-aligned box.
      */
-    private fun tiltedQuad(rules: BooleanArray, w: Int, h: Int, bbox: IntArray): DocumentDetector.Quad? {
-        val bw = bbox[2] - bbox[0]
-        val bh = bbox[3] - bbox[1]
-        val bandX = max(4, (bw * 0.14).roundToInt())
-        val bandY = max(4, (bh * 0.14).roundToInt())
-
-        val topX = ArrayList<Float>()
-        val topY = ArrayList<Float>()
-        val botX = ArrayList<Float>()
-        val botY = ArrayList<Float>()
-        val leftX = ArrayList<Float>()
-        val leftY = ArrayList<Float>()
-        val rightX = ArrayList<Float>()
-        val rightY = ArrayList<Float>()
-        for (y in bbox[1] until bbox[3]) {
-            val row = y * w
-            for (x in bbox[0] until bbox[2]) {
-                if (!rules[row + x]) continue
-                when {
-                    y <= bbox[1] + bandY -> { topX.add(x.toFloat()); topY.add(y.toFloat()) }
-                    y >= bbox[3] - bandY -> { botX.add(x.toFloat()); botY.add(y.toFloat()) }
-                    x <= bbox[0] + bandX -> { leftX.add(x.toFloat()); leftY.add(y.toFloat()) }
-                    x >= bbox[2] - bandX -> { rightX.add(x.toFloat()); rightY.add(y.toFloat()) }
-                }
-            }
+    private fun tiltedBox(rules: BooleanArray, w: Int, h: Int, bbox: IntArray): DocumentDetector.Quad? {
+        val angles = DoubleArray(4)
+        for (side in 0 until 4) {
+            val slope = sideSlope(rules, w, h, bbox, side) ?: return null
+            // The first two sides are horizontal (y = c*x + d) and the last two
+            // vertical (x = c*y + d), so their tilt is the negation.
+            angles[side] = if (side < 2) atan(slope) else -atan(slope)
         }
-        if (topX.size < MIN_FIT_POINTS || botX.size < MIN_FIT_POINTS) return null
-        if (leftX.size < MIN_FIT_POINTS || rightX.size < MIN_FIT_POINTS) return null
+        val tilt = angles.sorted()[1] + angles.sorted()[2] // mean of the two middle ones
+        var angle = tilt / 2.0
+        if (!angle.isFinite()) return null
+        if (abs(Math.toDegrees(angle)) > MAX_TILT_DEGREES) angle = 0.0
 
-        // y = c*x + d for the horizontal sides, x = a*y + b for the vertical ones
-        val top = fitYOnX(topX, topY) ?: return null
-        val bottom = fitYOnX(botX, botY) ?: return null
-        val left = fitXOnY(leftX, leftY) ?: return null
-        val right = fitXOnY(rightX, rightY) ?: return null
-
-        fun corner(yOnX: FloatArray, xOnY: FloatArray): FloatArray? {
-            val c = yOnX[0]
-            val d = yOnX[1]
-            val a = xOnY[0]
-            val b = xOnY[1]
-            val det = 1f - c * a
-            if (abs(det) < 0.25f) return null
-            val y = (c * b + d) / det
-            return floatArrayOf(a * y + b, y)
-        }
-
-        val tl = corner(top, left) ?: return null
-        val tr = corner(top, right) ?: return null
-        val br = corner(bottom, right) ?: return null
-        val bl = corner(bottom, left) ?: return null
-        val qx = floatArrayOf(tl[0], tr[0], br[0], bl[0])
-        val qy = floatArrayOf(tl[1], tr[1], br[1], bl[1])
-        // A fit that leaves the lattice by more than 15 % of its own size is not
-        // a refinement of those bounds, it is a different quad.
-        val slackX = bw * 0.15f
-        val slackY = bh * 0.15f
+        val cx = (bbox[0] + bbox[2]) / 2.0
+        val cy = (bbox[1] + bbox[3]) / 2.0
+        val hw = (bbox[2] - bbox[0]) / 2.0
+        val hh = (bbox[3] - bbox[1]) / 2.0
+        val ca = cos(angle)
+        val sa = sin(angle)
+        val qx = FloatArray(4)
+        val qy = FloatArray(4)
+        val corners = arrayOf(
+            doubleArrayOf(-hw, -hh),
+            doubleArrayOf(hw, -hh),
+            doubleArrayOf(hw, hh),
+            doubleArrayOf(-hw, hh)
+        )
         for (i in 0 until 4) {
-            if (qx[i] < bbox[0] - slackX || qx[i] > bbox[2] + slackX) return null
-            if (qy[i] < bbox[1] - slackY || qy[i] > bbox[3] + slackY) return null
+            val dx = corners[i][0]
+            val dy = corners[i][1]
+            qx[i] = (cx + dx * ca - dy * sa).toFloat()
+            qy[i] = (cy + dx * sa + dy * ca).toFloat()
         }
         return DocumentDetector.Quad(qx, qy)
     }
 
-    /** Least squares `y = c*x + d`; null when x hardly varies. */
-    private fun fitYOnX(xs: List<Float>, ys: List<Float>): FloatArray? {
-        val n = xs.size
-        if (n < MIN_FIT_POINTS) return null
+    /**
+     * Slope of the *outermost* rule on each scanline of one side's band.
+     *
+     * Per scanline rather than over all the band's pixels: a band contains two
+     * or three printed rules, and a least-squares line through all of them is a
+     * line through their average, which is what pulled the crop inwards.
+     */
+    private fun sideSlope(
+        rules: BooleanArray,
+        w: Int,
+        h: Int,
+        bbox: IntArray,
+        side: Int
+    ): Double? {
+        val bw = bbox[2] - bbox[0]
+        val bh = bbox[3] - bbox[1]
+        val bandX = max(4, (bw * BAND_FRACTION).roundToInt())
+        val bandY = max(4, (bh * BAND_FRACTION).roundToInt())
+        var n = 0
         var sx = 0.0
         var sy = 0.0
         var sxx = 0.0
         var sxy = 0.0
-        for (i in 0 until n) {
-            val x = xs[i].toDouble()
-            val y = ys[i].toDouble()
-            sx += x; sy += y; sxx += x * x; sxy += x * y
+        when (side) {
+            0, 1 -> {
+                val y0 = if (side == 0) max(0, bbox[1]) else max(0, bbox[3] - bandY)
+                val y1 = if (side == 0) min(h, bbox[1] + bandY) else min(h, bbox[3])
+                for (x in max(0, bbox[0]) until min(w, bbox[2])) {
+                    var hit = -1
+                    if (side == 0) {
+                        for (y in y0 until y1) if (rules[y * w + x]) { hit = y; break }
+                    } else {
+                        for (y in y1 - 1 downTo y0) if (rules[y * w + x]) { hit = y; break }
+                    }
+                    if (hit >= 0) { n++; sx += x; sy += hit; sxx += x.toDouble() * x; sxy += x.toDouble() * hit }
+                }
+            }
+            else -> {
+                val x0 = if (side == 2) max(0, bbox[0]) else max(0, bbox[2] - bandX)
+                val x1 = if (side == 2) min(w, bbox[0] + bandX) else min(w, bbox[2])
+                for (y in max(0, bbox[1]) until min(h, bbox[3])) {
+                    var hit = -1
+                    if (side == 2) {
+                        for (x in x0 until x1) if (rules[y * w + x]) { hit = x; break }
+                    } else {
+                        for (x in x1 - 1 downTo x0) if (rules[y * w + x]) { hit = x; break }
+                    }
+                    if (hit >= 0) { n++; sx += y; sy += hit; sxx += y.toDouble() * y; sxy += y.toDouble() * hit }
+                }
+            }
         }
+        if (n < MIN_FIT_POINTS) return null
         val den = n * sxx - sx * sx
         if (abs(den) < 1e-6) return null
-        val c = (n * sxy - sx * sy) / den
-        val d = (sy - c * sx) / n
-        return floatArrayOf(c.toFloat(), d.toFloat())
+        return (n * sxy - sx * sy) / den
     }
-
-    /** Least squares `x = a*y + b`; null when y hardly varies. */
-    private fun fitXOnY(xs: List<Float>, ys: List<Float>): FloatArray? = fitYOnX(ys, xs)
 
     private fun axisAlignedQuad(bbox: IntArray): DocumentDetector.Quad = DocumentDetector.Quad(
         floatArrayOf(bbox[0].toFloat(), bbox[2].toFloat(), bbox[2].toFloat(), bbox[0].toFloat()),

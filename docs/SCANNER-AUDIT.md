@@ -132,8 +132,9 @@ darker than its own wide neighbourhood, closed 9 px, opened along each axis at
 5 % of the frame, then counted per 16 px block and thresholded at 18 % of the
 busiest block. The largest connected block region is the table in every case:
 
-All figures at a 700 px working width, block cut 18 %, on the files CI prepares
-with `tools/bench/prepare_images.py`:
+All figures at a 700 px working width, block cut 18 % (the vetoes were re-measured
+unchanged at the 1 400 px width this stage now runs at — see §D2), on the files CI
+prepares with `tools/bench/prepare_images.py`:
 
 | image | dense bbox | area | clear of the frame | border median / share ≥ 210 | rejected by | verdict |
 |---|---|---|---|---|---|---|
@@ -168,13 +169,64 @@ border test, and the reference scan sits on 0.878 against a 0.88 bar —
 which is exactly why there are three of them and why the numbers are published
 here rather than a claim that one threshold works.
 
+Re-measured at the 1 400 px width the stage now runs at, the border column is
+150.7 / 0.007 (photograph), 237.6 / 0.780 (sofa), 255 / 0.90 (scan 0),
+239.9 / 0.654 (scan 1), 255 / 0.90 (scan 2), 254.6 / 0.82 (scan 3) and
+253.4 / 0.92 (the reference form). Scan 1 is the one whose verdict depends on
+the width: at 700 it cleared the page bar at 0.878, and at 1 400 it does not —
+but it was never the page test that refused it, the margin test was (2.3 %),
+and that is unchanged. The crop/keep ordering of all eight fixtures is
+identical at both widths.
+
 The margin veto is not cosmetic: without it the app's own processing screenshot
 was cropped to the visible part of its table and its grid fell from 34 rows to
 17 (`RealCaptureBenchmarkTest`).
 
-This is stage 2b of the ladder (`PageLocator` → `LatticeLocator`), it runs only
-where the earlier stages returned nothing, and its corners come from four least
-squares fits to the outermost rules of each side, not from the block bounds.
+This is stage 2b of the ladder (`PageLocator` → `LatticeLocator`), and it runs
+only where the earlier stages returned nothing.
+
+### D2. The crop was cutting the form's own columns
+
+The table above was measured at a 700 px working width, which is also what the
+first two rounds of this stage shipped. Looking at what that crop actually
+contained — the annotated frame, not the numbers — showed the defect the numbers
+could not: on the 2 992² photograph the density box stopped **37-40 px short of
+the table's printed frame on the left**, i.e. it cut ~7 % of the table's width,
+and with it the form's leftmost header columns. The grid detector then had to fit
+eleven columns into nine or ten, which is exactly the «ستون‌ها جابه‌جا شده‌اند»
+report.
+
+Two causes, both measured:
+
+* at 700 px a rule that is one pixel wide in the 2 992 px original is a fifth of
+  a working pixel; the form's *outer* border and its narrow header columns never
+  enter the rule mask, so the density box cannot include them. At 1 400 px the
+  same code with the same thresholds puts the box within **14 px** of the printed
+  frame (`WORK_WIDTH` is now 1 400);
+* intersecting four fitted lines shrank the crop to **70-74 %** of the box on
+  both real captures, because a least-squares line through a band of two or three
+  printed rules is a line through their average. The corner geometry is now the
+  **box's extent with the rules' tilt**: the extent comes from the block map, the
+  rotation from a per-scanline fit of the outermost rule on each side (measured
+  tilts: −0.58° on the photograph, +0.40° on the sofa capture).
+
+Measured against the table's printed frame, `(75,155)-(630,575)` in the
+700 px space the crops used to be measured in — *inside* means the crop cuts the
+form, *outside* means it keeps paper around it:
+
+| edges of the crop | left | top | right | bottom |
+|---|---|---|---|---|
+| shipped in rounds 1-2 (700 px, four lines intersected, `(136,560)-(597,177)`) | 61 px **inside** | 22 px inside | 33 px inside | 15 px inside |
+| now (1 400 px, box + tilt) | 3 px outside | 11 px outside | 10 px outside | 1 px outside |
+
+The left 61 px are the ستون column and half of نام و نام خانوادگی, and the top
+22 px are the two header rows — see `docs/img/lattice-crop-2992.png`, where the
+red outline is what rounds 1-2 shipped and the green one is what ships now.
+
+The vetoes were re-measured at 1 400 px and are unchanged in effect: all four
+scans, the reference form, and the app's processing screenshot are still refused
+(area 81-100 %, margin 0-2.3 %, border 0.80-0.92), while both real captures are
+still cropped (50 % and 23 % of the frame).
 
 ### E. The page's aspect ratio: Zhang–He, and A4 only when it is A4
 
