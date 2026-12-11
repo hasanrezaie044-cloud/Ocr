@@ -9,7 +9,12 @@ import androidx.lifecycle.viewModelScope
 import ir.atieh.formocr.FormOcrApp
 import ir.atieh.formocr.data.TrainingSampleEntity
 import ir.atieh.formocr.pipeline.AppLog
+import ir.atieh.formocr.data.TableGeometryStore
+import androidx.compose.ui.graphics.asAndroidBitmap
 import ir.atieh.formocr.pipeline.FormGridDetector
+import ir.atieh.formocr.pipeline.GeometryCell
+import ir.atieh.formocr.pipeline.ScanPipeline
+import ir.atieh.formocr.pipeline.TableGeometry
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageLoader
 import ir.atieh.formocr.pipeline.ImageOps
@@ -122,19 +127,32 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Decodes a picked photo down to a workable width for annotation. */
+    /**
+     * Decodes a picked photo **through the scan pipeline**, so the page the user
+     * annotates is the page the OCR engine cuts cells from.
+     *
+     * Before this the editor showed the raw photo downscaled to 1600 px while OCR
+     * worked on a rectified page at up to 2400 px.  Every line the user moved was
+     * therefore measured in a different coordinate frame, and the row counts
+     * disagreed (the reported 40 rows x 13 columns against 38 x 11).  Rectifying
+     * first removes the whole class of mismatch rather than an index offset.
+     */
     suspend fun loadLayoutPage(uri: Uri): LayoutPage? = withContext(Dispatchers.IO) {
         runCatching {
-            val raw = appCtx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-                ?: return@withContext null
-            val scaled = if (raw.width > 1600) {
-                Bitmap.createScaledBitmap(raw, 1600, (raw.height * 1600 / raw.width).coerceAtLeast(1), true)
-            } else {
-                raw
-            }
-            val argb = IntArray(scaled.width * scaled.height)
-            scaled.getPixels(argb, 0, scaled.width, 0, 0, scaled.width, scaled.height)
-            LayoutPage(ImageOps.fromArgb(argb, scaled.width, scaled.height), scaled)
+            // ImageLoader applies the EXIF rotation, the PDF rasterisation and
+            // the working-width cap the rest of the app uses, so the editor
+            // starts from the same pixels the import path would.
+            val loaded = ImageLoader.fromUri(appCtx, uri) ?: return@withContext null
+            val upright = loaded.gray
+            // Then the *scan* pipeline: the page the user annotates must be the
+            // page the OCR engine cuts cells from.  Before this the editor showed
+            // the raw photo while OCR worked on a rectified page, so every line
+            // the user moved was measured in a different frame -- the reported
+            // 40x13 preview against a 38x11 OCR run.
+            val page = runCatching { ScanPipeline.run(upright, allowExtent = true) }.getOrNull()?.rectified
+                ?: upright
+            AppLog.add("آزمایشگاه: برگهٔ ویرایش ${page.w}x${page.h} (همان فریم OCR)")
+            LayoutPage(page, page.previewBitmap(1600).asAndroidBitmap())
         }.getOrNull()
     }
 
@@ -147,19 +165,14 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
      * annotate, and the fallback is never presented as a model's output.
      */
     suspend fun buildLayoutSession(page: Gray): LayoutSession = withContext(Dispatchers.Default) {
-        val proposal = runCatching {
-            LayoutScorer.open(appCtx)?.use { it.propose(page) }
-        }.getOrNull()
-        if (proposal != null && proposal.rows.size >= 3 && proposal.columns.size >= 3) {
-            return@withContext LayoutSession(
-                annotator = LayoutAnnotator.seed(page.w, page.h, proposal),
-                snapRows = proposal.rows.toList(),
-                snapCols = proposal.columns.toList(),
-                seededFrom = "model",
-                note = "پیشنهاد مدل ساختار جدول (اعتماد ${fa((proposal.confidence * 100).roundToInt())}٪) — " +
-                    "تأییدنشده؛ مرزها را بررسی کنید"
-            )
-        }
+        // Order is the opposite of what it used to be, and that is the fix.
+        //
+        // The learned scorer used to propose first, so the structure screen showed
+        // a 40x13 lattice while the OCR pipeline measured 38x11 lines from the
+        // same page with FormGridDetector.  Two different algorithms, two
+        // different tables, one document.  The geometric detector is what OCR
+        // uses, so it has to be what the editor proposes; the model is a fallback
+        // for pages the detector cannot see, and it says so in the note.
         val grid = runCatching { FormGridDetector().detect(page) }.getOrNull()
         if (grid != null && grid.rowTops.size >= 3 && grid.columnBounds.size >= 3) {
             val rows = grid.rowTops.map { it.toFloat() / (page.h - 1).coerceAtLeast(1) }
@@ -169,7 +182,20 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
                 snapRows = rows,
                 snapCols = cols,
                 seededFrom = "geometry",
-                note = "پیشنهاد از خطوط چاپی (بدون مدل ساختار) — تأییدنشده"
+                note = "پیشنهاد از خطوط چاپی — همان الگوریتم OCR (${rows.size - 1} ردیف × ${cols.size - 1} ستون)؛ تأییدنشده"
+            )
+        }
+        val proposal = runCatching {
+            LayoutScorer.open(appCtx)?.use { it.propose(page) }
+        }.getOrNull()
+        if (proposal != null && proposal.rows.size >= 3 && proposal.columns.size >= 3) {
+            return@withContext LayoutSession(
+                annotator = LayoutAnnotator.seed(page.w, page.h, proposal),
+                snapRows = proposal.rows.toList(),
+                snapCols = proposal.columns.toList(),
+                seededFrom = "model",
+                note = "خطوط چاپی کافی نبود؛ پیشنهاد مدل ساختار (اعتماد ${fa((proposal.confidence * 100).roundToInt())}٪) — " +
+                    "تأییدنشده؛ مرزها را بررسی کنید"
             )
         }
         LayoutSession(
@@ -199,15 +225,52 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
                     val id = "layout-" + System.currentTimeMillis()
                     val saved = SampleStorage.savePng(root, page, id)
                     LayoutAnnotationStore.save(root, id, saved.path, annotator, seededFrom)
+                    // The same lattice, in the form the OCR engine consumes.  This
+                    // is the link that did not exist before: the annotation was
+                    // stored as a picture of a grid and the engine never saw it.
+                    val geometry = geometryOf(page, annotator)
+                    val signature = TableGeometry.signature(page)
+                    TableGeometryStore.save(
+                        root = root,
+                        geometry = geometry,
+                        signature = signature,
+                        note = "ساختار تأییدشدهٔ کاربر ($seededFrom)",
+                        id = "geo-$id"
+                    )
                     val counts = LayoutAnnotationStore.counts(root)
                     "ذخیره شد: ${counts.documents} برگه، ${counts.cells} خانهٔ تأییدشده " +
-                        "(${counts.merged} ادغام‌شده)"
+                        "(${counts.merged} ادغام‌شده) — هندسهٔ OCR: ${geometry.summaryFa()}"
                 }.getOrElse { "ذخیره ناموفق بود: ${it.message ?: "خطای نامعلوم"}" }
             }
             _layoutCounts.value = withContext(Dispatchers.IO) { LayoutAnnotationStore.counts(root) }
             AppLog.add("آزمایشگاه: $report")
             onDone(report)
         }
+    }
+
+    /**
+     * Converts a confirmed annotation into the shared [TableGeometry].
+     *
+     * Rows and columns are stored as fractions of the page in the annotator and
+     * as pixels here, which is the only place the conversion happens -- cell
+     * cutting, the overlay and the export all read the pixel lines.
+     */
+    private fun geometryOf(page: Gray, annotator: LayoutAnnotator): TableGeometry {
+        val rowLines = annotator.rows.map { it * (page.h - 1).coerceAtLeast(1) }.toFloatArray()
+        val colLines = annotator.cols.map { it * (page.w - 1).coerceAtLeast(1) }.toFloatArray()
+        val cells = annotator.cells.map {
+            GeometryCell(it.row0, it.col0, it.rowSpan, it.colSpan)
+        }
+        return TableGeometry(
+            pageWidth = page.w,
+            pageHeight = page.h,
+            rowLines = rowLines,
+            colLines = colLines,
+            cells = cells,
+            confidence = 1f,
+            confirmed = true,
+            origin = "layout-editor"
+        )
     }
 
     private suspend fun loadList() {

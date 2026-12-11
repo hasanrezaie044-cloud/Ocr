@@ -226,7 +226,18 @@ class OcrEngine(context: Context) {
 
     /** Runs the full pipeline. */
     @Synchronized
-    fun process(page: Gray, alreadyRectified: Boolean = false): Outcome? {
+    /**
+     * @param confirmed a geometry a human confirmed in the Table Structure
+     *   screen.  When present it is used **verbatim** -- no second detection, no
+     *   silent replacement -- so the lattice the user saw is the lattice the
+     *   cells are cut from.  This is the fix for "the structure screen shows one
+     *   table and the OCR uses another".
+     */
+    fun process(
+        page: Gray,
+        alreadyRectified: Boolean = false,
+        confirmed: TableGeometry? = null
+    ): Outcome? {
         val t0 = System.currentTimeMillis()
         AppLog.add("دریافت صفحه: ${page.w}x${page.h}")
 
@@ -407,7 +418,36 @@ class OcrEngine(context: Context) {
         // The page is chosen; nothing below needs the scorer.
         runCatching { layout?.close() }
         val deskewed = best.page
-        val grid = best.grid
+        var grid = best.grid
+
+        // ---- a confirmed lattice wins over anything detected here ---------
+        //
+        // This is the single source of truth: if a human confirmed the rows and
+        // columns for this page, the pipeline does not look for a table at all.
+        // It rebuilds the same Grid from the confirmed lines, so cell cutting,
+        // row assembly, the overlay rectangles and the export all run on exactly
+        // the lattice that was confirmed -- which is what makes the two workflows
+        // agree instead of producing 40x13 in one screen and 38x11 in the other.
+        val confirmedHere = confirmed
+            ?.takeIf { it.confirmed && it.problems().isEmpty() }
+            ?.rescaledTo(deskewed.w, deskewed.h)
+        if (confirmedHere != null) {
+            val cols = if (grid != null && grid.columns.size == confirmedHere.cols) {
+                grid.columns
+            } else {
+                List(confirmedHere.cols) { TableColumn.generic(it) }
+            }
+            grid = confirmedHere.toGrid(cols)
+            AppLog.add(
+                "هندسهٔ تأییدشده استفاده شد (بدون تشخیص دوباره): ${confirmedHere.summaryFa()}" +
+                    if (best.grid != null && best.grid.columns.size != confirmedHere.cols) {
+                        " — ستون‌ها از هندسه (" + confirmedHere.cols + ")، نه از تشخیص (" +
+                            best.grid.columns.size + ")"
+                    } else {
+                        ""
+                    }
+            )
+        }
         if (grid == null || !OrientationRules.isPlausible(grid.rows)) {
             val why = if (grid == null) {
                 "خطوط افقی/عمودی کافی تشخیص داده نشد (همهٔ چرخش‌های ۰/۹۰/۱۸۰/۲۷۰ آزموده شد)"
@@ -445,9 +485,15 @@ class OcrEngine(context: Context) {
          * cell is cut once over the union of its slots, so one value is read
          * once instead of two halves being read twice.
          */
-        val structure = runCatching {
-            TableStructureBuilder.build(deskewed, grid.rowTops, grid.columnBounds)
-        }.onFailure { AppLog.add("ساختار جدول: اندازه‌گیری ناموفق", it) }.getOrNull()
+        val structure = if (confirmedHere != null) {
+            // The confirmed lattice already carries its own cells and merges; a
+            // fresh measurement could only contradict it.
+            confirmedHere.structure()
+        } else {
+            runCatching {
+                TableStructureBuilder.build(deskewed, grid.rowTops, grid.columnBounds)
+            }.onFailure { AppLog.add("ساختار جدول: اندازه‌گیری ناموفق", it) }.getOrNull()
+        }
         if (structure != null && structure.cells.isNotEmpty()) {
             AppLog.add(TableStructureBuilder.describe(structure))
         }

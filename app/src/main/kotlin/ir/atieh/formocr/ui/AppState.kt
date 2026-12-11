@@ -11,6 +11,7 @@ import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.DocumentDetector
 import ir.atieh.formocr.pipeline.ImageLoader
 import ir.atieh.formocr.pipeline.Enhancer
+import ir.atieh.formocr.data.TableGeometryStore
 import ir.atieh.formocr.pipeline.OcrEngine
 import ir.atieh.formocr.pipeline.ImageOps
 import ir.atieh.formocr.pipeline.Perspective
@@ -480,8 +481,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _progress.value = Progress(stage = "آماده‌سازی موتور OCR")
             ir.atieh.formocr.pipeline.AppLog.add("شروع پردازش ($sourceLabel), فریم=${gray.w}x${gray.h}")
             try {
+                // A geometry the user confirmed in the Table Structure screen
+                // for this document is looked up by page fingerprint and handed
+                // to the engine verbatim.  Without this the two workflows each
+                // detected their own lattice -- the reported 40x13 preview against
+                // a 38x11 OCR -- and a value from row 1 was highlighted on row 2.
+                val confirmed = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val sig = ir.atieh.formocr.pipeline.TableGeometry.signature(gray)
+                        TableGeometryStore.findConfirmed(appCtx.filesDir, sig)?.let { st ->
+                            ir.atieh.formocr.pipeline.AppLog.add(
+                                "هندسهٔ تأییدشده برای این برگه پیدا شد: " + st.geometry.summaryFa()
+                            )
+                            st.geometry
+                        }
+                    }.getOrNull()
+                }
                 val outcome = withContext(Dispatchers.Default) {
-                    appCtx.engine().process(gray, alreadyRectified = alreadyRectified)
+                    appCtx.engine().process(
+                        gray,
+                        alreadyRectified = alreadyRectified,
+                        confirmed = confirmed
+                    )
                 }
                 if (outcome == null) {
                     // Before telling the user what to do about their photo,
