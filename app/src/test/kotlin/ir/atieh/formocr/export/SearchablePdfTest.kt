@@ -16,6 +16,11 @@ import org.junit.Test
  * object, decode each `<hex> Tj` through the `ToUnicode` CMap and compare the
  * result to the cells that went in.  A test that only asserted "no exception"
  * would pass on a file with no text at all.
+ *
+ * The cells here are compared in the order the writer stores them, which is
+ * **visual** order — see [SearchablePdf.visualOrder] and the golden table below,
+ * which is the same table `docs/INTEGRATION_ROADMAP.md` records, measured
+ * against pypdf 7.3.1 (8 of 9 cells recovered exactly).
  */
 class SearchablePdfTest {
 
@@ -29,27 +34,6 @@ class SearchablePdfTest {
         val out = ByteArrayOutputStream()
         val ok = SearchablePdf.write(jpeg, w, h, runs, out)
         return if (ok) out.toByteArray() else null
-    }
-
-    // Geometry outside the page must not produce a matrix off the page: the cell
-    // is clamped to the image and kept, or dropped when nothing is left.
-    @Test
-    fun `a cell hanging off the page is clamped, not dropped`() {
-        val pdf = write(listOf(SearchablePdf.Run("۱۲", -40, 1390, 200, 1600)), w = 1000, h = 1414)!!
-        assertEquals("still the one run, clamped into the page", listOf("۱۲"), extract(pdf))
-        // The text matrix must land on the page: a negative or out-of-page
-        // baseline is exactly the "cell exists but cannot be selected" bug.
-        val tm = Regex("1 0 0 1 (-?[0-9.]+) (-?[0-9.]+) Tm").findAll(contentStream(pdf)).toList()
-        assertEquals("one text matrix for one run", 1, tm.size)
-        val x = tm[0].groupValues[1].toDouble()
-        val y = tm[0].groupValues[2].toDouble()
-        assertTrue("x=$x inside the page", x >= 0.0 && x <= SearchablePdf.PAGE_WIDTH)
-        assertTrue("y=$y inside the page", y >= 0.0 && y <= SearchablePdf.PAGE_HEIGHT)
-    }
-
-    @Test
-    fun `a cell entirely outside the page is dropped`() {
-        assertTrue(write(listOf(SearchablePdf.Run("۱", 1200, 10, 1400, 60)), w = 1000, h = 1414) == null)
     }
 
     // ------------------------------------------------------------- structure
@@ -119,16 +103,43 @@ class SearchablePdfTest {
             SearchablePdf.Run("", 100, 160, 380, 210)
         )
         val pdf = write(runs)!!
-        // Top to bottom, right to left, blanks dropped: this is the order a
-        // Persian search result list should present.
-        assertEquals(listOf("۱۲۳۴۵", "تهران", "۹۸۷"), extract(pdf))
+        // Top to bottom, right to left, blanks dropped -- the order a Persian
+        // search result list should present.  Persian letters come back in
+        // painted order (`تهران` is stored reversed); numbers do not.
+        assertEquals(listOf("۱۲۳۴۵", "نارهت", "۹۸۷"), extract(pdf))
     }
 
     @Test
-    fun `Persian letters, Persian digits and Arabic digits all round-trip`() {
-        val text = "پ چ ژ گ ک ی ۰۱۲۳۴۵۶۷۸۹ ٠١٢٣٤٥٦٧٨٩"
-        val pdf = write(listOf(SearchablePdf.Run(text, 10, 10, 500, 60)))!!
-        assertEquals(listOf(text), extract(pdf))
+    fun `a cell is stored the way it is painted`() {
+        // The expectations are spelled out rather than computed, so this is a
+        // statement about the file's bytes and not a rerun of the code that
+        // makes them.  Every pair was cross-checked against pypdf 7.3.1, which
+        // assumes visual order and reorders on read: it returns these cells
+        // back in logical order, except «مبلغ ۹۸۷ تومان», where it reverses the
+        // digits (it does that for any right-to-left run).
+        val golden = listOf(
+            "تهران" to "نارهت",
+            "۴۳" to "۴۳",
+            "۱۴۰۳/۰۵/۱۲" to "۱۴۰۳/۰۵/۱۲",
+            "1403/05/12" to "1403/05/12",
+            "مبلغ ۹۸۷ تومان" to "ناموت ۹۸۷ غلبم",
+            "علی رضایی" to "ییاضر یلع",
+            "۱۲۳-۴۵۶" to "۱۲۳-۴۵۶",
+            "ABC123" to "ABC123",
+            "41" to "41",
+            "تهران ۱۴۰۳" to "۱۴۰۳ نارهت",
+            "43 John 12" to "43 John 12"
+        )
+        for ((cell, painted) in golden) {
+            assertEquals("painted form of «$cell»", painted, SearchablePdf.visualOrder(cell))
+            // The transform is its own inverse: applying it to the stored form
+            // gives the cell back, which is what a reordering reader does.
+            assertEquals("round trip of «$cell»", cell, SearchablePdf.visualOrder(painted))
+            // ...and the bytes in the file are that painted form, character for
+            // character, with nothing dropped or re-encoded on the way.
+            val pdf = write(listOf(SearchablePdf.Run(cell, 10, 10, 500, 60)))!!
+            assertEquals(listOf(painted), extract(pdf))
+        }
     }
 
     @Test
@@ -149,6 +160,27 @@ class SearchablePdfTest {
         val out = ByteArrayOutputStream()
         assertFalse(SearchablePdf.write(jpeg, 100, 100, listOf(SearchablePdf.Run(many, 0, 0, 900, 90)), out))
         assertEquals("nothing is written when the layer cannot be built", 0, out.size())
+    }
+
+    // Geometry outside the page must not produce a matrix off the page: the cell
+    // is clamped to the image and kept, or dropped when nothing is left.
+    @Test
+    fun `a cell hanging off the page is clamped, not dropped`() {
+        val pdf = write(listOf(SearchablePdf.Run("۱۲", -40, 1390, 200, 1600)), w = 1000, h = 1414)!!
+        assertEquals("still the one run, clamped into the page", listOf("۱۲"), extract(pdf))
+        // The text matrix must land on the page: a negative or out-of-page
+        // baseline is exactly the "cell exists but cannot be selected" bug.
+        val tm = Regex("1 0 0 1 (-?[0-9.]+) (-?[0-9.]+) Tm").findAll(contentStream(pdf)).toList()
+        assertEquals("one text matrix for one run", 1, tm.size)
+        val x = tm[0].groupValues[1].toDouble()
+        val y = tm[0].groupValues[2].toDouble()
+        assertTrue("x=$x inside the page", x >= 0.0 && x <= SearchablePdf.PAGE_WIDTH)
+        assertTrue("y=$y inside the page", y >= 0.0 && y <= SearchablePdf.PAGE_HEIGHT)
+    }
+
+    @Test
+    fun `a cell entirely outside the page is dropped`() {
+        assertTrue(write(listOf(SearchablePdf.Run("۱", 1200, 10, 1400, 60)), w = 1000, h = 1414) == null)
     }
 
     // ------------------------------------------------------------- the parse

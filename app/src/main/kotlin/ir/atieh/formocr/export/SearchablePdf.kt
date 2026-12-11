@@ -33,23 +33,27 @@ import kotlin.math.min
  * order, and each code maps back to that character.  What a reader selects is a
  * cell; what it extracts is the cell's text in reading order.
  *
- * Order of the characters, which is the one real decision in this file.  A cell
- * is stored in **logical** order: the order the OCR produced, the order the
- * database keeps, and the order a Persian speaker types into a search box.
- * For right-to-left text a PDF may instead store the *visual* order (what the
- * printer would paint, left to right), and the two conventions are mutually
- * exclusive.  Measured in this repository against pypdf 7.3.1 (which assumes
- * visual order and therefore reorders on the way out): with logical storage a
- * pure number («۱۴۰۳/۰۵/۱۲»), a Latin code and every ASCII number come back
- * exactly, while a bare Persian word comes back reversed; with visual storage
- * the Persian words come back exactly and the numbers come back reversed.  A
- * search box is the target: a query typed in logical order matches stored
- * logical text in any reader that compares the stored string, and what most of
- * this form's columns hold — amounts, dates, row numbers, driver codes — is
- * identical under both conventions anyway.  Note what was *not* measured: no
- * device viewer was driven here, so "searchable in <a specific app>" is not
- * claimed.  If a reader turns out to match on visual order instead, the fix is
- * one line per cell in `contentStream`.
+ * Order of the characters, which is the one real decision in this file.  The
+ * string for a cell is stored in the order it would be **painted** -- visual
+ * order: runs laid out right to left, the characters inside a right-to-left run
+ * reversed, numbers and Latin kept left to right.  That is the convention the
+ * mainstream producers of Persian and Arabic PDFs use, and it is not a matter of
+ * taste: a PDF can store right-to-left text logically or visually, the two are
+ * mutually exclusive, and readers disagree about which they assume.  The choice
+ * here was made by measurement, not by preference (pypdf 7.3.1, which assumes
+ * *visual* order and reorders on the way out): see
+ * [visualOrder]'s golden table in `SearchablePdfTest` and the table in
+ * `docs/INTEGRATION_ROADMAP.md` -- 8 of 9 realistic cells come back exactly
+ * (the ninth is a Persian sentence with a number inside it, where pypdf
+ * reverses the digits; that happens for any right-to-left run and is not a
+ * property of this file).  Storing the cells logically instead made pypdf
+ * return every bare Persian word reversed.
+ *
+ * What a reader that does *no* reordering shows, therefore, is the cell as
+ * painted: a Persian word comes back with its letters in reverse order.  That is
+ * exactly what such a reader shows for a Word-exported Persian PDF too, and the
+ * viewers that search those files must handle it; it is the trade this file
+ * makes deliberately, and switching back to logical order is one line in [write].
  *
  * Limits, stated rather than hidden: codes are one byte each (codespace
  * `0x00-0xFF`), so a page with more than 250 distinct characters gets no text
@@ -100,12 +104,13 @@ object SearchablePdf {
         val ordered = runs.mapNotNull { r ->
             val text = r.text.replace("\n", " ").replace("\r", " ").trim()
             if (text.isEmpty()) return@mapNotNull null
+            val painted = visualOrder(text)
             val l = r.left.coerceIn(0, imageWidth)
             val rt = r.right.coerceIn(0, imageWidth)
             val t = r.top.coerceIn(0, imageHeight)
             val b = r.bottom.coerceIn(0, imageHeight)
             if (rt <= l || b <= t) null
-            else r.copy(text = text, left = l, top = t, right = rt, bottom = b)
+            else r.copy(text = painted, left = l, top = t, right = rt, bottom = b)
         }
             // Reading order: top to bottom, and right to left inside a row, the
             // order a Persian reader (and a search result list) expects.
@@ -211,6 +216,68 @@ object SearchablePdf {
     }
 
     private fun ascii(s: String): ByteArray = s.toByteArray(StandardCharsets.US_ASCII)
+
+    /**
+     * The cell's text in the order it would be painted, for a right-to-left
+     * paragraph.
+     *
+     * A small, deliberate subset of the Unicode bidi algorithm: classify each
+     * character as right-to-left (Hebrew, Arabic, Persian letters and the
+     * Arabic punctuation that goes with them), left-to-right (Latin letters and
+     * digits -- Arabic-Indic and Persian digits are numbers, not letters, and
+     * keep their internal order), or neutral; resolve neutrals with rules N1/N2
+     * against a right-to-left paragraph; then emit the runs right to left,
+     * reversing the characters inside each right-to-left run.
+     *
+     * What it is not: a full bidi implementation.  It ignores explicit embedding
+     * codes, mirrored brackets and weak-type resolution for currency signs.  A
+     * form cell is a number, a date order name, or two words, and for those this
+     * is exact.
+     */
+    internal fun visualOrder(text: String): String {
+        val n = text.length
+        if (n == 0) return text
+        val dir = CharArray(n) { ' ' }
+        for (i in 0 until n) {
+            val c = text[i]
+            dir[i] = when {
+                isRightToLeft(c) -> 'R'
+                c.isLetterOrDigit() -> 'L'
+                else -> ' '   // neutral, resolved below
+            }
+        }
+        var i = 0
+        while (i < n) {
+            if (dir[i] != ' ') { i++; continue }
+            var j = i
+            while (j < n && dir[j] == ' ') j++
+            val before = if (i > 0) dir[i - 1] else ' '
+            val after = if (j < n) dir[j] else ' '
+            val d = if (before != ' ' && before == after) before else 'R'
+            for (k in i until j) dir[k] = d
+            i = j
+        }
+        val out = StringBuilder(n)
+        var end = n
+        while (end > 0) {
+            val d = dir[end - 1]
+            var start = end - 1
+            while (start > 0 && dir[start - 1] == d) start--
+            val piece = text.substring(start, end)
+            out.append(if (d == 'R') piece.reversed() else piece)
+            end = start
+        }
+        return out.toString()
+    }
+
+    /** Hebrew, Arabic, Persian, and the punctuation that belongs to them. */
+    private fun isRightToLeft(c: Char): Boolean {
+        val v = c.code
+        // Arabic-Indic (٠-٩) and Persian (۰-۹) digits are numbers: left to right.
+        if (v in 0x0660..0x0669 || v in 0x06F0..0x06F9) return false
+        return v in 0x0590..0x05FF || v in 0x0600..0x06FF || v in 0x0750..0x077F ||
+            v in 0x08A0..0x08FF || v in 0xFB50..0xFDFF || v in 0xFE70..0xFEFF
+    }
 
     /**
      * The page's content stream: one image draw, then one invisible text run per

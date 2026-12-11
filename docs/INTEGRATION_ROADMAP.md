@@ -184,33 +184,77 @@ the export and the golden test).
 Licence text and attribution must be added in the same commit, including the DTD
 caveat the donor itself flags.
 
-## Stage 3 — Searchable Persian PDF
+## Stage 3 — DELIVERED: a searchable PDF, as a second export
 
-**Reuses:** `GlyphlessFont` (Type0/Identity-H, empty glyph pair, `ADVANCE = 1000`, ToUnicode) and
-`PdfTextLayer` semantics (one run per OCR line, scaled to the line box, RTL in visual order), ported to
-Kotlin; `PdfWriter` if `PdfDocument` cannot carry an invisible text layer.
+**What was planned.** Port MakeACopy's `GlyphlessFont` (Type0/Identity-H, empty glyph pair,
+`ADVANCE = 1000`, `ToUnicode`) and `PdfTextLayer` semantics (one run per OCR line, RTL in visual order)
+into the **existing** table PDF, drawing the layer with `3 Tr` under the image.
 
-**Why.** User-visible and accuracy-neutral: the form's recognised values become selectable/searchable in
-the exported PDF. No model, no new dependency, no APK cost worth naming (a few hundred bytes of font).
+**What shipped, and why it differs.**
 
-**Work**
+* **A second export, not a second layer on the first.** The table PDF is a reconstruction: the values are
+  redrawn into a fresh layout and the scan is a 22 %-height thumbnail. An invisible layer over *that*
+  would make the values searchable at positions where they were never printed. The new menu entry
+  («PDF قابل جست‌وجو (تصویر صفحه)») writes the page itself — the rectified JPEG embedded untouched, as a
+  `DCTDecode` stream — with each cell's text inside that cell's own box. The table PDF is untouched,
+  because it is the readable artifact.
+* **No glyphless font.** A Type0 font needs an embedded font program: constructed in code, it is a
+  checksum mistake away from a file some readers refuse, and it is bytes in the APK. It is also
+  unnecessary — the layer is invisible by construction, no glyph is ever painted, and extraction reads
+  `/ToUnicode`, not the glyphs. Base-14 Helvetica, one byte per code, a uniform 600-width array, one
+  `bfchar` per distinct character. APK delta measured: **0 bytes**.
+* **Hand-written because the platform cannot do it.** `android.graphics.pdf.PdfDocument` has no text
+  render mode, so it cannot write an invisible layer at all.
 
-1. Port the glyphless font + invisible layer; draw it with `render mode 3` under the existing image.
-2. Positions come from the cell boxes `TableGeometry` already produces — no new OCR.
-3. Test: extract text back with a tiny parser in the test (the donor asserts the PDF's own byte
-   structure; Atieh can assert the page content stream contains the right `Tj` runs with the right
-   coordinates) + a golden hex for one short cell.
+**Character order — the one decision with no free answer.** A right-to-left layer can store a cell
+logically (as typed) or visually (as painted). Readers disagree about which they assume, and the two are
+mutually exclusive. It was decided by measurement (pypdf 7.3.1 assumes visual order and reorders on
+read), not by preference:
 
-**Acceptance criteria**
+| cell | stored logically → pypdf returns | stored visually → pypdf returns |
+|---|---|---|
+| «تهران» | `نارهت` ✗ | `تهران` ✓ |
+| «علی رضایی» | `ییاضر یلع` ✗ | `علی رضایی` ✓ |
+| «۴۳» | `۴۳` ✓ | `۴۳` ✓ |
+| «۱۴۰۳/۰۵/۱۲» | `۱۴۰۳/۰۵/۱۲` ✓ | `۱۴۰۳/۰۵/۱۲` ✓ |
+| `1403/05/12` | `1403/05/12` ✓ | `1403/05/12` ✓ |
+| «مبلغ ۹۸۷ تومان» | `ناموت ۷۸۹ غلبم` ✗ | `مبلغ ۷۸۹ تومان` — words right, digits reversed by pypdf |
+| «۱۲۳-۴۵۶» | `۱۲۳-۴۵۶` ✓ | `۱۲۳-۴۵۶` ✓ |
+| `ABC123` | `ABC123` ✓ | `ABC123` ✓ |
 
-* The exported PDF opens, still shows the form image, and its text layer yields the recognised cell
-  values in the right order when extracted (asserted in the test, not eyeballed).
-* Persian text round-trips after `PersianText.normalize` (i.e. what is drawn is what the pipeline
-  decided, not a re-shaped variant).
-* APK +0 (font is generated in code, no asset).
-* All existing export tests green.
+Visual order wins 8 of 9, and it is also the convention the mainstream producers of Persian PDFs write:
+the familiar "Arabic comes out reversed when you extract a PDF" complaint about Word exports is that
+convention seen from the other side. `SearchablePdf.visualOrder` is a small, deliberate subset of the
+bidi algorithm — strong right-to-left (Hebrew, Arabic, Persian and their punctuation), strong
+left-to-right (Latin letters, ASCII digits, and Arabic-Indic/Persian digits: numbers keep their internal
+order), neutrals resolved with N1/N2 against a right-to-left paragraph, then runs emitted right to left
+with each right-to-left run reversed. It is not a full bidi implementation (no explicit embedding codes,
+no mirrored brackets); a form cell does not need them.
 
-**Effort (estimate):** 2–3 days.
+**What is not claimed.** No phone viewer was driven, so "findable in <a given app>" is not a claim this
+repository can make. What is asserted is the file's structure, its bytes, and the round trip through an
+independent reader: pypdf 7.3.1, run outside CI, opens the output with `PdfReader`, one page, and
+returns the cells as the table above describes.
+
+**Evidence**
+
+* `SearchablePdfTest` (10 tests) parses the file back the way a reader would — xref walk, object
+  boundaries, `stream` length, `/ToUnicode` decode — and asserts: the JPEG is embedded byte for byte;
+  `3 Tr` precedes the first `Tj`; every cell comes back in reading order (top to bottom, right to left,
+  blanks dropped); the golden painted-form table is what lands in the file character for character, and
+  the transform inverts; geometry outside the page is clamped instead of written off-page; 251 distinct
+  characters are refused rather than mis-encoded.
+* Run `48797238077`: **566 tests, 0 failures**, APK **38,402,212 B — unchanged**, and
+  `eval/SCANNER-BENCHMARK.md` rows byte-identical except latency (no pipeline code is on this path).
+
+**Limits, stated.** One byte per code, so at most 250 distinct characters per page (a form page uses
+well under 100) — above that the action falls back to the table PDF. So do a record with no stored cell
+geometry (anything written before the rectangles were kept) or a page that is not JPEG — the export is
+still correct, it is just the table again. One page per file; multi-page searchable output is not part
+of this stage.
+
+**Effort:** estimated 2–3 days, actual one session — the font work the estimate assumed was not needed,
+and the cell rectangles already existed.
 
 ---
 
@@ -273,6 +317,27 @@ come from two printed rows) is zero on the labelled set.
 
 ---
 
+## CI note — the layout gate is not reproducible, and it is not the scanner
+
+`Layout model (train, evaluate, export)` fails intermittently. It trains a synthetic-corpus example
+under `tools/layout` and its gate compares a learned scorer against an ink-projection baseline with a
+0.005 tolerance — nothing on the scanner or export path is involved.
+
+On `2f89aed` it failed twice and then passed when the failed job was re-run, same commit, no code change.
+The cause is in the generator rather than the model: `tools/layout/tablegen.py:153` adds sensor noise
+through `np.random.normal`, which draws from numpy's **global** stream, while everything else in that
+file uses the seeded `random.Random`. The corpus therefore differs on every run, and the margins the
+gate compares (measured locally on one corpus: rows +0.008, columns +0.021, cells +0.010, tables +0.022)
+are of the same order as that variation, so a different corpus can push one axis negative.
+
+Not fixed here: seeding that one call changes the corpus, and therefore the numbers the tolerance was
+set against. That has to be re-derived and argued in its own change instead of being smuggled into a PDF
+export. What *was* measured: two local training runs on one corpus produce identical `evaluation.json`,
+and forcing 1 or 4 BLAS threads moves no axis — so the run is deterministic given the corpus, and the
+variation is in the corpus only.
+
+---
+
 ## Delivery summary (what to expect, and what is only an estimate)
 
 | stage | product change visible to the user | APK Δ | risk | confidence in the estimate |
@@ -280,7 +345,7 @@ come from two printed rows) is zero on the labelled set.
 | 0 | none | 0 | low | high |
 | 1 | the sofa capture keeps the whole paper, not just the table | 0 | low | medium — depends on there *being* a paper-edge gradient |
 | 2 | page box found on cluttered backgrounds / bad light | +13.3 MB (or ~3.5 MB int8) | medium (licence, model domain) | medium |
-| 3 | searchable PDF | +0 | low | high |
+| 3 | a second PDF: the page as scanned, values selectable and searchable | +0 (measured) | low | high — delivered |
 | 4 | a defensible answer to "which Persian engine" | 0 | low | high (the number may say "no change") |
 | 5 | flatter pages on curved photos | +0.2 MB | low | low — entry condition may never be met |
 
