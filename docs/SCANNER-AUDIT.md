@@ -308,6 +308,32 @@ the captures have — moving each corner along the outward normals of its two
 edges and clamping to the frame. `CornerBenchTest` now fails if a capture's
 coverage drops below 0.85, a bar the baseline (0.808 / 0.801) would have failed.
 
+**A scene where the sheet's edge is useless, measured (run 48813913690).** The
+report that prompted this was a capture of the form on a patterned carpet with a
+white cloth behind it: white paper on bright cloth and dark carpet, so the
+outline and extent stages have nothing to stand on and only the lattice can
+answer. That frame is now a fixture — the page the app itself stored for the
+record, recovered byte-identical from the `/DCTDecode` stream of the searchable
+PDF it exported — and its expectation is a new kind, `table`, because the paper
+polygon is not the right reference when the paper's edge is invisible. What the
+row demands: the crop must contain the printed table (coverage ≥ 0.90) **and**
+must be a crop (area between 0.90 and 1.45× the table's; the whole frame is 4.2×
+it and would pass a coverage test while having found nothing).
+
+| fixture | source | corner error | IoU vs sheet | sheet coverage | table coverage | crop / table |
+|---|---|---:|---:|---:|---:|---:|
+| `capture-cloth-2400x1800.pgm` | LATTICE | 3.1 % | 0.818 | 0.908 | **0.999** | 1.22× |
+
+The label is hand work like the others and its own precision is ±10 px on the
+table's frame (`docs/img/table-cloth-quads.jpg`: blue is the sheet, red the
+table). The measurement says the ladder handles this scene *at this resolution*
+— which is why the device report is still open: the chip on the phone prints the
+**rectified** size (2400×1800), and `ScanPipeline` downscales the source to a
+2400 long edge, so the frame the locator saw was that or larger, and the stored
+page is one downscale downstream of it. That is a hypothesis with a test, not a
+conclusion: the diagnostics report's own line («اسکن: … از {source}×{source}»)
+settles it.
+
 ### E. The page's aspect ratio: Zhang–He, and A4 only when it is A4
 
 `Perspective.rectify` sized its output from the quad's own sides. A photographed

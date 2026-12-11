@@ -147,6 +147,12 @@ object PageLocator {
                 AppLog.add("شبکهٔ جدول: استثنا در جست‌وجو", t)
                 null
             }
+            if (lattice == null) {
+                // Say so.  "No crop" from this stage and "this stage never ran"
+                // looked the same in the log, and the ladder's last rung is the
+                // one a «برگه پیدا نشد» report is really asking about.
+                AppLog.add("شبکهٔ جدول: پیدا نشد")
+            }
             if (lattice != null) {
                 return Page(
                     lattice.quad, Source.LATTICE,

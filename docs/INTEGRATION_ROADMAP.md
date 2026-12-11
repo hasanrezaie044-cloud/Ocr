@@ -127,6 +127,15 @@ entry condition, not as work in its own right.
 
 ## Stage 2 — DocQuadNet-256 in ONNX, camera captures only
 
+**Entry condition, still open.** Stage 2 starts when a capture exists on which
+`PageLocator` returns `Source.NONE` while a human sees the sheet. The first real
+candidate arrived with a user report (form on a patterned carpet, white cloth
+behind it) and did not close the condition: the app's own stored page for that
+record locates correctly in CI — `LATTICE`, corner error 3.1 %, table coverage
+0.999 on a new `expect: "table"` bench row — so what is missing is the frame the
+locator actually saw, one downscale upstream of the stored page. The diagnostics
+line («اسکن: … از WxH») names that size.
+
 **Re-scoped by Stage 0.** The reason to add a learned corner model is *not* the
 two fixtures this repository has: both are located today at 3.0 % and 4.5 % of
 the diagonal with the printed table inside the crop. It is the inputs where the
