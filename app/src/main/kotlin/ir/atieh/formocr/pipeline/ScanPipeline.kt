@@ -73,16 +73,6 @@ object ScanPipeline {
      */
     private const val ENLARGE_MAX = 2.5
 
-    /**
-     * Long edge of the throwaway warps the orientation is decided on.
-     *
-     * The probe only compares a capture with itself, turned a quarter, so a
-     * small copy answers it as well as a full one: the question is whether the
-     * rules in it form a table at all, and a table's forty rows are as visible
-     * at 500 px as at 2000.
-     */
-    private const val PROBE_WARP = 500
-
     /** Rows the form prints, for the pixels-per-row estimate. */
     private const val FORM_ROWS = 39.0
 
@@ -235,7 +225,14 @@ object ScanPipeline {
                 //
                 // Both warps also carry the form's *known* shape, because the
                 // corners cannot: see [formAspect].
-                val probeTarget = min(warpTarget, PROBE_WARP)
+                //
+                // The probe runs on the real warps, not on small copies: the
+                // template decides a capture's orientation, and at 500 px the
+                // eleven-column pitch is 11 px, outside every scale the template
+                // has ever fitted.  A page that reads as the form on the first
+                // warp therefore costs one grid detection and nothing else; only
+                // a page that does not is warped twice.
+                val probeTarget = warpTarget
                 // A box that is wider than tall, for a form whose printed matter
                 // is taller than wide, is a contradiction the corners cannot
                 // resolve: the sheet is either lying sideways or was seen at an
@@ -243,26 +240,38 @@ object ScanPipeline {
                 // that case -- the warp is given the form's known shape, and the
                 // probe below decides which of the two is the truth.
                 val prior = if (boxIsLandscape(quad)) formAspect(page.source) else null
-                val naturalScore = Perspective.rectify(
+                val natural = Perspective.rectify(
                     source, quad, probeTarget, aspectOverride = prior
-                )?.let { probeScore(it) } ?: 0
-                val turnedScore = Perspective.rectify(
-                    source, quad, probeTarget, quarterTurn = true, aspectOverride = prior
-                )?.let { probeScore(it) } ?: 0
-                // Only a *template* match outranks the page as it was measured,
-                // and a page that is already the form can never be turned by a
-                // plain row count: the form's 38 rows and a sideways page's 12
-                // column boundaries are both "rows" to the detector.
-                val quarterTurn = turnedScore >= TEMPLATE_MATCH_SCORE &&
-                    naturalScore < TEMPLATE_MATCH_SCORE
+                )
+                val naturalScore = natural?.let { probeScore(it) } ?: 0
+                val quarterTurn: Boolean
+                val turnedScore: Int
+                if (naturalScore >= TEMPLATE_MATCH_SCORE) {
+                    quarterTurn = false
+                    turnedScore = -1
+                } else {
+                    turnedScore = Perspective.rectify(
+                        source, quad, probeTarget, quarterTurn = true, aspectOverride = prior
+                    )?.let { probeScore(it) } ?: 0
+                    // Only a *template* match outranks the page as it was
+                    // measured, and a page that is already the form is never
+                    // turned by a plain row count: the form's 38 rows and a
+                    // sideways page's 12 column boundaries are both "rows" to
+                    // the detector.
+                    quarterTurn = turnedScore > naturalScore
+                }
                 AppLog.add(
                     "اسکن: جهت با محتوا سنجیده شد — امتیاز طبیعی=$naturalScore، " +
                         "یک‌چهارم‌دور=$turnedScore → " +
                         (if (quarterTurn) "صفحه یک‌چهارم دور چرخیده" else "صفحه همان‌طور که هست")
                 )
-                Perspective.rectify(
-                    source, quad, warpTarget, quarterTurn = quarterTurn, aspectOverride = prior
-                )
+                if (quarterTurn) {
+                    Perspective.rectify(
+                        source, quad, warpTarget, quarterTurn = true, aspectOverride = prior
+                    )
+                } else {
+                    natural
+                }
             } catch (t: Throwable) {
                 CrashLog.record("اصلاح پرسپکتیو صفحه شکست خورد", t)
                 null
