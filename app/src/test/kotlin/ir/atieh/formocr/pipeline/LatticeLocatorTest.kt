@@ -8,6 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /**
@@ -165,7 +166,17 @@ class LatticeLocatorTest {
 class LatticeBenchTest {
 
     private fun bench(name: String): Gray? {
-        val stream = javaClass.getResourceAsStream("/bench/$name") ?: return null
+        val stream = javaClass.getResourceAsStream("/bench/$name")
+        if (stream == null) {
+            // Locally these derivatives do not exist until
+            // tools/bench/prepare_images.py has run, and skipping is right
+            // there.  On CI the workflow prepares them *before* the tests, so
+            // a missing fixture means the evidence these tests exist for was
+            // not produced — fail rather than quietly report 546 green tests
+            // in which none of the real captures was looked at.
+            if (System.getenv("CI") != null) fail("/bench/$name is missing on CI")
+            return null
+        }
         return stream.use { Pgm.read(it) }
     }
 

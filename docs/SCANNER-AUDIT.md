@@ -225,8 +225,21 @@ red outline is what rounds 1-2 shipped and the green one is what ships now.
 
 The vetoes were re-measured at 1 400 px and are unchanged in effect: all four
 scans, the reference form, and the app's processing screenshot are still refused
-(area 81-100 %, margin 0-2.3 %, border 0.80-0.92), while both real captures are
+(area 81-100 %, margin 0-2.3 %, border 0.65-0.92), while both real captures are
 still cropped (50 % and 23 % of the frame).
+
+Evidence, run
+[48762705441](https://github.com/hasanrezaie44-cloud/Ocr/actions/runs/48762705441)
+on `29df350`: 546 tests, 0 failures; APK 38 402 212 B. **No row of
+`eval/SCANNER-BENCHMARK.md` moved** — اسکن ۱ is still `1576x2157`, 38 rows,
+11 columns, 38 date cells, 38 skeletons, 100 %; the 1 480 px and 1 280 px
+variants still 36/38 and 30/38; the processing screenshot still 34 rows and 0
+date cells. The only differences in that file are timings (+3 ms to +128 ms),
+which is this runner's noise, and the fixtures in it are cropped by
+`DocumentDetector` before this stage is reached — which is why a change to this
+stage cannot move them, and why the green run is evidence rather than luck.
+`LatticeBenchTest` now *fails* on CI when `tools/bench/prepare_images.py` did
+not produce its fixtures, so these tests can no longer pass by being skipped.
 
 ### E. The page's aspect ratio: Zhang–He, and A4 only when it is A4
 
