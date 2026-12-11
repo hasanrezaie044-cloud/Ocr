@@ -321,3 +321,33 @@ rescaling, fingerprints.
 
 Not claimed: a real photographed form has still not been through this code — there
 is no such image in this environment, so accuracy on real paper remains unproven.
+
+## 1.12.0 — the row shift, fixed at its source
+
+The user's form put its value for row 1 on row 2, and row 4 on row 5. The cause is
+not a drawing offset: the grid counts the **printed column-header band** as its
+first row, so `Cell.row` was `band + 1` for every band. Because the «ردیف» column
+is *derived* from the row index (the printed digits are 2 px tall and read at
+~64 %), the shift was exported as fact, and the overlay — which draws the cell's
+own rectangle — highlighted the band below the printed row number.
+
+Fix, in `CellExtractor.extract(grid, page, structure, headerRows, dropEmptyBands)`:
+
+* leading header bands are skipped and data rows are numbered from 1
+  (`row = band + 1 - headerRows`), so printed row 1 is row 1;
+* `headerRows` comes from the confirmed geometry when there is one, otherwise
+  from the work-form template (1 band). The engine logs
+  «سرردیف: n باند بالای جدول سرستون است»;
+* bands below the last inked band are dropped («باند خالی»), because a scan often
+  has one or two blank bands under the printed rows and they used to be exported
+  as extra empty rows. A blank band *in the middle* is kept: an empty row in a
+  form is a real row.
+
+Regression fixture: `app/src/test/resources/forms/form_reference.jpg` — the
+user's own scan. `ReferenceFormTest` asserts the form yields 11 columns, that
+without a header convention band 0 is row 1 (the old behaviour), and that with
+`headerRows = 1` data row 1 starts at `rowTops[1]` (the first printed data row),
+that row numbers are contiguous from 1, and that the «ردیف» cell of the first data
+row sits in the second band. Measured on the fixture in Python: 41 horizontal
+rules (40 bands, the first 230 px tall = the header band) and 13 vertical rules →
+11 printed columns after the outer pair.

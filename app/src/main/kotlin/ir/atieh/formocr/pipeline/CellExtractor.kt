@@ -37,7 +37,9 @@ object CellExtractor {
     fun extract(
         grid: FormGridDetector.Grid,
         page: Gray,
-        structure: TableStructure? = null
+        structure: TableStructure? = null,
+        headerRows: Int = 0,
+        dropEmptyBands: Boolean = true
     ): List<Cell> {
         val out = ArrayList<Cell>(grid.rowTops.size * grid.columns.size)
         // A merged cell is read *once*, over the union of the slots it covers.
@@ -50,7 +52,34 @@ object CellExtractor {
             it.rows == grid.rows && it.cols == grid.columns.size
         }
         var mergedRead = 0
+        var skippedHeader = 0
+        var skippedEmpty = 0
+        // Only *trailing* blank bands are dropped.  An empty band in the middle
+        // of a table is a real, empty data row -- a form with a gap is still a
+        // form with a gap -- while the one or two bands below the last printed
+        // line are not rows at all, and used to be exported as extra empty ones.
+        var lastInked = -1
+        if (dropEmptyBands) {
+            for (ri in 0 until grid.rowTops.size - 1) {
+                val t = grid.rowTops[ri].toFloat()
+                val b = grid.rowTops[ri + 1].toFloat()
+                if (b - t >= 6f && !bandIsBlank(page, t, b, grid)) lastInked = ri
+            }
+        }
+        // Row *identity* is decided here, not by the grid detector.
+        //
+        // The grid counts every printed band, and the first band of a Persian
+        // form is the column-header row: «ردیف سری عوارض غذا …».  Numbering it
+        // as data row 1 shifted every data row by one, and because the «ردیف»
+        // column is derived from the row index (the printed digits are 2 px
+        // tall and read unreliably), the shift was exported as fact.  That is
+        // exactly the reported symptom: the value printed on row 1 appeared as
+        // row 2, and the one on row 4 as row 5.
         for (ri in 0 until grid.rowTops.size - 1) {
+            if (ri < headerRows) {
+                skippedHeader++
+                continue
+            }
             // rowTops/rowSlopes are integers on the grid but every geometric
             // use below is sub-pixel, so convert once at the top rather than
             // letting Int and Double leak into Float-only helpers.
@@ -59,6 +88,13 @@ object CellExtractor {
             var bot = grid.rowTops[ri + 1].toFloat()
             var sBot = grid.rowSlopes.getOrElse(ri + 1) { 0f }
             if (bot - top < 6f) continue
+            // A trailing band with no ink at all is not a data row; forms often
+            // have one or two blank bands below the last printed line, and they
+            // used to be exported as extra empty rows.
+            if (dropEmptyBands && ri > lastInked) {
+                skippedEmpty++
+                continue
+            }
             for (ci in 0 until grid.columns.size) {
                 val cell = merged?.cellAt(ri, ci)
                 if (cell != null && (cell.row != ri || cell.col != ci)) continue
@@ -119,7 +155,7 @@ object CellExtractor {
                 out.add(
                     Cell(
                         column = grid.columns[ci],
-                        row = ri + 1,
+                        row = ri + 1 - headerRows,
                         rect = CellRect(x0f, top, x1f, bot),
                         image = img
                     )
@@ -127,6 +163,8 @@ object CellExtractor {
             }
         }
         lastMergedRead = mergedRead
+        lastHeaderRows = skippedHeader
+        lastEmptyBands = skippedEmpty
         return out
     }
 
@@ -137,6 +175,45 @@ object CellExtractor {
     @Volatile
     var lastMergedRead: Int = 0
         private set
+
+    /** Header bands skipped by the last [extract] call. */
+    @Volatile
+    var lastHeaderRows: Int = 0
+        private set
+
+    /** Trailing all-blank bands dropped by the last [extract] call. */
+    @Volatile
+    var lastEmptyBands: Int = 0
+        private set
+
+    /**
+     * True when a band contains no printed ink at all.
+     *
+     * Measured on the page itself over the table's own width, subsampled: a
+     * data row with every cell filled still has digits somewhere, while a band
+     * below the last printed line is paper.  The threshold is deliberately far
+     * below one character's worth of ink.
+     */
+    private fun bandIsBlank(page: Gray, top: Float, bottom: Float, grid: FormGridDetector.Grid): Boolean {
+        val left = grid.tableLeft.coerceIn(0, page.w - 2)
+        val right = grid.tableRight.coerceIn(left + 1, page.w - 1)
+        val y0 = top.toInt().coerceIn(0, page.h - 2)
+        val y1 = bottom.toInt().coerceIn(y0 + 1, page.h - 1)
+        var dark = 0
+        var n = 0
+        var y = y0
+        while (y < y1) {
+            var x = left
+            while (x < right) {
+                if ((page.data[y * page.w + x].toInt() and 0xFF) < 100) dark++
+                n++
+                x += 2
+            }
+            y += 2
+        }
+        if (n == 0) return true
+        return dark.toDouble() / n < 0.0015
+    }
 
     private fun lerpAt(y: Float, slope: Float, x: Float, centreX: Float): Float =
         y + slope * (x - centreX)

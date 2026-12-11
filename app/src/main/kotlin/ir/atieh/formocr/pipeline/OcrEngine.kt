@@ -536,7 +536,28 @@ class OcrEngine(context: Context) {
         // relative to this frame and the review UI maps it back through the
         // same frame when it draws.  (The app stores the rectified page as the
         // record photograph — see AppState.process.)
-        val cells = CellExtractor.extract(grid, deskewed, structure)
+        // ---- row identity: the header band is not data row 1 ---------------
+        //
+        // A confirmed geometry says how many leading bands are headers; without
+        // one, the work-form template means exactly one (the printed column
+        // titles).  Before this the header band *was* row 1, so every data row
+        // was numbered one too high and the «ردیف» column -- derived from the row
+        // index, because the printed digits are 2 px tall -- exported the shift
+        // as fact.  The user's report is that exact off-by-one: the value printed
+        // on row 1 shown as row 2, row 4 as row 5.
+        val headerRows = confirmedHere?.headerRows
+            ?: if (grid.templateMatched) 1 else 0
+        if (headerRows > 0) {
+            AppLog.add("سرردیف: $headerRows باند بالای جدول سرستون است و ردیف داده شمرده نمی‌شود")
+        }
+        val cells = CellExtractor.extract(
+            grid, deskewed, structure,
+            headerRows = headerRows,
+            dropEmptyBands = true
+        )
+        if (CellExtractor.lastEmptyBands > 0) {
+            AppLog.add("باند خالی: ${CellExtractor.lastEmptyBands} ردیف بی‌جوهر پایین جدول حذف شد")
+        }
         if (structure != null && CellExtractor.lastMergedRead > 0) {
             AppLog.add(
                 "خانه‌های ادغام‌شده: ${CellExtractor.lastMergedRead} خانه یک‌جا خوانده شد " +

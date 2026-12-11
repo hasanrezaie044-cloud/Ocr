@@ -326,7 +326,8 @@ data class TableGeometry(
             pageHeight: Int,
             structure: TableStructure? = null,
             confirmed: Boolean = false,
-            origin: String = "detector"
+            origin: String = "detector",
+            headerRows: Int = 0
         ): TableGeometry {
             val rowLines = FloatArray(grid.rowTops.size) { grid.rowTops[it].toFloat() }
             val colLines = FloatArray(grid.columnBounds.size) { grid.columnBounds[it].toFloat() }
@@ -351,6 +352,7 @@ data class TableGeometry(
                 rowLines = rowLines,
                 colLines = colLines,
                 cells = cells,
+                headerRows = headerRows,
                 confidence = grid.confidence,
                 confirmed = confirmed,
                 origin = origin
