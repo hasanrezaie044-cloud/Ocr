@@ -304,7 +304,8 @@ object Perspective {
         src: Gray,
         quad: DocumentDetector.Quad,
         targetLongEdge: Int = TARGET_LONG_EDGE,
-        quarterTurn: Boolean = false
+        quarterTurn: Boolean = false,
+        aspectOverride: Double? = null
     ): Gray? {
         val wTop = hypot(quad.x[1] - quad.x[0], quad.y[1] - quad.y[0])
         val wBot = hypot(quad.x[2] - quad.x[3], quad.y[2] - quad.y[3])
@@ -327,7 +328,26 @@ object Perspective {
         val k = target / longEdge
         var outW: Int
         var outH: Int
-        if (aspect.source == AspectSource.MEAN_SIDES) {
+        if (aspectOverride != null) {
+            // A *known* page shape, supplied by the caller: this app reads one
+            // form, and the form's printed table has a fixed width-to-pitch
+            // ratio ([FormTemplate.WIDTH_PER_PITCH]) just as its paper is A4.
+            //
+            // Measured why this matters: the corners of a photographed page do
+            // not determine its aspect -- the homography between page and image
+            // is defined up to exactly that one unknown -- so a capture taken
+            // from a low angle arrives with the page squashed.  On the report's
+            // carpet capture the rows are compressed 1.45x: warping to the
+            // *measured* box gives cells 179x32 px where this form prints
+            // 151x55, the eleven-column template cannot fit that, and the grid
+            // falls back to sixteen generic columns and zero dates.  With the
+            // known shape the same pixels come out at the reference proportions
+            // and the template fits (scale 0.85 against 0.52 unforced).
+            val outLong = max(120, (longEdge * k).roundToInt())
+            val outShort = max(120, (outLong * aspectOverride).roundToInt())
+            outW = outShort
+            outH = outLong
+        } else if (aspect.source == AspectSource.MEAN_SIDES) {
             // Nothing was corrected, so nothing changes: the sides are the
             // measurement.  Spelled out rather than falling through the branch
             // below so that every already-calibrated input -- the four scans,

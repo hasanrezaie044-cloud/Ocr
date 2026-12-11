@@ -233,41 +233,27 @@ object ScanPipeline {
                     prefilter = false
                 }
             }
-            // Which way is upright is decided on the *content*, by measuring
-            // both warps with the cheap table probe and keeping the readable
-            // one.  `rectify` no longer guesses from the shape of the page box:
-            // on a foreshortened capture the box of an upright page is wider
-            // than tall, and the old "landscape means sideways" rule turned an
-            // upright form on its side (measured: 14 rows of column boundaries,
-            // 0 dates).
-            //
-            // The extra pass is only paid when the natural warp does not read
-            // as a form: a scan that works today scores first time and is never
-            // warped twice.
             val warped = try {
-                // No orientation is applied to the warp itself.  A page the
-                // locator only found after turning the frame (see
-                // `Page.turn`) is cropped in the frame's coordinates, and the
-                // rotation that leaves the crop upright is *not* the rotation
-                // that made it findable: measured on `cloth-rot90`, turning by
-                // `page.turn` produced a 1924x1397 page -- the form on its
-                // side.  Which right angle is upright is a question about the
-                // page's content, and `OcrEngine` already answers it for every
-                // scan by scoring all four with the template; the page it
-                // stores is its chosen one (`deskewed`), so the reviewer and
-                // the PDF still see the form upright.
                 // Which way is upright is decided by asking the grid, on two
                 // throwaway warps a fifth of the size.  The question is not
                 // "which orientation has more lines" -- a sideways page has the
                 // same number of them, swapped -- but "which one is a *table*",
                 // and only the detector answers that: a sideways form reports
                 // its twelve column boundaries as rows, which is not a table
-                // either.  The turn is therefore taken only when it produces a
-                // plausible row count and the unturned page does not.
+                // either.  The turn is taken only when it produces a plausible
+                // row count and the unturned page does not.
+                //
+                // Both warps also carry the form's *known* shape, because the
+                // corners cannot: see [formAspect].
                 val probeTarget = min(warpTarget, PROBE_WARP)
-                val naturalSmall = Perspective.rectify(source, quad, probeTarget)
+                val prior = formAspect(page.source)
+                val naturalSmall = Perspective.rectify(
+                    source, quad, probeTarget, aspectOverride = prior
+                )
                 val naturalRows = naturalSmall?.let { probeRows(it) } ?: 0
-                val turnedSmall = Perspective.rectify(source, quad, probeTarget, quarterTurn = true)
+                val turnedSmall = Perspective.rectify(
+                    source, quad, probeTarget, quarterTurn = true, aspectOverride = prior
+                )
                 val turnedRows = turnedSmall?.let { probeRows(it) } ?: 0
                 val quarterTurn = turnedRows in PROBE_PLAUSIBLE && naturalRows !in PROBE_PLAUSIBLE
                 AppLog.add(
@@ -275,7 +261,13 @@ object ScanPipeline {
                         "یک‌چهارم‌دور=$turnedRows → " +
                         (if (quarterTurn) "صفحه یک‌چهارم دور چرخیده" else "صفحه همان‌طور که هست")
                 )
-                Perspective.rectify(source, quad, warpTarget, quarterTurn = quarterTurn)
+                Perspective.rectify(
+                    source,
+                    quad,
+                    warpTarget,
+                    quarterTurn = quarterTurn,
+                    aspectOverride = prior
+                )
             } catch (t: Throwable) {
                 CrashLog.record("اصلاح پرسپکتیو صفحه شکست خورد", t)
                 null
@@ -378,6 +370,25 @@ object ScanPipeline {
         val ratio = runCatching { OrientationRules.headerFooterInkRatio(page) }.getOrNull() ?: return 0
         return if (ratio < 0.60f) 180 else 0
     }
+
+    /**
+     * The shape this form's printed matter has, which the corners cannot give.
+     *
+     * A quad fixes the page's *position* in the photograph but not its aspect --
+     * the homography has exactly that one degree of freedom left -- so a capture
+     * from a low angle is warped into whatever shape the camera happened to see.
+     * This app knows better: the paper is A4, and the table is
+     * [FormTemplate.WIDTH_PER_PITCH] pitches wide and one pitch per printed row.
+     *
+     * @param source what the locator anchored on: a table box gets the table's
+     *   shape, a page outline gets A4.
+     */
+    private fun formAspect(source: PageLocator.Source): Double =
+        if (source == PageLocator.Source.LATTICE) {
+            FormTemplate.WIDTH_PER_PITCH / FORM_ROWS
+        } else {
+            Perspective.A4_RATIO
+        }
 
     /**
      * Rows the grid finds in a throwaway warp, 0 when it finds no grid at all.
