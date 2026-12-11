@@ -454,7 +454,55 @@ log does support is the scoring arithmetic above, which the unit tests now pin:
 `OrientationRulesTest` asserts that the generic candidate *does* outscore the
 empty upright attempt and that `mayRotate` still refuses it.
 
-## Implementation order (evidence first, smallest change that moves a number)
+### H. The same sheet, measured: the detector was never the problem
+
+The 2026-12-10 report's own page arrived from the user on 2026-12-11
+(`samples/form-page-2130x3007.jpg`, a CamScanner export of that sheet at
+2130x3007). Hand-counted on projections: 41 horizontal rules at a 62 px pitch —
+four of them the header band — and 12 vertical rules, so 38 rows × 11 columns.
+Measured by `RealCaptureBenchmarkTest`, run
+[48829980087](https://github.com/hasanrezaie44-cloud/Ocr/actions/runs/48829980087):
+
+| orientation | page | rows | columns | date cells | skeletons | pitch | scale | conf | rules |
+|---|---|---|---|---|---|---|---|---|---|
+| 0° | 2130x3007 | 38 | **11** (full template) | 38 | 37 (97 %) | 61.5 | 1.008 | 1.00 | 12 |
+| 0° at 1700 px | 1700x2400 | 38 | **11** (full template) | 38 | 38 (100 %) | 49.1 | 0.804 | 1.00 | 12 |
+| 90° | 3007x2130 | 0 | — | 0 | 0 | — | — | 0.00 | 0 |
+| 180° | 2130x3007 | 38 | 8 (partial) | 0 | 0 | 61.5 | 1.007 | 0.65 | 6 |
+| 270° | 3007x2130 | 0 | — | 0 | 0 | — | — | 0.00 | 0 |
+
+Three things follow, and the first one moves the whole investigation:
+
+1. **`FormGridDetector` reads this paper.** 38 rows, all eleven template
+   columns, and 37 of 38 dates segmenting at native size; 38 of 38 at the
+   1700 px working width. The broken run's `32 ردیف x 15 ستون، خطوط=۰،
+   scale=۰٫۳۵۶` is therefore not a property of this sheet. It is a property of
+   the image the capture path handed the detector — a frame whose page was never
+   located, so the fit landed on something else at 0.36 of the right scale. The
+   grid defect and the «برگه پیدا نشد» defect are the same defect, seen twice.
+2. **The upside-down pass scores exactly what the device log says.** With the
+   measured values, `OrientationRules.score` gives 180° `1000 + 0.65×100 + 6 =
+   1071`, which is the report's `جهت 180°: امتیاز=۱۰۷۱` to the point. That is how
+   this page was identified as the sheet in that report. Upright scores
+   `1000 + 100 + 12 = 1112`, so on a clean page the right answer wins — by 41
+   points, because the partial eight-column match is less confident, not by any
+   construction. When the upright pass is *rejected* it scores 0 and loses to
+   1071, which is the report's good run before the text verdict saved it.
+3. **A quarter turn away there is no lattice at all** (0 rows at 90° and 270°).
+   So the gate added in §G is consistent with this page: a sideways *generic*
+   guess can never be a better answer than the upright pass, whatever its row
+   count says.
+
+Both 0° numbers and the two empty quarter-turns are asserted now, so either
+regression — a template that stops matching this sheet, or a detector that
+invents a sideways lattice on it — is a red build. The 1112 vs 1071 margin is
+asserted too, from the fixture's own measured confidence and rule hits rather
+than from constants.
+
+Nothing here claims the bad run is fixed: the capture that produced it is still
+the defect, and it needs the frame, not the page.
+
+## Implementation order (evidence first, smallest change that moves a number)## Implementation order (evidence first, smallest change that moves a number)
 
 1. ~~Contours + quad fit + ranking~~ — **rejected by measurement** (§D): the
    edge map has no region of 12 % of the frame on either photograph, and the

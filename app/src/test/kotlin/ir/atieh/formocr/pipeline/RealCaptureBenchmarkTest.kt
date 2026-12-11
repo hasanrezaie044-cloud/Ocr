@@ -295,24 +295,31 @@ class RealCaptureBenchmarkTest {
         // The four orientations are measured as well, because the broken run
         // rotated the page a quarter turn and the upright pass had been rejected
         // for finding 41 columns -- more columns than the form has.
-        val device = ArrayList<Measurement>()
+        //
+        // Degrees are carried explicitly, not parsed back out of the Persian
+        // label: "۱۸۰°" contains "۰°" as a substring, and the first version of
+        // this block did exactly that and held the 270-degree row to the
+        // upright padding (run 48829980087, one assertion, 0 rows vs 38).
+        val device = ArrayList<Pair<Int, Measurement>>()
         val devicePage = loadPgm("form-page-2130x3007.pgm")
         if (devicePage != null) {
             // One at a time, and built inside the loop: a 2130x3007 page is
             // 6.4 MB, and five of them held at once is a test heap question
             // that has nothing to do with what is being measured.
-            val variants = listOf<Pair<String, () -> Gray>>(
-                "صفحهٔ گزارش — ۰°" to { devicePage },
-                "صفحهٔ گزارش — ۰° با عرض ۱۷۰۰px" to { ImageOps.resizeToWidth(devicePage, 1700) },
-                "صفحهٔ گزارش — ۹۰°" to { ImageOps.rotateRightAngle(devicePage, 90) },
-                "صفحهٔ گزارش — ۱۸۰°" to { ImageOps.rotateRightAngle(devicePage, 180) },
-                "صفحهٔ گزارش — ۲۷۰°" to { ImageOps.rotateRightAngle(devicePage, 270) }
+            val variants = listOf<Triple<String, Int, () -> Gray>>(
+                Triple("صفحهٔ گزارش — ۰°", 0) { devicePage },
+                Triple("صفحهٔ گزارش — ۰° با عرض ۱۷۰۰px", 0) {
+                    ImageOps.resizeToWidth(devicePage, 1700)
+                },
+                Triple("صفحهٔ گزارش — ۹۰°", 90) { ImageOps.rotateRightAngle(devicePage, 90) },
+                Triple("صفحهٔ گزارش — ۱۸۰°", 180) { ImageOps.rotateRightAngle(devicePage, 180) },
+                Triple("صفحهٔ گزارش — ۲۷۰°", 270) { ImageOps.rotateRightAngle(devicePage, 270) }
             )
-            for ((label, make) in variants) {
+            for ((label, deg, make) in variants) {
                 val image = make()
                 val t0 = System.currentTimeMillis()
                 val m = measure(label, image, System.currentTimeMillis() - t0)
-                device.add(m)
+                device.add(deg to m)
                 table.append("| ").append(m.row()).append('\n')
             }
         }
@@ -426,7 +433,7 @@ class RealCaptureBenchmarkTest {
         // hold: the broken run read the same sheet at 32x15, 0 rules, scale
         // 0.356, so the detector *can* read this paper and the capture path is
         // what has to be fixed upstream.
-        val deviceUpright = device.filter { it.label.contains("۰°") }
+        val deviceUpright = device.filter { it.first == 0 }.map { it.second }
         assertTrue("the device page must be measured upright at least once", deviceUpright.size >= 1)
         for (m in deviceUpright) {
             assertEquals("${m.label}: this sheet is 38 rows", 38, m.rows)
@@ -443,8 +450,32 @@ class RealCaptureBenchmarkTest {
         // The same page a quarter turn away has no lattice at all.  This is the
         // property the 2026-12-10 gate relies on: a sideways guess is not a
         // table, and must not be able to win the orientation search.
-        for (m in device.filter { it.label.contains("۹۰°") || it.label.contains("۲۷۰°") }) {
+        for (m in device.filter { it.first == 90 || it.first == 270 }.map { it.second }) {
             assertEquals("${m.label}: a quarter turn away has no lattice", 0, m.rows)
+        }
+        // And the orientation score, computed from this fixture's own measured
+        // confidence and rule hits -- not from a constant: upright 38 rows /
+        // 1.00 / 12 rules = 1112, upside down 38 / 0.65 / 6 = 1071.  The
+        // upside-down number is the device log's `جهت 180°: امتیاز=۱۰۷۱`, which
+        // is how this page was identified as the sheet in that report.  The
+        // margin is 41 points: upright wins on a clean page, but only because
+        // the partial template match is less confident, not by construction --
+        // which is why the upright pass must not be *rejected* upstream (a null
+        // grid scores 0 and loses to 1071, exactly as the report's log shows).
+        val uprightNative = device.firstOrNull { it.first == 0 }?.second
+        val upsideDown = device.firstOrNull { it.first == 180 }?.second
+        if (uprightNative != null && upsideDown != null) {
+            val upScore = OrientationRules.score(
+                uprightNative.rows, uprightNative.confidence, uprightNative.ruleHits, 1f
+            )
+            val flipScore = OrientationRules.score(
+                upsideDown.rows, upsideDown.confidence, upsideDown.ruleHits, 1f
+            )
+            assertTrue(
+                "the upright candidate ($upScore) must beat the upside-down one ($flipScore) " +
+                    "on this sheet",
+                upScore > flipScore
+            )
         }
 
         // The capture: processed, and not worse than the old path.
