@@ -240,37 +240,41 @@ object ScanPipeline {
                 // that case -- the warp is given the form's known shape, and the
                 // probe below decides which of the two is the truth.
                 val prior = if (boxIsLandscape(quad)) formAspect(page.source) else null
+                // One probe on the page as it was measured; only a page that is
+                // *not* the form pays for the other three right angles.  This is
+                // the engine's own orientation search, done early enough that the
+                // page the reviewer sees is already the right way up.
                 val natural = Perspective.rectify(
                     source, quad, probeTarget, aspectOverride = prior
                 )
-                val naturalScore = natural?.let { probeScore(it) } ?: 0
-                val quarterTurn: Boolean
-                val turnedScore: Int
-                if (naturalScore >= TEMPLATE_MATCH_SCORE) {
-                    quarterTurn = false
-                    turnedScore = -1
-                } else {
-                    turnedScore = Perspective.rectify(
-                        source, quad, probeTarget, quarterTurn = true, aspectOverride = prior
-                    )?.let { probeScore(it) } ?: 0
-                    // Only a *template* match outranks the page as it was
-                    // measured, and a page that is already the form is never
-                    // turned by a plain row count: the form's 38 rows and a
-                    // sideways page's 12 column boundaries are both "rows" to
-                    // the detector.
-                    quarterTurn = turnedScore > naturalScore
+                var best = natural
+                var bestTurn = 0
+                var bestScore = natural?.let { probeScore(it) } ?: 0
+                var scores = "۰°=$bestScore"
+                if (bestScore < TEMPLATE_MATCH_SCORE) {
+                    for (deg in intArrayOf(90, 180, 270)) {
+                        val cand = Perspective.rectify(
+                            source, quad, probeTarget, quarterTurn = deg, aspectOverride = prior
+                        )
+                        val score = cand?.let { probeScore(it) } ?: 0
+                        scores += "، ${deg}°=$score"
+                        if (score > bestScore) {
+                            best = cand
+                            bestTurn = deg
+                            bestScore = score
+                        }
+                    }
                 }
                 AppLog.add(
-                    "اسکن: جهت با محتوا سنجیده شد — امتیاز طبیعی=$naturalScore، " +
-                        "یک‌چهارم‌دور=$turnedScore → " +
-                        (if (quarterTurn) "صفحه یک‌چهارم دور چرخیده" else "صفحه همان‌طور که هست")
+                    "اسکن: جهت با محتوا سنجیده شد — $scores → " +
+                        (if (bestTurn == 0) "صفحه همان‌طور که هست" else "صفحه ${bestTurn}° چرخیده")
                 )
-                if (quarterTurn) {
-                    Perspective.rectify(
-                        source, quad, warpTarget, quarterTurn = true, aspectOverride = prior
-                    )
+                if (bestTurn == 0) {
+                    best
                 } else {
-                    natural
+                    Perspective.rectify(
+                        source, quad, warpTarget, quarterTurn = bestTurn, aspectOverride = prior
+                    )
                 }
             } catch (t: Throwable) {
                 CrashLog.record("اصلاح پرسپکتیو صفحه شکست خورد", t)

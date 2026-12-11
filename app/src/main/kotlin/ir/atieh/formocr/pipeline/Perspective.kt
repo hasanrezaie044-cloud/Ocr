@@ -304,7 +304,7 @@ object Perspective {
         src: Gray,
         quad: DocumentDetector.Quad,
         targetLongEdge: Int = TARGET_LONG_EDGE,
-        quarterTurn: Boolean = false,
+        quarterTurn: Int = 0,
         aspectOverride: Double? = null
     ): Gray? {
         val wTop = hypot(quad.x[1] - quad.x[0], quad.y[1] - quad.y[0])
@@ -396,7 +396,8 @@ object Perspective {
         // Which way is upright is a question about the *content* (where the
         // rules run), so the caller decides -- `ScanPipeline` probes both and
         // `OcrEngine` already scores all four -- and this stage only executes.
-        val landscape = quarterTurn
+        val turn = ((quarterTurn % 360) + 360) % 360
+        val landscape = turn == 90 || turn == 270
         if (landscape) {
             val t = outW; outW = outH; outH = t
         }
@@ -419,21 +420,19 @@ object Perspective {
             mx1, my1,
             mx0, my1
         )
-        val srcPts = if (!landscape) {
-            doubleArrayOf(
-                quad.x[0].toDouble(), quad.y[0].toDouble(),
-                quad.x[1].toDouble(), quad.y[1].toDouble(),
-                quad.x[2].toDouble(), quad.y[2].toDouble(),
-                quad.x[3].toDouble(), quad.y[3].toDouble()
-            )
-        } else {
-            // TL<-TR, TR<-BR, BR<-BL, BL<-TL: a clockwise quarter turn.
-            doubleArrayOf(
-                quad.x[1].toDouble(), quad.y[1].toDouble(),
-                quad.x[2].toDouble(), quad.y[2].toDouble(),
-                quad.x[3].toDouble(), quad.y[3].toDouble(),
-                quad.x[0].toDouble(), quad.y[0].toDouble()
-            )
+        // Which corner becomes the page's origin: index i means corner i of the
+        // quad, so the page is the quad with its corners rotated by [turn].
+        val first = when (turn) {
+            90 -> 1
+            180 -> 2
+            270 -> 3
+            else -> 0
+        }
+        val srcPts = DoubleArray(8)
+        for (i in 0 until 4) {
+            val src = (i + first) % 4
+            srcPts[2 * i] = quad.x[src].toDouble()
+            srcPts[2 * i + 1] = quad.y[src].toDouble()
         }
 
         // solveHomography maps dst -> src, which is the direction a backward
