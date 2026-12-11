@@ -303,7 +303,8 @@ object Perspective {
     fun rectify(
         src: Gray,
         quad: DocumentDetector.Quad,
-        targetLongEdge: Int = TARGET_LONG_EDGE
+        targetLongEdge: Int = TARGET_LONG_EDGE,
+        quarterTurn: Boolean = false
     ): Gray? {
         val wTop = hypot(quad.x[1] - quad.x[0], quad.y[1] - quad.y[0])
         val wBot = hypot(quad.x[2] - quad.x[3], quad.y[2] - quad.y[3])
@@ -359,10 +360,21 @@ object Perspective {
         outW += 2 * margin
         outH += 2 * margin
 
-        // If the capture came in landscape, present it upright.  The detector
-        // reads rows as horizontal rules; a sideways page has its rules running
-        // vertically and every profile is meaningless.
-        val landscape = outW > outH
+        // A quarter turn is *requested*, never inferred from the box.
+        //
+        // The rule used to be "a landscape page box means the page was
+        // photographed sideways, so turn it upright".  That is false for a sheet
+        // seen at an angle, because the box measures projected sides and not the
+        // page: on `capture-cloth` a portrait A4 form measures 1206x1041 px --
+        // the rows are foreshortened 1.5x by the camera position -- so the rule
+        // fired on a perfectly upright form and handed the grid detector a page
+        // lying on its side.  Measured consequence: 14 "rows" that are really
+        // the 12 column boundaries, 0 dates, at every right angle.
+        //
+        // Which way is upright is a question about the *content* (where the
+        // rules run), so the caller decides -- `ScanPipeline` probes both and
+        // `OcrEngine` already scores all four -- and this stage only executes.
+        val landscape = quarterTurn
         if (landscape) {
             val t = outW; outW = outH; outH = t
         }

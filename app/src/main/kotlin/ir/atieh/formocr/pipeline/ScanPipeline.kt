@@ -72,6 +72,18 @@ object ScanPipeline {
      */
     private const val ENLARGE_MAX = 2.5
 
+    /**
+     * Rows at which a warp is accepted without comparing it to the alternative.
+     *
+     * The form has 38 rows and a sideways page reports its twelve column
+     * boundaries as rows, so anything in the twenties and up is the table as it
+     * should be and needs no second opinion.
+     */
+    private const val UNAMBIGUOUS_ROWS = 20
+
+    /** Long edge of the copy the orientation probe reads. */
+    private const val PROBE_LONG_EDGE = 900
+
     /** Below this a page is not worth enlarging; the capture simply is small. */
     const val MIN_LONG_EDGE = 1500
 
@@ -176,6 +188,17 @@ object ScanPipeline {
                     prefilter = false
                 }
             }
+            // Which way is upright is decided on the *content*, by measuring
+            // both warps with the cheap table probe and keeping the readable
+            // one.  `rectify` no longer guesses from the shape of the page box:
+            // on a foreshortened capture the box of an upright page is wider
+            // than tall, and the old "landscape means sideways" rule turned an
+            // upright form on its side (measured: 14 rows of column boundaries,
+            // 0 dates).
+            //
+            // The extra pass is only paid when the natural warp does not read
+            // as a form: a scan that works today scores first time and is never
+            // warped twice.
             val warped = try {
                 // No orientation is applied to the warp itself.  A page the
                 // locator only found after turning the frame (see
@@ -188,7 +211,19 @@ object ScanPipeline {
                 // scan by scoring all four with the template; the page it
                 // stores is its chosen one (`deskewed`), so the reviewer and
                 // the PDF still see the form upright.
-                Perspective.rectify(source, quad, warpTarget)
+                val natural = Perspective.rectify(source, quad, warpTarget)
+                val score = natural?.let { tableRows(it) } ?: 0
+                if (score >= UNAMBIGUOUS_ROWS) {
+                    natural
+                } else {
+                    val turned = Perspective.rectify(source, quad, warpTarget, quarterTurn = true)
+                    val turnedScore = turned?.let { tableRows(it) } ?: 0
+                    AppLog.add(
+                        "اسکن: جهت با محتوا سنجیده شد — طبیعی=$score ردیف، " +
+                            "یک‌چهارم‌دور=$turnedScore ردیف"
+                    )
+                    if (turned != null && turnedScore > score) turned else natural
+                }
             } catch (t: Throwable) {
                 CrashLog.record("اصلاح پرسپکتیو صفحه شکست خورد", t)
                 null
@@ -276,6 +311,25 @@ object ScanPipeline {
     private fun orientationOf(page: Gray): Int {
         val ratio = runCatching { OrientationRules.headerFooterInkRatio(page) }.getOrNull() ?: return 0
         return if (ratio < 0.60f) 180 else 0
+    }
+
+    /**
+     * How many table rows the cheap probe sees in [page], 0 when it sees none.
+     *
+     * The same first stage the live preview runs, on a downscaled copy: it
+     * answers "do the rules here run across, or down?" without the cost of a
+     * full grid fit.  Used only to choose between two warps of the same capture,
+     * so a consistent, cheap signal is all it has to be.
+     */
+    private fun tableRows(page: Gray): Int = try {
+        val small = if (max(page.w, page.h) > PROBE_LONG_EDGE) {
+            ImageOps.downscale(page, PROBE_LONG_EDGE)
+        } else {
+            page
+        }
+        FormGridDetector().hint(small)?.rows ?: 0
+    } catch (t: Throwable) {
+        0
     }
 
     /** Long edge of the quad, in source pixels. */
