@@ -435,6 +435,17 @@ candidate is now a log line with its own numbers
 (`چرخش 90° رد شد: امتیاز=… ولی قالب تطبیق نکرد (…)`), so the next report can
 tell "never tried" from "tried and refused".
 
+Evidence, run
+[48825911247](https://github.com/hasanrezaie44-cloud/Ocr/actions/runs/48825911247)
+on `5bb726d`: 5/5 jobs green, **572 tests, 0 failures**, APK 38 402 212 B (same
+bytes as the run before it), and **no row of `eval/SCANNER-BENCHMARK.md` moved**
+— اسکن ۱ 38/11/38/100 %, ۲ 19/11/19/100 %, ۳ 38/11/38/97 %, ۴ 32/5/32/100 %,
+the width variants 36/38, 30/38, 11/38, and the processing screenshot 34 rows /
+0 date cells. The only differences in `eval/corners.json` are `elapsedMs`, and
+the only differences in the benchmark are timings. That is the claim the gate is
+allowed to make: it changes which *orientation* a document may be read at, and
+every fixture whose orientation was already right keeps its numbers.
+
 Limits, stated: this is measured from one device log, not from an image of that
 page — the report carries sizes and messages, not the frame. The push that
 produced it also did not yet contain `شبکهٔ جدول: پیدا نشد`, so the absence of
