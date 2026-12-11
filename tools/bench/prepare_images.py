@@ -70,6 +70,21 @@ def main():
             continue
         save(path, 1700, os.path.join(OUT, f"scan{i}.pgm"))
 
+    # The two captures that «برگه پیدا نشد» was reported on.  The first is a
+    # 2992x2992 photograph of the form on a wooden floor; the second is the
+    # review screen's rendering of the 2400x1800 capture of the same form on a
+    # white sofa (the raw frame was never available, so the fixture is the
+    # rendering, with the status badge's strip cut off).
+    for name, width, dest in (
+        ("real-2992-table.jpg", 1100, "real_table.pgm"),
+        ("frame-sofa-825.png", 700, "real_sofa.pgm"),
+    ):
+        path = os.path.join(SAMPLES, name)
+        if not os.path.exists(path):
+            print(f"missing capture: {name}")
+            continue
+        save(path, width, os.path.join(OUT, dest))
+
     photo = find("۲۳۳۵۴۷")
     if not photo:
         candidates = [p for p in jpegs()

@@ -105,16 +105,61 @@ component, 10-point hull, DP landing on 5 points. A Suzuki–Abe contour pass
 would instead yield the table's border loop *and* the paper's edge loop as
 separate contours.
 
+### D. Measured: what actually finds a sheet on a sofa or a floor
+
+Stage 1 was implemented and measured before anything else (this section), and
+two of the candidate signals were **rejected on the evidence** rather than
+shipped:
+
+* **Hough lines.** Prototyped on the raw photo, the sofa frame and a reference
+  scan: the accumulator's top peaks are the picture frame behind the sheet (a
+  302-vote vertical line spanning the frame) and the rug. Because the rho
+  profile is dense, autocorrelation reports the *minimum* lag (6 px, score
+  0.99–1.00) on every image and every orientation, and the quads recovered from
+  the peak chains cover 1.7–6.4 % of the frame — a fragment of the table, never
+  the sheet.
+* **Connected components / contours.** Every printed rule touches the table's
+  border, so the whole grid is one component of 2 596 px whose hull needs ten
+  points; on the 2 992² photo the edge map's Otsu cut leaves 11 209 px in 963
+  components, the largest 2 596 px, and no enclosed hole at all (0 holes ≥ 5 %
+  of the frame).
+* **Rule-mask row/column profiles.** Autocorrelation over a row profile gives 4,
+  5, 20 and 26 px periods depending on the image — the profile is dominated by
+  the picture frame, not the form.
+
+What survives is **density of rule-shaped ink in 16 px blocks**: ink that is
+darker than its own wide neighbourhood, closed 9 px, opened along each axis at
+5 % of the frame, then counted per 16 px block and thresholded at 18 % of the
+busiest block. The largest connected block region is the table in every case:
+
+| image (700 px working width) | rule density h/v | dense bbox | area | frame-border median / share ≥ 210 | verdict |
+|---|---|---|---|---|---|
+| 2 992² photo, form on a wooden floor | .093/.045 | (112,144)–(640,592) | 48.3 % | 151 / 0.01 | crop |
+| 825×1090 capture, form on a white sofa | .140/.078 | (192,240)–(512,672) | 21.3 % | 236 / 0.72 | crop |
+| CamScanner scan of the form | .093/.024 | (16,16)–(672,912) | 85.3 % | 254 / 0.93 | **no crop** |
+| the reference scan this project ships | identical to the above | (16,16)–(672,912) | 85.3 % | 254 / 0.93 | **no crop** |
+
+The last two rows are why this stage must be paired with a veto rather than used
+alone: **a scan is itself a lattice inside a paper frame**, and cropping it to
+its table would be the «same image, different table structure» bug in a new
+disguise. The veto is the frame's own border band — outer 6 % of the short side
+— being paper (median ≥ 240 *and* ≥ 88 % of it above 210). The two populations
+are far apart (0.01, 0.72 against 0.93) and the sofa, white paper on white
+upholstery, lands on the correct side.
+
+This is stage 2b of the ladder (`PageLocator` → `LatticeLocator`), it runs only
+where the earlier stages returned nothing, and its corners come from four least
+squares fits to the outermost rules of each side, not from the block bounds.
+
 ## Implementation order (evidence first, smallest change that moves a number)
 
-1. **Contours + quad fit + ranking** (`DocumentDetector`): Canny with hysteresis,
-   border-following contours, four-point fit with greedy vertex removal, ranking
-   by side support. Acceptance: finds the page on the 2 992² photo, keeps
-   `ExtentFallbackTest`, `DocumentLineQuadTest`, `GalleryCameraParityTest` green,
-   and still returns *no* crop for the 2 134×3 000 reference scan.
-2. **Polarity-agnostic acceptance** (items 3 + 4): seam test, paper-like-outside
-   veto, lattice anchor. Acceptance: the sofa frame yields a quad covering the
-   sheet (not the frame), and the reference scan is still untouched.
+1. ~~Contours + quad fit + ranking~~ — **rejected by measurement** (§D): the
+   edge map has no region of 12 % of the frame on either photograph, and the
+   grid is a single component whose hull is not a quad.  The lattice route below
+   does the same job without a contour at all.
+2. **Polarity-agnostic acceptance** (items 3 + 4): paper-border veto **done**,
+   lattice anchor **done** (§D, `LatticeLocator`); seam test for the sofa's
+   *page* edge (the lattice there sits inside the sheet) is still open.
 3. **Aspect from the homography** (Zhang–He). Acceptance: a synthetic quad skewed
    by a known perspective rectifies to the source aspect within 2 %.
 4. Only then: threshold window vs. stroke width, and any OCR work.

@@ -3,6 +3,7 @@ package ir.atieh.formocr.pipeline
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Finds the sheet in a camera frame, with a fallback ladder that is honest
@@ -41,6 +42,16 @@ object PageLocator {
         HINT("از پیش‌نمایش دوربین"),
         OUTLINE("از لبهٔ برگه"),
         EXTENT("از ناحیهٔ روشن برگه"),
+
+        /**
+         * Found by the form's own printed lattice ([LatticeLocator]).
+         *
+         * Ranked below the outline paths because a lattice is a *proxy* for the
+         * sheet: it is the table's printed border, which sits inside the paper
+         * by a margin that varies with the printer.  It is ranked above nothing,
+         * which is what both real photographs otherwise produce.
+         */
+        LATTICE("از شبکهٔ جدول فرم"),
         NONE("برگه پیدا نشد")
     }
 
@@ -65,11 +76,18 @@ object PageLocator {
      *   The fallback is still allowed to *refuse* (it does when the bright blob
      *   is the whole frame, fills less than 45 % of its own box, or has no
      *   brightness step), so a flat scan is still not cropped to itself.
+     * @param allowLattice whether the [LatticeLocator] stage may run.  It is the
+     *   expensive one (a 700 px pass with two morphological openings and a
+     *   block-density map), and it is the only stage that can produce a crop
+     *   from either of the two real photographs this project has — so the
+     *   capture and gallery paths leave it on and only a per-frame caller would
+     *   switch it off.
      */
     fun locate(
         gray: Gray,
         hint: DocumentDetector.Quad? = null,
-        allowExtent: Boolean = true
+        allowExtent: Boolean = true,
+        allowLattice: Boolean = true
     ): Page {
         // ---- 1. preview hint -------------------------------------------
         if (hint != null && isPlausible(gray, hint)) {
@@ -95,16 +113,38 @@ object PageLocator {
                     "(${"%.1f".format(CornerRefiner.maxDisplacement(quad, out))}px)"
             )
         }
-        if (!allowExtent) return Page(null, Source.NONE, result.reason)
 
         // ---- 3. the paper's extent ---------------------------------------
-        val extent = extentQuad(gray)
+        val extent = if (allowExtent) extentQuad(gray) else null
         if (extent != null) {
             return Page(
                 extent.quad, Source.EXTENT,
                 "برگه: ناحیهٔ روشن (${result.reason})" +
                     (if (extent.clipped) " — لبهٔ برگه از کادر بیرون زده" else "")
             )
+        }
+
+        // ---- 4. the form's lattice ----------------------------------------
+        //
+        // The last resort, and the only one left on the two real photographs
+        // this project has: a white sheet on a white sofa (brightness step
+        // +0.027, across the sheet's own outline) and a sheet on a wooden floor
+        // whose edge map has no region of 12 % of the frame.  Both do have the
+        // form's printed lattice, so both can still be cropped.  It runs after
+        // the extent path on purpose: the extent path is a measured brightness
+        // crop with its own guards, and this one only ever *adds* a result where
+        // there was none.
+        if (allowLattice) {
+            val lattice = runCatching { LatticeLocator.locate(gray) }.getOrNull()
+            if (lattice != null) {
+                return Page(
+                    lattice.quad, Source.LATTICE,
+                    "برگه: شبکهٔ جدول (${lattice.rules} پیکسل خط، " +
+                        "روشنایی کادر ${lattice.borderMedian.roundToInt()}) — " +
+                        "کاغذ پیدا نشد، جدول لنگر شد" +
+                        (if (lattice.clipped) " — لبهٔ برگه از کادر بیرون زده" else "")
+                )
+            }
         }
         return Page(null, Source.NONE, result.reason)
     }
@@ -226,5 +266,5 @@ object PageLocator {
 
     /** Was a quad produced by a path that can carry corner geometry? */
     fun carriesCorners(source: Source): Boolean =
-        source == Source.HINT || source == Source.OUTLINE
+        source == Source.HINT || source == Source.OUTLINE || source == Source.LATTICE
 }
