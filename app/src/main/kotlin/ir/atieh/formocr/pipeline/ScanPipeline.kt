@@ -83,16 +83,6 @@ object ScanPipeline {
      */
     private const val PROBE_WARP = 500
 
-    /**
-     * Row counts that count as "the table" when the orientation is chosen.
-     *
-     * The form has 38-42 rows depending on the month; a sideways page reports
-     * about twelve.  The band has to separate those two cases only -- it does
-     * not accept a grid, and a capture that lands outside it in both
-     * orientations is left as it was.
-     */
-    private val PROBE_PLAUSIBLE = 20..60
-
     /** Rows the form prints, for the pixels-per-row estimate. */
     private const val FORM_ROWS = 39.0
 
@@ -246,28 +236,22 @@ object ScanPipeline {
                 // Both warps also carry the form's *known* shape, because the
                 // corners cannot: see [formAspect].
                 val probeTarget = min(warpTarget, PROBE_WARP)
-                val prior = formAspect(page.source)
-                val naturalSmall = Perspective.rectify(
-                    source, quad, probeTarget, aspectOverride = prior
-                )
-                val naturalRows = naturalSmall?.let { probeRows(it) } ?: 0
-                val turnedSmall = Perspective.rectify(
-                    source, quad, probeTarget, quarterTurn = true, aspectOverride = prior
-                )
-                val turnedRows = turnedSmall?.let { probeRows(it) } ?: 0
-                val quarterTurn = turnedRows in PROBE_PLAUSIBLE && naturalRows !in PROBE_PLAUSIBLE
+                val naturalScore = Perspective.rectify(source, quad, probeTarget)
+                    ?.let { probeScore(it) } ?: 0
+                val turnedScore = Perspective.rectify(source, quad, probeTarget, quarterTurn = true)
+                    ?.let { probeScore(it) } ?: 0
+                // Only a *template* match outranks the page as it was measured,
+                // and a page that is already the form can never be turned by a
+                // plain row count: the form's 38 rows and a sideways page's 12
+                // column boundaries are both "rows" to the detector.
+                val quarterTurn = turnedScore >= TEMPLATE_MATCH_SCORE &&
+                    naturalScore < TEMPLATE_MATCH_SCORE
                 AppLog.add(
-                    "اسکن: جهت با محتوا سنجیده شد — ردیف طبیعی=$naturalRows، " +
-                        "یک‌چهارم‌دور=$turnedRows → " +
+                    "اسکن: جهت با محتوا سنجیده شد — امتیاز طبیعی=$naturalScore، " +
+                        "یک‌چهارم‌دور=$turnedScore → " +
                         (if (quarterTurn) "صفحه یک‌چهارم دور چرخیده" else "صفحه همان‌طور که هست")
                 )
-                Perspective.rectify(
-                    source,
-                    quad,
-                    warpTarget,
-                    quarterTurn = quarterTurn,
-                    aspectOverride = prior
-                )
+                Perspective.rectify(source, quad, warpTarget, quarterTurn = quarterTurn)
             } catch (t: Throwable) {
                 CrashLog.record("اصلاح پرسپکتیو صفحه شکست خورد", t)
                 null
@@ -372,35 +356,33 @@ object ScanPipeline {
     }
 
     /**
-     * The shape this form's printed matter has, which the corners cannot give.
+     * How much a throwaway warp looks like *this form*, as one number.
      *
-     * A quad fixes the page's *position* in the photograph but not its aspect --
-     * the homography has exactly that one degree of freedom left -- so a capture
-     * from a low angle is warped into whatever shape the camera happened to see.
-     * This app knows better: the paper is A4, and the table is
-     * [FormTemplate.WIDTH_PER_PITCH] pitches wide and one pitch per printed row.
+     * The scale matters more than the count.  A sideways page yields about
+     * twelve "rows" made of its column boundaries and an upright one yields
+     * thirty-eight, but a squashed capture yields thirty-eight rows of a
+     * sixteen-column lattice -- and only the template can tell that second case
+     * from the form.  So a template fit scores [TEMPLATE_MATCH_SCORE] and
+     * anything else scores its row count, which cannot reach that bar.
      *
-     * @param source what the locator anchored on: a table box gets the table's
-     *   shape, a page outline gets A4.
+     * Measured: on the report's carpet capture the two warps scored 38 and
+     * 1039 -- the same capture, one of them the form's eleven columns and 38
+     * dates, the other a generic lattice and no dates at all.
      */
-    private fun formAspect(source: PageLocator.Source): Double =
-        if (source == PageLocator.Source.LATTICE) {
-            FormTemplate.WIDTH_PER_PITCH / FORM_ROWS
-        } else {
-            Perspective.A4_RATIO
+    private fun probeScore(page: Gray): Int = try {
+        val grid = FormGridDetector().detect(page)
+        when {
+            grid == null -> 0
+            grid.templateMatched && grid.columns.size >= 8 ->
+                TEMPLATE_MATCH_SCORE + grid.rows.coerceAtMost(200)
+            else -> grid.rows.coerceAtMost(200)
         }
-
-    /**
-     * Rows the grid finds in a throwaway warp, 0 when it finds no grid at all.
-     *
-     * Used only to compare a capture with itself turned a quarter, so a wrong
-     * number is harmless as long as it is *consistent*.
-     */
-    private fun probeRows(page: Gray): Int = try {
-        FormGridDetector().detect(page)?.rows ?: 0
     } catch (t: Throwable) {
         0
     }
+
+    /** Score floor for a warp whose columns came from the printed template. */
+    private const val TEMPLATE_MATCH_SCORE = 1000
 
     /** Long edge of the quad, in source pixels. */
     private fun availableLongEdge(q: DocumentDetector.Quad): Double {
