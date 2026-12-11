@@ -1,0 +1,124 @@
+# Scanner audit: professional document-capture techniques vs. this project
+
+Measured on 2026-12-11 against commit `26da69d` (1.12.0 / versionCode 18), using
+the three real images in the task: the FormCamScanner reference scan
+(2134×3000), a real camera photograph of the same form (2992×2992) and the
+`برگه پیدا نشد` capture (2400×1800 sensor frame, available only as the 825×1090
+render the review screen showed).
+
+This document exists because the mission's first requirement is research and
+diagnosis before code. Everything below is either a measurement taken with
+`tools/bench/diagnose_detection.py` or a statement about a named source file.
+
+## What is publicly documented, and what is not
+
+CamScanner's own algorithms are not published. What *is* documented is the
+standard family of techniques that every scanner of this class uses, plus one
+commercial team describing its pipeline in detail:
+
+* **Readdle (Scanner Pro), “Inside ScannerPro: the tech behind perfect scans”** —
+  custom edge detector, Hough transform for straight lines, quadrilaterals
+  assembled from line intersections and **scored by the edge-detector's
+  probabilities**, then a DNN segmentation stage, then keypoint detection for
+  live preview, and a two-stage capture (cheap live detector, heavy refiner on
+  the still). It also states the classical pipeline's failure mode in the
+  authors' own words: “low-contrast backgrounds, or complex cases (e.g., a white
+  document on a white table) could trip up the edge map”. That is exactly the
+  scene this project fails on.
+* **`hassankhanorakzai/camscanner`** (open implementation, OpenCV.js) — documents
+  the same structure: colour-aware Canny (gray + R/G/B channels), brightness and
+  saturation segmentation, max-area four-corner shape on the convex hull,
+  candidates **scored by how much of each side lies on a real edge, not by
+  area**, and the output aspect ratio estimated from the projected corners using
+  **Zhang & He (2007)** rather than from side lengths.
+* **Sauvola & Pietikäinen, “Adaptive Document Image Binarization”, Pattern
+  Recognition 33(2):225–236, 2000** — the local mean/variance threshold
+  `T = m·(1 + k·(s/R − 1))` that suppresses the blank-region noise Niblack
+  produces. Tesseract 5 ships Sauvola and Adaptive Otsu as selectable
+  thresholding methods precisely because its internal global Otsu is documented
+  as “suboptimal if the page background is of uneven darkness”.
+* **Suzuki & Abe (1985)** — border-following contour extraction, the definition
+  of “a contour” that OpenCV's `findContours` implements; OpenCV's
+  `approxPolyDP` + `convexHull` + `warpPerspective` is the reference shape of
+  every open document-scanner recipe.
+
+Nothing here claims knowledge of CamScanner's internals. The claim is narrower
+and testable: the techniques above are the ones that make the difference between
+`برگه پیدا نشد` and a crop, and this project implements some of them partially.
+
+## Research comparison
+
+| # | Area | Professional technique | Existing Atieh implementation | Measured weakness | Proposed offline solution |
+|---|------|------------------------|-------------------------------|-------------------|---------------------------|
+| 1 | Document boundary detection | Canny with hysteresis (adaptive thresholds from the gradient histogram) → closed contours | `DocumentDetector.edgeMask`: Sobel magnitude, threshold `max(otsu(mag), 0.12·peak)`, then `close(9)`+`open(3)` | On the 2992² photo the cut lands at **88** (otsu) giving an **11 %** mask; **no connected region ≥ 12 %** of the frame survives, so stage 2 never produces a candidate. On the sofa frame the same stage yields **21.8 %** mask and `close(9)` welds sheet to furniture | Canny with hysteresis; **border-following contours** (Suzuki–Abe) instead of component outlines, so each enclosed loop is its own contour and the printed grid stops polluting the page's hull |
+| 2 | Four-corner detection / contour validation | `approxPolyDP` on each contour, convexity + area + right-angle checks, **candidates ranked by edge support, not area** | `quadsOf` + `approximateQuad` (Douglas–Peucker sweep), `edgeSupport` ≥ 0.55, MIN_QUAD_AREA 0.70, MIN_FILL 0.75 | Measured on the 2992² photo: the whole printed grid is **one** edge component (2 596 px); its convex hull needs **10** points and DP lands on **5**, so no quad exists even though the page's outline is in the same image | Contour-based candidates + greedy vertex removal to four (drop the corner with the smallest area loss) + ranking by side support |
+| 3 | White-on-white / low-contrast capture | Documented as the classical pipeline's hard case; commercial fix is a segmentation/keypoint DNN | Brightness-step veto only: `hasBrightnessStep` requires **step ≥ +0.22** | Sofa frame: **+0.027**. 2992² photo, across the printed frame: **−0.100** (the table is inkier than the paper margin). Both rejected; every brightness-based path is blind | Keep the positive-step rule as the *primary* discriminator (it is what protects gallery scans), add (a) a **polarity-agnostic seam** test — a thin dark *or* bright transition within ~1 % of the side — and (b) a **paper-like-outside** veto: if the area outside the quad is bright *and* flat, the quad is printing inside a page, not a sheet |
+| 4 | Fallback when one method fails | Always-available fallback + confidence score; never a dead end | `PageLocator`: hint → outline → extent; `Source.NONE` on failure, then the pipeline processes the whole frame | On the sofa frame all three paths fail and the whole frame (sofa, rug, picture frame) goes to the grid detector | Lattice anchor: if no quad passes, and ≥ 6 regularly spaced horizontal rules exist, crop to the lattice + 2 % margin. A form always has a lattice; a sofa never does |
+| 5 | Perspective correction | Homography from four points, output size from the **true aspect ratio (Zhang & He 2007)** | `Perspective.rectify`: homography, but the target size comes from **mean side lengths** + 1 % margin | Tilted pages get a slightly wrong aspect (the naive estimate is exactly the one the referenced implementation keeps only as a fallback) → digits subtly squashed; harmless for straight-down shots, not for the 2992² photo | Zhang–He aspect from the homography; keep the existing margin logic |
+| 6 | A4 normalisation without stretching | Rectify to the document's own ratio; A4 is a *consequence* of a correct aspect, never a forced target | Same policy (documented in `Perspective.rectify`), which is correct | None observed — this project already refuses to force A4. Recorded here so it is not “improved” into a stretch later | Keep. Add a test pinning it |
+| 7 | Shadow removal / illumination | Background division: estimate the paper surface with a large blur, divide, renormalise; then threshold | `Perspective.flattenLighting` + `Enhancer.magicColor` / `documentColor` (curve + background whitening, luma/chroma preserved) | Not measured as a failure: the reference scan's flattening is already close to the competitor's output | Keep. Measure before touching |
+| 8 | Binarisation | Sauvola (2000) or adaptive-mean with C, window tied to stroke width | `ImageOps.adaptiveInk(gray, window = 41, k = 0.50)` — a Sauvola-style rule, already used by the grid detector, orientation rules and OCR prep | Not a failure; window 41 is fixed and not tied to stroke width, which matters for small cells | Keep the algorithm; expose the window as a function of the measured stroke width |
+| 9 | Thin-line preservation | Morphological line extraction **per orientation** (erode with a 1×k element for horizontal rules, k×1 for vertical), separately, then re-union | `FormGridDetector` uses projection profiles over `adaptiveInk`; no orientation-specific extraction | Projection profiles work on a rectified page but cannot find a lattice in a scene (walls, rugs and furniture produce their own peaks) | Orientation-specific line masks (thin, gap-tolerant) for the lattice-anchor path of item 4 |
+| 10 | Table structure / cell boundaries | Binarise → separate H and V rules → recover broken rules → intersections → cells; merged cells detected as missing internal rules | `FormGridDetector` + `TableGeometry` (single shared geometry) + merged-cell handling, header-band convention | Verified fixed in 1.12.0 for row numbering (`CellExtractor` header rows) and covered by `ReferenceFormTest` / `MergedCellExtractionTest` | Keep. Any change here must keep both test classes green |
+| 11 | Cell-level OCR | Crop each cell, upscale to a fixed stroke height, run recognition per field type, validate with field rules | `CellPreparer` + `CellReaders` + `DateConsensus`/`DateSkeleton` + `OcrPrep` candidate selection | Out of scope for this document; the mission's priority is geometry | Keep engines; evaluate per field only after geometry is stable |
+| 12 | Quality assessment | Blur (Laplacian variance), glare, shadow, coverage checks before capture | `Enhancer.detectBlur`, `ScanQuality`, `LiveDocumentGuard`, `CaptureBudget` | Not measured as failing | Keep |
+
+## The three failure modes, traced to code
+
+### A. `برگه پیدا نشد` on a white sheet on a light background
+
+`ScanPipeline` line ~218 adds the note when `PageLocator.locate` returns
+`Source.NONE`. The measurements say *why* none of the three paths in
+`PageLocator` can succeed on that frame:
+
+| path | code | measured on the sofa frame |
+|---|---|---|
+| hint | `isPlausible` needs `step ≥ 0.06` | no hint: the live analyser had already reported “no valid quad” for 8 consecutive frames |
+| outline | `DocumentDetector` stages 1/2 | bright class = **81.7 %** of the frame in one region 98 % of the frame wide → stage 1 empty; gradient mask 21.8 % → `close(9)` welds sheet to sofa → no 4-corner contour |
+| extent | `extentQuad` takes the **largest** bright component | the largest component *is* the background; the page is not a separate component (they are all > Otsu 191) |
+
+The brightness step across the sheet's true outline is **+0.027** against the
+required **+0.22** — so even a perfect quad from another path would have been
+vetoed.
+
+### B. The printed frame wins over the paper edge
+
+On the 2992² photograph the strongest closed rectangle — the one every
+area-ranked candidate finds first — is the form's own printed border (35.9 % of
+the frame), not the paper edge surrounding it. Its brightness step is
+**−0.100**, which the code correctly rejects — but then nothing else is tried
+that could find the *paper*. Two consequences worth stating plainly:
+
+* the stage that is supposed to find the paper (`paperExtent`) picks the largest
+  bright blob, and here the blob is the whole frame;
+* `lineQuad` fits the four **outermost** gradient pixels per scanline, so on any
+  scene with furniture (the picture frame behind the sheet, the table edge) the
+  four lines belong to the furniture.
+
+### C. An edge map that is one component
+
+`Components.labelled` gives *connected components*, not contours. In a
+photograph of a **table**, every printed rule touches the border, so the entire
+grid is a single component and its outline is the outer border of the table —
+with any stray edge (shadow, crease) included in the hull. Measured: 2 596 px
+component, 10-point hull, DP landing on 5 points. A Suzuki–Abe contour pass
+would instead yield the table's border loop *and* the paper's edge loop as
+separate contours.
+
+## Implementation order (evidence first, smallest change that moves a number)
+
+1. **Contours + quad fit + ranking** (`DocumentDetector`): Canny with hysteresis,
+   border-following contours, four-point fit with greedy vertex removal, ranking
+   by side support. Acceptance: finds the page on the 2 992² photo, keeps
+   `ExtentFallbackTest`, `DocumentLineQuadTest`, `GalleryCameraParityTest` green,
+   and still returns *no* crop for the 2 134×3 000 reference scan.
+2. **Polarity-agnostic acceptance** (items 3 + 4): seam test, paper-like-outside
+   veto, lattice anchor. Acceptance: the sofa frame yields a quad covering the
+   sheet (not the frame), and the reference scan is still untouched.
+3. **Aspect from the homography** (Zhang–He). Acceptance: a synthetic quad skewed
+   by a known perspective rectifies to the source aspect within 2 %.
+4. Only then: threshold window vs. stroke width, and any OCR work.
+
+Each step ships as its own commit with its own test, and the release APK is
+built from a green run of the existing workflow. No cloud, no new dependency,
+no engine replacement, and no forced A4.
