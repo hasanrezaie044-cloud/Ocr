@@ -541,10 +541,21 @@ The fix is a retry, not a redesign: `PageLocator.locate` runs the ladder on the
 frame as given, and only if that returns nothing, on the same frame turned 90°
 and 270°. The quad is mapped back into the caller's coordinates
 (`unRotateQuad`, the exact inverse of `ImageOps.rotateRightAngle`'s transposes)
-and `Page.turn` says which rotation made the page findable — which is also the
-rotation `ScanPipeline` applies to the rectified page, so the page the reviewer
-sees is upright. The cost is two extra ladder runs, paid only by a frame that
-already failed, and zero on every capture that works today.
+and `Page.turn` records which rotation made the page findable. The cost is two
+extra ladder runs, paid only by a frame that already failed, and zero on every
+capture that works today.
+
+The rotation that *made the page findable* is not the rotation that leaves the
+crop upright — the first attempt that succeeds wins, and 90° often succeeds
+because the finders are 180-invariant. Measured: turning the rectified page by
+`page.turn` gave a 1924x1397 page, the form on its side (run 48842636341). So
+the pipeline applies no rotation at all; which right angle is upright is a
+question about the page's content, and `OcrEngine` already answers it for every
+scan by scoring all four with the template (§H: 38x11 at 0°, 8 columns and 0
+dates at 180°). The page it stores is its chosen one, so the reviewer and the
+PDF see the form upright either way — and the locator's own result is asserted
+where it belongs, in the corner bench: `cloth-rot90` is now a `table` row,
+**LATTICE, `turn=90`, table coverage 0.949**.
 
 Limits, stated: this makes the *capture* work when the form is lying sideways.
 It does not teach the live preview (`SEARCHING_DOCUMENT`, `DocumentAnalyzer`) to

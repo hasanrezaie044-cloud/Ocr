@@ -177,13 +177,18 @@ object ScanPipeline {
                 }
             }
             val warped = try {
-                // A page the locator only found after turning the frame by a
-                // right angle comes out of the warp still turned; this is the
-                // rotation that makes it upright, and it is exact (a
-                // transposition, no interpolation).
-                Perspective.rectify(source, quad, warpTarget)?.let { w ->
-                    if (page.turn == 0) w else ImageOps.rotateRightAngle(w, page.turn)
-                }
+                // No orientation is applied to the warp itself.  A page the
+                // locator only found after turning the frame (see
+                // `Page.turn`) is cropped in the frame's coordinates, and the
+                // rotation that leaves the crop upright is *not* the rotation
+                // that made it findable: measured on `cloth-rot90`, turning by
+                // `page.turn` produced a 1924x1397 page -- the form on its
+                // side.  Which right angle is upright is a question about the
+                // page's content, and `OcrEngine` already answers it for every
+                // scan by scoring all four with the template; the page it
+                // stores is its chosen one (`deskewed`), so the reviewer and
+                // the PDF still see the form upright.
+                Perspective.rectify(source, quad, warpTarget)
             } catch (t: Throwable) {
                 CrashLog.record("اصلاح پرسپکتیو صفحه شکست خورد", t)
                 null

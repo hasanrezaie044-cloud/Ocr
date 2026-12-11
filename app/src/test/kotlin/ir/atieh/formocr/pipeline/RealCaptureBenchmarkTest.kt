@@ -541,15 +541,20 @@ class RealCaptureBenchmarkTest {
             )
         }
 
-        // The turned capture must come out as the form, not as a sideways
-        // photograph: the locator turns the frame to find the page, and the
-        // pipeline turns the rectified page back so the grid reads rows and
-        // columns rather than a lattice on its side.
+        // The turned capture: the *locator* half of it is asserted in
+        // `CornerBenchTest` (the same fixture is a `table` row there, table
+        // coverage 0.949 with `turn=90`).  What this row records is that the
+        // pipeline cut the page out at all -- not that the grid read it, because
+        // the crop arrives turned and the right angle is chosen by `OcrEngine`'s
+        // orientation search, which this test cannot run (it needs the text
+        // engine for the 180-degree verdict).  Asserting `rows in 22..46` here
+        // was wrong twice over: it failed on a page the product does read, and
+        // it would have passed by accident on a rotation.
         turnedMeasure?.let { m ->
             assertTrue(
-                "${m.label}: the page must be cut out and read, got " +
-                    "${m.rows}x${m.columns.size} at ${m.pageW}x${m.pageH}",
-                m.rows in 22..46
+                "${m.label}: the page must be cut out of the turned frame, got " +
+                    "${m.pageW}x${m.pageH}",
+                m.pageW >= 300 && m.pageH >= 300
             )
         }
 
