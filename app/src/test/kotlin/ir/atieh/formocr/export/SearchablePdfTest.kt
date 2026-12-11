@@ -36,7 +36,7 @@ class SearchablePdfTest {
     @Test
     fun `a cell hanging off the page is clamped, not dropped`() {
         val pdf = write(listOf(SearchablePdf.Run("۱۲", -40, 1390, 200, 1600)), w = 1000, h = 1414)!!
-        assertEquals(listOf("۱۲"), extract(pdf), "still one run, clamped into the page")
+        assertEquals("still the one run, clamped into the page", listOf("۱۲"), extract(pdf))
         // The text matrix must land on the page: a negative or out-of-page
         // baseline is exactly the "cell exists but cannot be selected" bug.
         val tm = Regex("1 0 0 1 (-?[0-9.]+) (-?[0-9.]+) Tm").findAll(contentStream(pdf)).toList()
