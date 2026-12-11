@@ -31,17 +31,24 @@ class TableGeometryTest {
     private fun geometry(
         rows: FloatArray = floatArrayOf(100f, 160f, 220f, 280f),
         cols: FloatArray = floatArrayOf(80f, 300f, 520f),
-        cells: List<GeometryCell> = emptyList()
-    ): TableGeometry = TableGeometry(
-        pageWidth = 600,
-        pageHeight = 900,
-        rowLines = rows,
-        colLines = cols,
-        cells = cells,
-        confidence = 0.9f,
-        confirmed = true,
-        origin = "layout-editor"
-    )
+        cells: List<GeometryCell>? = null
+    ): TableGeometry {
+        // A lattice with no explicit cells means one cell per slot, which is what
+        // fromGrid produces for a table without merges.
+        val list = cells ?: ArrayList<GeometryCell>().apply {
+            for (r in 0 until rows.size - 1) for (c in 0 until cols.size - 1) add(GeometryCell(r, c))
+        }
+        return TableGeometry(
+            pageWidth = 600,
+            pageHeight = 900,
+            rowLines = rows,
+            colLines = cols,
+            cells = list,
+            confidence = 0.9f,
+            confirmed = true,
+            origin = "layout-editor"
+        )
+    }
 
     private fun page(): Gray = Gray.of(600, 900, 245)
 
