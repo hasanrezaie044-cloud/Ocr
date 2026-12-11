@@ -50,6 +50,31 @@ def find(needle, exclude=()):
     return max(hits, key=os.path.getsize) if hits else None
 
 
+# Levels subtracted from `capture-cloth-2400x1800.jpg` for `cloth-dark.pgm`.
+# The failing captures measured a mean of 102 and 47 % of pixels below 100; the
+# untouched fixture measures 139.9 and 31.3 %, and subtracting 38 gives 102.1
+# and 46.5 % with the standard deviation unchanged (51.6 against the device's
+# 50), so the only thing this fixture changes is brightness.
+DARK_SHIFT = 38
+
+
+def rotated_quad(points, src_h):
+    """The quad of a label, expressed in a 90°-clockwise-rotated frame."""
+    moved = [[float(x), float(y)] for x, y in points]
+    turn = [[round(src_h - 1 - y, 1), round(x, 1)] for x, y in moved]
+    # source TL -> new TR, TR -> BR, BR -> BL, BL -> TL
+    return [turn[3], turn[0], turn[1], turn[2]]
+
+
+def save_gray(img, width, dest):
+    """Write an already-decoded `L` image, optionally resized, as PGM."""
+    if width and img.width > width:
+        img = img.resize((width, round(img.height * width / img.width)), Image.LANCZOS)
+    img.save(dest)
+    print(f"{os.path.basename(dest)}: {img.width}x{img.height}")
+    return img.width, img.height, 1.0
+
+
 def save(path_src, width, dest, slug=None):
     img = Image.open(path_src)
     if width and img.width > width:
@@ -173,6 +198,49 @@ def main():
             "expect": "table",
             "paper": [[round(x * k, 1), round(y * k, 1)] for x, y in labels["paper"]],
             "table": [[round(x * k, 1), round(y * k, 1)] for x, y in labels["table"]],
+        })
+
+    # ---- the same capture, degraded the way the device measured it --------
+    #
+    # Two derived fixtures, both from `capture-cloth-2400x1800.jpg`, which the
+    # locator does find (LATTICE, table coverage 0.999).  Each changes exactly
+    # one thing that the 2026-12-10/11 device reports measured, so the question
+    # "is this what breaks the ladder?" has an answer instead of a theory:
+    #
+    #   * `cloth-dark` — the frame dimmed by 38 levels.  The failing captures
+    #     measured `روشنایی=۱۰۲ انحراف=۵۰ تیره=۴۷٫۳٪`; this fixture measures
+    #     102.1 / 51.6 / 46.5 %, i.e. the same picture at the brightness the
+    #     phone actually recorded.  Composition, geometry and labels unchanged.
+    #   * `cloth-rot90` — the frame a quarter turn clockwise.  The still the
+    #     pipeline received was rotated 90° (`عکس: … چرخش=90° پردازش=1950x2600`)
+    #     while the page the app stored is landscape; if the lattice rung only
+    #     looks for horizontal rules, that difference alone decides the report.
+    #
+    # Neither is asserted: `expect: "measure"` records the numbers and claims
+    # nothing until the measurement says which of the two matters.
+    cloth = os.path.join(SAMPLES, "capture-cloth-2400x1800.jpg")
+    if os.path.exists(cloth):
+        src = Image.open(cloth).convert("L")
+        dim = src.point(lambda v: max(0, min(255, v - DARK_SHIFT)))
+        w, h, _ = save_gray(dim, 0, os.path.join(OUT, "cloth-dark.pgm"))
+        fixtures.append({
+            "file": "cloth-dark.pgm", "w": w, "h": h,
+            "source": "capture-cloth-2400x1800.jpg - %d levels" % DARK_SHIFT,
+            "expect": "measure",
+            "paper": [[round(x, 1), round(y, 1)] for x, y in TABLE_LABELS["capture-cloth-2400x1800.jpg"]["paper"]],
+            "table": [[round(x, 1), round(y, 1)] for x, y in TABLE_LABELS["capture-cloth-2400x1800.jpg"]["table"]],
+        })
+        rot = src.transpose(Image.ROTATE_270)   # 90° clockwise, exact
+        w2, h2, _ = save_gray(rot, 0, os.path.join(OUT, "cloth-rot90.pgm"))
+        fixtures.append({
+            "file": "cloth-rot90.pgm", "w": w2, "h": h2,
+            "source": "capture-cloth-2400x1800.jpg rotated 90° cw",
+            "expect": "measure",
+            # a point (x, y) of the source lands at (h - 1 - y, x) of the
+            # rotated frame, so the source's TL becomes the new TR, and the
+            # quad's TL becomes the source's BL.
+            "paper": rotated_quad(TABLE_LABELS["capture-cloth-2400x1800.jpg"]["paper"], src.height),
+            "table": rotated_quad(TABLE_LABELS["capture-cloth-2400x1800.jpg"]["table"], src.height),
         })
 
     # Pages contributed from the device side, at native size: resizing would
