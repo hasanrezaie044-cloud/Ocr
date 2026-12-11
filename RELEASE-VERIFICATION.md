@@ -1,6 +1,6 @@
 # Release APK verification
 
-Run 48748576788 on `arena/759ac913-ocr`, commit 60d49f1a59d3116c4972d30745dad003cfce7ffb.
+Run 48756181464 on `arena/759ac913-ocr`, commit b0e320ed88f2659d880cad1ffab9d7bd488dfdf1.
 
 | property | value |
 |---|---|
@@ -9,8 +9,8 @@ Run 48748576788 on `arena/759ac913-ocr`, commit 60d49f1a59d3116c4972d30745dad003
 | versionName | 1.12.0 |
 | signing | bundled-key (certificate SHA-256 `e0dd58a602137c1ea42f93eb9c5df4a2047655ce303d4454adbd1b31a83344a0`) |
 | in-place update | signer is the committed key, so this APK installs over the previous build without uninstalling |
-| APK size | 38385828 bytes |
-| unit tests | 534 tests, 0 failures, 0 errors |
+| APK size | 38402212 bytes |
+| unit tests | 546 tests, 0 failures, 0 errors |
 | INTERNET permission | absent (asserted) |
 | ABIs | arm64-v8a only (asserted) |
 | OCR assets | digits_crnn.onnx, fas.traineddata, libtesseract/libleptonica/libonnxruntime (asserted) |
