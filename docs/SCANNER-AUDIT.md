@@ -228,16 +228,20 @@ scans, the reference form, and the app's processing screenshot are still refused
 (area 81-100 %, margin 0-2.3 %, border 0.65-0.92), while both real captures are
 still cropped (50 % and 23 % of the frame).
 
-Evidence, run
+Evidence, runs
 [48762705441](https://github.com/hasanrezaie44-cloud/Ocr/actions/runs/48762705441)
-on `29df350`: 546 tests, 0 failures; APK 38 402 212 B. **No row of
-`eval/SCANNER-BENCHMARK.md` moved** — اسکن ۱ is still `1576x2157`, 38 rows,
-11 columns, 38 date cells, 38 skeletons, 100 %; the 1 480 px and 1 280 px
-variants still 36/38 and 30/38; the processing screenshot still 34 rows and 0
-date cells. The only differences in that file are timings (+3 ms to +128 ms),
-which is this runner's noise, and the fixtures in it are cropped by
-`DocumentDetector` before this stage is reached — which is why a change to this
-stage cannot move them, and why the green run is evidence rather than luck.
+on `29df350` and
+[48763753305](https://github.com/hasanrezaie44-cloud/Ocr/actions/runs/48763753305)
+on `8b9a735`: 546 tests, 0 failures, APK 38 402 212 B both times. **No row of
+`eval/SCANNER-BENCHMARK.md` moved in either** — اسکن ۱ is still `1576x2157`,
+38 rows, 11 columns, 38 date cells, 38 skeletons, 100 %; the 1 480 px and
+1 280 px variants still 36/38 and 30/38; the processing screenshot still 34 rows
+and 0 date cells. The only differences in that file are timings, and they differ
+by up to 160 ms *between the two runs of the same code* (اسکن ۳: 742, 809 and
+967 ms), so the timing column is noise and nothing else in it is. The fixtures in
+it are cropped by `DocumentDetector` before this stage is reached, which is why a
+change to this stage cannot move them, and why the green runs are evidence
+rather than luck.
 `LatticeBenchTest` now *fails* on CI when `tools/bench/prepare_images.py` did
 not produce its fixtures, so these tests can no longer pass by being skipped.
 
