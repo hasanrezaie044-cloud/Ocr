@@ -9,7 +9,7 @@
       "expect": "no-crop",
       "source": "OUTLINE",
       "reason": "برگه: چهار خط لبه بدون کانتور بسته (پهنا=82٪)؛ گوشه‌ها با گرادیان لبه تنظیم شدند (45.9px)",
-      "elapsedMs": 676,
+      "elapsedMs": 576,
       "quad": [
         [
           75.045067,
@@ -41,7 +41,7 @@
       "expect": "no-crop",
       "source": "NONE",
       "reason": "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه",
-      "elapsedMs": 804,
+      "elapsedMs": 595,
       "quad": null,
       "cornerErrorPct": null,
       "iou": null,
@@ -55,7 +55,7 @@
       "expect": "no-crop",
       "source": "NONE",
       "reason": "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه",
-      "elapsedMs": 385,
+      "elapsedMs": 290,
       "quad": null,
       "cornerErrorPct": null,
       "iou": null,
@@ -69,7 +69,7 @@
       "expect": "no-crop",
       "source": "NONE",
       "reason": "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه",
-      "elapsedMs": 313,
+      "elapsedMs": 272,
       "quad": null,
       "cornerErrorPct": null,
       "iou": null,
@@ -83,7 +83,7 @@
       "expect": "crop",
       "source": "LATTICE",
       "reason": "برگه: شبکهٔ جدول (80733 پیکسل خط، روشنایی کادر 150) — کاغذ پیدا نشد، جدول لنگر شد",
-      "elapsedMs": 230,
+      "elapsedMs": 186,
       "quad": [
         [
           61.562939,
@@ -115,7 +115,7 @@
       "expect": "crop",
       "source": "LATTICE",
       "reason": "برگه: شبکهٔ جدول (124516 پیکسل خط، روشنایی کادر 236) — کاغذ پیدا نشد، جدول لنگر شد",
-      "elapsedMs": 196,
+      "elapsedMs": 179,
       "quad": [
         [
           181.75061,
@@ -147,7 +147,7 @@
       "expect": "table",
       "source": "LATTICE",
       "reason": "برگه: شبکهٔ جدول (39972 پیکسل خط، روشنایی کادر 109) — کاغذ پیدا نشد، جدول لنگر شد",
-      "elapsedMs": 199,
+      "elapsedMs": 197,
       "quad": [
         [
           609.778137,
@@ -179,7 +179,7 @@
       "expect": "no-crop",
       "source": "OUTLINE",
       "reason": "برگه: چهار خط لبه بدون کانتور بسته (پهنا=82٪)؛ گوشه‌ها با گرادیان لبه تنظیم شدند (17.9px)",
-      "elapsedMs": 248,
+      "elapsedMs": 270,
       "quad": [
         [
           77.355171,
@@ -211,7 +211,7 @@
       "expect": "no-crop",
       "source": "NONE",
       "reason": "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه",
-      "elapsedMs": 440,
+      "elapsedMs": 417,
       "quad": null,
       "cornerErrorPct": null,
       "iou": null,
