@@ -217,12 +217,28 @@ file in this repository:**
 
 With those four, the real photograph's page quad comes out at 0.730 short:long —
 3.3 % wide, because its perspective is too weak for the vanishing points to be
-believable. That is what the **A4 normalisation** is for: when the measured
-ratio is within 3.5 % of 210:297 it is set to 210:297 exactly, so the rectified
-page is A4 to the pixel and everything the grid detector knows about the form's
-paper holds again. A sheet that is genuinely not A4 is untouched — US Letter is
-0.773, 9 % away — and so is every table crop (the photo's lattice is 0.824, the
-sofa's 0.751), which must keep its measured shape because it is not a page.
+believable.
+
+**A4 normalisation, and how far it is allowed to reach.** When the ratio was
+*measured with the perspective undone* and lands within 3.5 % of 210:297, it is
+set to 210:297 exactly, so the rectified page is A4 to the pixel. A sheet with a
+genuinely different ratio is untouched — US Letter is 0.773, 9 % away — and so
+is every table crop (the photo's lattice is 0.824, the sofa's 0.751).
+
+Widening the rule to the mean-side ratio was tried, shipped, and taken back out
+on the numbers: on the reference scan the quad's sides give 0.7303, so snapping
+it to A4 narrowed the rectified page from 1 576 to 1 537 px at the same long
+edge — and the calibrated grid lost its column names and two of its 38 date
+skeletons (38/38 → 36/38, and 30/38 → 26/38 at the 1 280 px width), because the
+thresholds that read this form are in absolute pixels and were measured at the
+old width. The geometry was arguably better and the reading was worse, so the
+prior is applied only where the measurement can carry it. Re-basing those
+thresholds on A4 geometry is the follow-up, and it needs its own measurements.
+
+**Nothing else moves.** When the ratio is not corrected, `rectify` takes exactly
+the branch it always took (output size from the sides), so every calibrated
+input — the four scans, the reference form, the gallery/camera parity frames —
+comes out at the size it always did.
 
 ## Implementation order (evidence first, smallest change that moves a number)
 

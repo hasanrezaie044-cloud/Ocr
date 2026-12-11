@@ -59,12 +59,14 @@ class PerspectiveAspectTest {
     }
 
     @Test
-    fun `an A4-sized page is normalised to A4 exactly`() {
-        // 1000 x 1400 is 0.7143 against A4's 0.7071: 1 % out, which is corner
-        // noise, so it must come out exactly A4 rather than 1 % wrong.
+    fun `a flat A4-shaped crop keeps its measured ratio`() {
+        // 1000 x 1400 is 0.7143 against A4's 0.7071.  With no perspective there
+        // is nothing to correct, and normalising here was measured to cost the
+        // calibrated reference scan two of its 38 date skeletons, so the A4
+        // prior is not applied to a ratio the sides already measure.
         val aspect = Perspective.measureAspect(rectangle(1000f, 1400f), 1600, 2000)
-        assertEquals(Perspective.AspectSource.A4, aspect.source)
-        assertEquals(Perspective.A4_RATIO, aspect.ratio, 1e-12)
+        assertEquals(Perspective.AspectSource.MEAN_SIDES, aspect.source)
+        assertEquals(0.7143, aspect.ratio, 0.001)
     }
 
     @Test
@@ -88,13 +90,16 @@ class PerspectiveAspectTest {
         val aspect = Perspective.measureAspect(q, 2992, 2992)
         assertTrue(
             "the ratio must stay page-like, not square: ${aspect.ratio} from ${aspect.source}",
-            aspect.ratio in 0.69..0.73
+            aspect.ratio in 0.69..0.74
         )
-        assertEquals("and it is A4 within the snap tolerance", Perspective.AspectSource.A4, aspect.source)
+        // 0.7303: A4 is 3.3 % away, and the measurement is not good enough to
+        // claim the sheet is A4, so no prior is imposed.
+        assertEquals(Perspective.AspectSource.MEAN_SIDES, aspect.source)
+        assertEquals(0.7303, aspect.ratio, 0.002)
     }
 
     @Test
-    fun `rectifying that photograph gives an A4 page`() {
+    fun `rectifying an A4-shaped crop keeps A4 proportions`() {
         // A sheet at A4's ratio on a dark desk.
         val frame = Gray.of(800, 1100, 150)
         for (y in 100 until 950) {

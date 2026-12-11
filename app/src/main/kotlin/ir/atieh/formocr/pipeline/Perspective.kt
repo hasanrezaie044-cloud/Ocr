@@ -161,7 +161,18 @@ object Perspective {
                 source = AspectSource.ZHANG_HE
             }
         }
-        if (abs(ratio - A4_RATIO) <= A4_RATIO * A4_SNAP_TOLERANCE) {
+        // A4 normalisation, but only on a ratio that was *measured* with the
+        // perspective undone.  Widening this to the mean-side ratio was tried
+        // and measured: on the reference scan the quad's sides give 0.7303, so
+        // snapping it to A4 narrowed the rectified page from 1576 to 1537 px at
+        // the same long edge, and the calibrated grid lost its column names and
+        // two of its 38 date skeletons (38/38 -> 36/38) -- the thresholds that
+        // read this form in absolute pixels were measured at the old width.
+        // The geometry was arguably better and the reading was worse, so the
+        // prior is applied only where the measurement can carry it.
+        if (source == AspectSource.ZHANG_HE &&
+            abs(ratio - A4_RATIO) <= A4_RATIO * A4_SNAP_TOLERANCE
+        ) {
             ratio = A4_RATIO
             source = AspectSource.A4
         }
@@ -313,10 +324,22 @@ object Perspective {
         val longEdge = max(srcW, srcH)
         val target = targetLongEdge.coerceIn(600, 4000)
         val k = target / longEdge
-        val outLong = max(120, (longEdge * k).roundToInt())
-        val outShort = max(120, (outLong * aspect.ratio).roundToInt())
-        var outW = if (srcW >= srcH) outLong else outShort
-        var outH = if (srcW >= srcH) outShort else outLong
+        var outW: Int
+        var outH: Int
+        if (aspect.source == AspectSource.MEAN_SIDES) {
+            // Nothing was corrected, so nothing changes: the sides are the
+            // measurement.  Spelled out rather than falling through the branch
+            // below so that every already-calibrated input -- the four scans,
+            // the reference form, the gallery/camera parity frames -- comes out
+            // at exactly the size it always did.
+            outW = (srcW * k).roundToInt()
+            outH = (srcH * k).roundToInt()
+        } else {
+            val outLong = max(120, (longEdge * k).roundToInt())
+            val outShort = max(120, (outLong * aspect.ratio).roundToInt())
+            outW = if (srcW >= srcH) outLong else outShort
+            outH = if (srcW >= srcH) outShort else outLong
+        }
 
         // ---- margin ---------------------------------------------------------
         //
