@@ -1,6 +1,6 @@
 # Build log (failure)
 
-Commit 8598988b30c26e5e2ac3d708219b63064b21b046, run 48844414946.
+Commit cd383cb41ba3d6527edd8044a14d0ebceef1c306, run 48856563158.
 
 ```
 
@@ -118,30 +118,35 @@ w: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/Trai
 w: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingScreens.kt:541:44 'val Icons.Filled.ArrowForward: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowForward.
 w: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingScreens.kt:778:44 'val Icons.Filled.ArrowForward: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowForward.
 
+> Task :app:compileReleaseJavaWithJavac
 > Task :app:compileDebugJavaWithJavac
 > Task :app:processDebugJavaRes
 > Task :app:bundleDebugClassesToRuntimeJar
-> Task :app:bundleDebugClassesToCompileJar
-> Task :app:compileReleaseJavaWithJavac
 > Task :app:processReleaseJavaRes
-> Task :app:bundleReleaseClassesToRuntimeJar
 > Task :app:bundleReleaseClassesToCompileJar
-> Task :app:kspDebugUnitTestKotlin
+> Task :app:bundleDebugClassesToCompileJar
+> Task :app:bundleReleaseClassesToRuntimeJar
 > Task :app:kspReleaseUnitTestKotlin
+> Task :app:kspDebugUnitTestKotlin
 > Task :app:compileReleaseUnitTestKotlin
-> Task :app:compileDebugUnitTestKotlin
 > Task :app:compileReleaseUnitTestJavaWithJavac NO-SOURCE
+> Task :app:compileDebugUnitTestKotlin
+> Task :app:processReleaseUnitTestJavaRes
 > Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
 > Task :app:processDebugUnitTestJavaRes
+
 > Task :app:testDebugUnitTest
 
-RealCaptureBenchmarkTest > the repository's real images are read, and the numbers are recorded FAILED
-    java.lang.AssertionError at RealCaptureBenchmarkTest.kt:575
+GalleryCameraParityTest > both entries find the form's eleven columns and thirty-eight rows FAILED
+    java.lang.AssertionError at GalleryCameraParityTest.kt:163
 
-286 tests completed, 1 failed
+RealCaptureBenchmarkTest > the repository's real images are read, and the numbers are recorded FAILED
+    java.lang.AssertionError at RealCaptureBenchmarkTest.kt:653
+
+286 tests completed, 2 failed
 
 > Task :app:testDebugUnitTest FAILED
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_7-1797012681507.json
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_7-1797016678987.json
 
 FAILURE: Build failed with an exception.
 
@@ -318,6 +323,6 @@ Caused by: org.gradle.api.internal.exceptions.MarkedVerificationException: There
 	at org.gradle.internal.concurrent.AbstractManagedExecutor$1.run(AbstractManagedExecutor.java:48)
 
 
-BUILD FAILED in 1m 44s
-51 actionable tasks: 25 executed, 26 from cache
+BUILD FAILED in 2m 21s
+52 actionable tasks: 26 executed, 26 from cache
 ```
