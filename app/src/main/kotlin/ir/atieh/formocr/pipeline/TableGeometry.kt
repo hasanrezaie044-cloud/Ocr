@@ -184,6 +184,43 @@ data class TableGeometry(
         copy(confirmed = true, origin = origin)
 
     /**
+     * Builds a [FormGridDetector.Grid] from this geometry so every existing
+     * consumer -- cell cutting, row assembly, export, overlay -- runs on the
+     * confirmed lines instead of a fresh detection.  Slopes are zero because a
+     * confirmed lattice is already measured on the rectified page, where the
+     * rules are straight by construction.
+     */
+    fun toGrid(
+        columns: List<TableColumn>,
+        templateMatched: Boolean = true
+    ): FormGridDetector.Grid {
+        val rowTops = IntArray(rowLines.size) { rowLines[it].roundToInt() }
+        val colBounds = IntArray(colLines.size) { colLines[it].roundToInt() }
+        val left = colBounds.firstOrNull() ?: 0
+        val right = colBounds.lastOrNull() ?: pageWidth
+        return FormGridDetector.Grid(
+            columnBounds = colBounds,
+            columns = columns,
+            rowTops = rowTops,
+            tableTop = rowTops.firstOrNull() ?: 0,
+            tableBottom = rowTops.lastOrNull() ?: pageHeight,
+            tableLeft = left,
+            tableRight = right,
+            scale = 1.0,
+            pitch = if (rowTops.size > 1) {
+                (rowTops.last() - rowTops.first()).toDouble() / (rowTops.size - 1)
+            } else 0.0,
+            ruleHits = rowTops.size + colBounds.size,
+            firstVisibleColumn = 0,
+            confidence = confidence,
+            rowSlopes = FloatArray(rowTops.size) { 0f },
+            centreX = left + (right - left) / 2f,
+            templateMatched = templateMatched,
+            layoutAssisted = false
+        )
+    }
+
+    /**
      * Plain-text serialisation.
      *
      * Deliberately not JSON: `org.json` is stubbed in JVM unit tests
