@@ -258,7 +258,14 @@ class OcrEngine(context: Context) {
         // background to find an edge against.  In that case the whole image is
         // the document and nothing is warped.
         val sheetResult = if (alreadyRectified)
-            DocumentDetector.Result(null, "صفحه قبلاً با گوشه‌های تأییدشده برش خورده است")
+            // Truthful wording matters here: this branch runs on the review
+            // path, on whatever the earlier scan decided was the page.  It used
+            // to say "صفحه قبلاً با گوشه‌های تأییدشده برش خورده است", which read
+            // as "a quad was confirmed" even in the device report of
+            // 2026-12-10 where the locator had found no quad at all and the
+            // whole photograph had been passed on uncropped.  No corners were
+            // confirmed there; the caller simply said "this is already the page".
+            DocumentDetector.Result(null, "صفحه از پیش آماده شده است؛ این مرحله دنبال برگه نمی‌گردد")
         else DocumentDetector.locate(page)
         val sheet = sheetResult.quad
         // The *reason* is logged, not just the outcome.  "No quad" has three
@@ -382,10 +389,27 @@ class OcrEngine(context: Context) {
                         "(نسبت جوهر بالا/پایین=${"%.2f".format(cand.topRatio)})"
                 )
                 if (deg == 180) flipped180 = cand
-                if (s > bestScore) {
+                if (s > bestScore && OrientationRules.mayRotate(cand.grid)) {
                     best = cand
                     bestDeg = deg
                     bestScore = s
+                } else if (s > bestScore) {
+                    // The candidate beat "no grid" but may not turn the page.
+                    // Logged with its own numbers: without this line the run
+                    // looks like the rotation search never considered the
+                    // angle, and the 32x15 export that follows looks like the
+                    // upright grid detector's fault.
+                    val g = cand.grid
+                    val evidence = if (g == null) {
+                        "شبکه‌ای پیدا نشد"
+                    } else {
+                        "قالب تطبیق نکرد (${g.rows} ردیف، ${g.columns.size} ستون، " +
+                            "خطوط=${g.ruleHits}، اعتماد=${"%.2f".format(g.confidence)})"
+                    }
+                    AppLog.add(
+                        "چرخش ${deg}° رد شد: امتیاز=${"%.2f".format(s)} از امتیاز فعلی بیشتر " +
+                            "بود ولی $evidence — شبکهٔ ژنریک نمی‌تواند جهت برگه را تعیین کند"
+                    )
                 }
             }
             // The header/footer ink prior assumes the header is bolder than the
@@ -450,7 +474,8 @@ class OcrEngine(context: Context) {
         }
         if (grid == null || !OrientationRules.isPlausible(grid.rows)) {
             val why = if (grid == null) {
-                "خطوط افقی/عمودی کافی تشخیص داده نشد (همهٔ چرخش‌های ۰/۹۰/۱۸۰/۲۷۰ آزموده شد)"
+                "خطوط افقی/عمودی کافی تشخیص داده نشد (۰/۹۰/۱۸۰/۲۷۰ آزموده شد؛ " +
+                    "چرخشی که قالب را تطبیق نمی‌داد پذیرفته نشد — جزئیات در خطوط بالا)"
             } else {
                 "${grid.rows} ردیف بیرون از محدودهٔ فرم (۲۲ تا ۴۶) — اسکن ناقص بود؛ خروجی ناقص صادر نشد"
             }

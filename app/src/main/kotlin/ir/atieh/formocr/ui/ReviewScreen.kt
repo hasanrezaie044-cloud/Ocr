@@ -574,14 +574,23 @@ private fun ImageCompare(
         }
         return
     }
-    var highlight by remember { mutableStateOf<Cell?>(null) }
-    // The table's eye action passes the row to see; highlight its first cell.
-    LaunchedEffect(highlightRow, cells) {
-        if (highlightRow != null) {
-            highlight = cells.firstOrNull {
-                it.rowIndex == highlightRow && (it.uncertain || it.wasCorrected)
-            } ?: cells.firstOrNull { it.rowIndex == highlightRow }
-        }
+    // The table's eye action passes the row to see.  Every cell of that row is
+    // outlined, not just its first one: the first cell of a row is often a
+    // *merged* cell (a value written once over three row slots), and its stored
+    // rectangle is the union of those slots -- so on 2026-12-10 the eye on row 1
+    // drew one box that covered rows 1-3 and read as "the app is pointing at
+    // row 3".  Outlining the row's own cells cannot point at another row: the
+    // band that appears is exactly the band those cells were cut from, and if
+    // that band is wrong the grid is wrong -- visibly, which is the point.
+    //
+    // A chip tapped in the strip above the mode selector marks one cell and
+    // takes precedence; a new row from the eye clears it.
+    var chipCell by remember { mutableStateOf<Cell?>(null) }
+    LaunchedEffect(highlightRow) { chipCell = null }
+    val marked = remember(highlightRow, chipCell, cells) {
+        chipCell?.let { listOf(it) }
+            ?: if (highlightRow == null) emptyList()
+            else cells.filter { it.rowIndex == highlightRow }
     }
     // The shown page is whichever mode is selected.  While the enhancement is
     // still being computed (a second or so on a mid-range phone) the original is
@@ -606,7 +615,7 @@ private fun ImageCompare(
                 dstSize = androidx.compose.ui.unit.IntSize(dw.toInt(), dh.toInt()),
                 filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
             )
-            highlight?.let { drawCellOverlay(it, ox, oy, sc) }
+            marked.forEach { drawCellOverlay(it, ox, oy, sc) }
         }
 
         // ---- mode chips: frosted strip at the bottom of the page ----
@@ -673,7 +682,7 @@ private fun ImageCompare(
                 ) {
                     items(flagged) { c ->
                         AssistChip(
-                            onClick = { highlight = c },
+                            onClick = { chipCell = c },
                             label = {
                                 Text(
                                     "r${PersianText.toPersianDigits(c.rowIndex.toString())} " +

@@ -238,7 +238,18 @@ object PageLocator {
      * evidence (a brightness step must exist).
      */
     private fun extentQuad(gray: Gray): Extent? {
-        if (gray.w < 120 || gray.h < 120) return null
+        // Every early return below used to be silent, which made this the one
+        // rung of the ladder whose failure a device log could not explain: "the
+        // bright area had no 10 % region", "the blob was a thin L", "there was
+        // no brightness step" and "this path never ran" all looked identical
+        // from outside.  Each rejection now names the measured value that
+        // caused it, so the next «برگه پیدا نشد» report says which rung fell and
+        // how far from the threshold it was.  Behaviour is unchanged.
+        fun no(why: String): Extent? {
+            AppLog.add("ناحیهٔ روشن: $why")
+            return null
+        }
+        if (gray.w < 120 || gray.h < 120) return no("فریم ${gray.w}x${gray.h} کوچک‌تر از ۱۲۰ پیکسل است")
         val small = ImageOps.resizeToWidth(gray, 600)
         val w = small.w
         val h = small.h
@@ -252,21 +263,25 @@ object PageLocator {
         // not fuse into one.
         val closed = ImageOps.close(bin, 7)
         val regions = Components.labelled(closed, minArea = (w * h * 0.10).toInt())
-        if (regions.isEmpty()) return null
-        val r = regions.maxByOrNull { it.area } ?: return null
+        if (regions.isEmpty()) return no("هیچ ناحیهٔ روشنی بزرگ‌تر از ۱۰٪ کادر نبود (آستانهٔ اوتسو=$t)")
+        val r = regions.maxByOrNull { it.area } ?: return no("ناحیهٔ روشن یافت شد ولی اندازه‌گیری نشد")
         val bw = (r.maxX - r.minX + 1).toFloat()
         val bh = (r.maxY - r.minY + 1).toFloat()
-        if (bw < w * 0.25f || bh < h * 0.25f) return null
+        if (bw < w * 0.25f || bh < h * 0.25f) {
+            return no("ناحیهٔ روشن ${bw.toInt()}x${bh.toInt()} کوچک‌تر از ۲۵٪ کادر است")
+        }
         val bboxArea = bw * bh
         // A blob that is a thin L or a scatter of bright spots is not paper.
-        if (r.area < bboxArea * 0.45f) return null
+        if (r.area < bboxArea * 0.45f) {
+            return no("پرشدگی ناحیهٔ روشن ${"%.2f".format(r.area / bboxArea)} کمتر از ۰٫۴۵ است")
+        }
         val touchesL = r.minX <= 1
         val touchesR = r.maxX >= w - 2
         val touchesT = r.minY <= 1
         val touchesB = r.maxY >= h - 2
         val touches = listOf(touchesL, touchesR, touchesT, touchesB).count { it }
-        if (touches >= 4) return null                  // the frame *is* the page
-        if (bboxArea >= w * h * 0.985f) return null    // no useful crop
+        if (touches >= 4) return no("ناحیهٔ روشن تمام کادر را گرفته — کادری برای برش نمانده")
+        if (bboxArea >= w * h * 0.985f) return no("جعبهٔ ناحیهٔ روشن ۹۸٫۵٪ کادر یا بیشتر است — برشی نمی‌ماند")
 
         val k = gray.w.toFloat() / w
         val quad = DocumentDetector.Quad(
@@ -276,7 +291,13 @@ object PageLocator {
         // Evidence: the strip inside the bbox must be brighter than the strip
         // outside it, otherwise this is a lighting gradient, not a sheet.
         val step = brightnessStep(gray, quad)
-        if (step == null || step < 0.10) return null
+        if (step == null) return no("اختلاف روشنایی داخل و بیرون ناحیه اندازه‌گیری نشد")
+        if (step < 0.10) {
+            return no(
+                "اختلاف روشنایی داخل/بیرون ناحیه ${"%.3f".format(step)} کمتر از ۰٫۱۰ است" +
+                    " — سایه یا گرادیان است، نه لبهٔ کاغذ"
+            )
+        }
         return Extent(quad, clipped = touches >= 1)
     }
 

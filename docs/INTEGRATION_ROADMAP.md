@@ -127,14 +127,29 @@ entry condition, not as work in its own right.
 
 ## Stage 2 — DocQuadNet-256 in ONNX, camera captures only
 
-**Entry condition, still open.** Stage 2 starts when a capture exists on which
-`PageLocator` returns `Source.NONE` while a human sees the sheet. The first real
-candidate arrived with a user report (form on a patterned carpet, white cloth
-behind it) and did not close the condition: the app's own stored page for that
-record locates correctly in CI — `LATTICE`, corner error 3.1 %, table coverage
-0.999 on a new `expect: "table"` bench row — so what is missing is the frame the
-locator actually saw, one downscale upstream of the stored page. The diagnostics
-line («اسکن: … از WxH») names that size.
+**Entry condition: met on 2026-12-10, by a diagnostics report, not by an image.**
+The condition was "a capture exists on which `PageLocator` returns `Source.NONE`
+while a human sees the sheet". The first candidate (form on a patterned carpet)
+did not close it — the app's stored page for that record locates correctly in CI
+(`LATTICE`, corner error 3.1 %, table coverage 0.999, `expect: "table"`). The
+second report does, and it says so in its own words:
+
+* `camera: بایند شد — تحلیل=1088x1088 عکس=4080x3060`, `shot: خام=4080x3060 …
+  پردازش=1950x2600` — a 1950×2600 still of a sheet the user was framing;
+* `اسکن: 1800x2400 از 1950x2600 — برگه پیدا نشد` — the ladder returned NONE
+  (outline, extent and lattice all empty), and the pipeline processed the whole
+  photograph uncropped;
+* `برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه` — the same frame
+  re-examined downstream had edges to report and no quad to use.
+
+So the case Stage 2 exists for is no longer hypothetical: four capture paths
+were measured against a real sheet and none of them produced a quad. What is
+still missing is the **image**, not the demonstration — the report carries sizes
+and messages. Until an artifact exists, Stage 2 cannot be trained or scored on
+this scene, and no change here claims it would have found the sheet. From
+2026-12-10 the ladder logs every rung's own reason (including each extent
+rejection and each refused rotation), so the next report of this shape can say
+which stage was closest and by how much.
 
 **Re-scoped by Stage 0.** The reason to add a learned corner model is *not* the
 two fixtures this repository has: both are located today at 3.0 % and 4.5 % of

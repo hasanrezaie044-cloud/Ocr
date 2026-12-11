@@ -398,6 +398,51 @@ the branch it always took (output size from the sides), so every calibrated
 input — the four scans, the reference form, the gallery/camera parity frames —
 comes out at the size it always did.
 
+### G. A generic lattice may not turn the page
+
+The device report of 2026-12-10 (v1.12.0, SM-S711B) contains a page whose table
+came out as `32 ردیف × 15 ستون`, `خطوط=0`, `اعتماد=۰٫۵۰`, **0 dates** — and whose
+log says why:
+
+| line | what it means |
+|---|---|
+| `جهت ۰°: امتیاز=۰٫۰۰` | the upright pass found no grid at all: five horizontal rules, no regular ladder |
+| `تشخیص جدول: 32 ردیف، pitch=۲۱٫۷، 16 خط عمودی، scale=۰٫۳۵۵۸` | the 90° pass *did* build one |
+| `قالب تطبیق نکرد؛ استفاده از 17 ستون ژنریک` | …but it matched no template column and no rule: a generic lattice |
+| `جهت 90°: امتیاز=۱۰۵۰٫۰۰` | 30 rows is inside 22..46, so it collected the +1000 plausibility bonus: `1000 + 0.50×100 + 0` |
+| `32 ردیف × 15 ستون، خطوط=0، اعتماد=۰٫۵۰` | the rotated page was then exported |
+
+The defect is in the scoring, not in the grid detector.
+[`OrientationRules.score`](../../app/src/main/kotlin/ir/atieh/formocr/pipeline/OrientationRules.kt)
+gives **+1000** to any candidate whose row count falls in the form's plausible
+band, and **0** to "no grid". A generic lattice has no model behind it: its
+confidence is capped at 0.5 by construction (`FormGridDetector`, generic path)
+and its column count is whatever strokes it found. So *a guess about some table*
+outvoted *the absence of a table* by 1050 to 0, and the page was turned a
+quarter turn on that evidence. On a photograph whose page was never located
+(§A/§F of the same report), the "table" was the scene.
+
+The fix makes orientation the one thing a generic lattice cannot decide:
+`OrientationRules.mayRotate(grid)` requires `grid.templateMatched`. A generic
+lattice may still be *used* at the orientation it was found in — the four
+benchmark scans and the hand-ruled generic fixture are scored exactly as before,
+because their upright pass already collects the bonus and the rotation search
+never starts. What changes is only the case where the upright pass found
+nothing: the page is no longer turned on a guess, the upright attempt stands,
+and the guard that already existed (`جدول رد شد … خطوط افقی/عمودی کافی …`)
+refuses the document instead of exporting 32 rows of carpet. Each refused
+candidate is now a log line with its own numbers
+(`چرخش 90° رد شد: امتیاز=… ولی قالب تطبیق نکرد (…)`), so the next report can
+tell "never tried" from "tried and refused".
+
+Limits, stated: this is measured from one device log, not from an image of that
+page — the report carries sizes and messages, not the frame. The push that
+produced it also did not yet contain `شبکهٔ جدول: پیدا نشد`, so the absence of
+that line in the log does **not** say the lattice stage was skipped. What the
+log does support is the scoring arithmetic above, which the unit tests now pin:
+`OrientationRulesTest` asserts that the generic candidate *does* outscore the
+empty upright attempt and that `mayRotate` still refuses it.
+
 ## Implementation order (evidence first, smallest change that moves a number)
 
 1. ~~Contours + quad fit + ranking~~ — **rejected by measurement** (§D): the

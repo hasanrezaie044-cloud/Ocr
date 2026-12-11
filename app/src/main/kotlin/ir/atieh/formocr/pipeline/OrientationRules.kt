@@ -35,6 +35,30 @@ internal object OrientationRules {
     fun isPlausible(rows: Int): Boolean = rows in PLAUSIBLE_ROWS
 
     /**
+     * May this candidate lattice replace the page's orientation?
+     *
+     * Only a lattice that matched the printed model can say the page is turned.
+     * A generic lattice ([FormGridDetector.Grid.templateMatched] = false) is a
+     * measurement of *some* table with no model behind it: its confidence is
+     * capped at 0.5 and its column count is whatever the vertical strokes
+     * happened to be.  Such a guess can be produced by a rug as easily as by a
+     * form, and because [score] gives any plausible-looking row count a
+     * +1000 bonus while "no grid at all" scores 0, one guess was enough to win.
+     *
+     * That is exactly what the device report of 2026-12-10 shows: the upright
+     * pass found five horizontal lines and no grid (score 0), the 90° pass
+     * invented fifteen columns with zero matched rules at 0.50 confidence and
+     * scored 1050, so an upright page was rotated a quarter turn and a 32x15
+     * lattice -- 0 matched rules, 0 dates -- was exported as its table.  The
+     * plausibility bonus is not evidence of orientation; a template match is.
+     *
+     * Refusing here does not refuse the *document*: the caller falls back to
+     * the upright attempt, and the guard that rejects an unreadable grid then
+     * fires instead of exporting one.
+     */
+    fun mayRotate(grid: FormGridDetector.Grid?): Boolean = grid != null && grid.templateMatched
+
+    /**
      * Score one orientation attempt.  Higher is better; a geometrically
      * plausible grid always outweighs an implausible one.
      *
