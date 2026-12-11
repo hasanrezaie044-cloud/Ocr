@@ -276,6 +276,38 @@ the 2 992² photograph, i.e. 0.24 % of that frame's diagonal, which is well belo
 the gap between "the table" and "the sheet" (150–200 px on the sides). It is a
 reference, not a ground truth to four digits, and the report says so.
 
+**What it measured first (run 48771604967), and why it changed the plan.** The
+baseline said my own premise was wrong:
+
+| fixture | source | corner error | IoU vs paper | paper coverage |
+|---|---|---:|---:|---:|
+| `real_table.pgm` | LATTICE | 4.5 % | 0.808 | **0.808** |
+| `real_sofa.pgm` | LATTICE | 3.0 % | 0.801 | **0.801** |
+| `scan0.pgm` | OUTLINE | 5.8 % | 0.792 | 0.792 |
+| `scan1.pgm`, `scan2.pgm`, `scan3.pgm`, `photo_capture.pgm` | NONE | — | — | — |
+
+The plan had been "the crop must reach the sheet's edge, coverage ≥ 0.90". The
+numbers say that is the wrong target: on both captures the crop **is the form's
+printed table plus its margin**, which is exactly what a form scanner should
+return — the sheet's white margin carries nothing the grid reads, and expanding
+to it would only add upholstery and floor. The "missing" 20 % is that margin.
+
+What the same numbers did show is a real defect, one quantisation step wide: the
+density box is built from 16 px blocks, so its boundary lies *on* the printed
+border. On the sofa capture the crop at 700 px sat **2 px inside** the printed
+frame on the left and top and 1 px inside at the bottom (quad
+`(192,192)-(528,624)` against a printed frame at `(190,190)-(516,625)`), i.e. two
+to three of the four sides cut the form's outer rule; rectified to a 2 400 px
+page that is 3–7 px of that rule gone, which is what the grid then has to
+invent a column boundary without.
+
+The fix is one constant and one function: `LatticeLocator` now grows its quad
+by **1.5 % of the frame's short side** (`CROP_PAD_FRACTION`) — 10 px at 700,
+21 px at 1 400, more than one block and less than the 23–87 px of paper margin
+the captures have — moving each corner along the outward normals of its two
+edges and clamping to the frame. `CornerBenchTest` now fails if a capture's
+coverage drops below 0.85, a bar the baseline (0.808 / 0.801) would have failed.
+
 ### E. The page's aspect ratio: Zhang–He, and A4 only when it is A4
 
 `Perspective.rectify` sized its output from the quad's own sides. A photographed

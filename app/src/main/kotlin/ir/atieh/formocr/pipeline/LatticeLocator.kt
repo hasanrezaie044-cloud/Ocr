@@ -92,6 +92,26 @@ object LatticeLocator {
     /** A tilt larger than this is a bad fit, not a rotated sheet. */
     private const val MAX_TILT_DEGREES = 12.0
 
+    /**
+     * How far the crop is grown past the density box, as a share of the frame's
+     * short side.
+     *
+     * The box is built from 16 px blocks that are either on or off, so its edge
+     * lies somewhere in the *outermost rule* of the form: the crop boundary and
+     * the form's printed border are the same line, give or take one block.
+     * Measured on the two real captures (`eval/corners.json`), the crop missed
+     * the printed border by 1-2 px at 700 px on two of the four sides — and after
+     * rectification to a 2400 px page that is 3-7 px of the form's outer rule
+     * gone, which the grid then has to invent a column boundary without.
+     *
+     * 1.5 % of the short side is 10 px at 700 and 21 px at 1400, i.e. more than
+     * one block (the quantisation) and less than the paper margin the two
+     * captures actually have (23-87 px at their working widths), so it cannot
+     * pull in the scene.  Cost: the table occupies ~3 % less of the rectified
+     * page, which is the price of not cutting its border.
+     */
+    private const val CROP_PAD_FRACTION = 0.015
+
     /** Local darkness that counts as printed ink, in grey levels. */
     private const val INK_CONTRAST = 18
 
@@ -220,7 +240,12 @@ object LatticeLocator {
         val borderMedian = border.median
 
         // ---- four sides, fitted to the rules themselves ---------------------
-        val quad = tiltedBox(rules, w, h, bbox) ?: axisAlignedQuad(bbox)
+        // The tilt is fitted on the *unpadded* box: growing it first would move
+        // the bands outward, and 1.5 % of the frame is enough to bring the
+        // paper's own edge - the very thing this stage must not latch onto -
+        // into a band that is 20 % wide.
+        val fitted = tiltedBox(rules, w, h, bbox) ?: axisAlignedQuad(bbox)
+        val quad = padQuad(fitted, min(w, h) * CROP_PAD_FRACTION, w, h)
         val k = gray.w.toFloat() / w
         val scaled = scaleTo(quad, k)
         // A tilted fit that is not a believable quad is a fit to the wrong
@@ -615,6 +640,39 @@ object LatticeLocator {
         val den = n * sxx - sx * sx
         if (abs(den) < 1e-6) return null
         return (n * sxy - sx * sy) / den
+    }
+
+    /**
+     * Grow [q] outwards by [pad] pixels on every side, clamped to the frame.
+     *
+     * Each corner moves along the outward normals of its own two edges, which
+     * is exact for a rectangle and harmless for the near-rectangle this stage
+     * produces.  A pad that would push a corner outside the frame is clamped
+     * there rather than abandoned: half a pad on one side still clears the
+     * printed border on that side.
+     */
+    private fun padQuad(q: DocumentDetector.Quad, pad: Double, w: Int, h: Int): DocumentDetector.Quad {
+        if (pad <= 0.0) return q
+        val nx = DoubleArray(4)
+        val ny = DoubleArray(4)
+        for (i in 0 until 4) {
+            val j = (i + 1) % 4
+            val dx = (q.x[j] - q.x[i]).toDouble()
+            val dy = (q.y[j] - q.y[i]).toDouble()
+            val len = hypot(dx, dy)
+            if (len < 1e-6) return q
+            // TL,TR,BR,BL winds clockwise on screen, so (dy, -dx) points out.
+            nx[i] = dy / len
+            ny[i] = -dx / len
+        }
+        val rx = FloatArray(4)
+        val ry = FloatArray(4)
+        for (i in 0 until 4) {
+            val prev = (i + 3) % 4
+            rx[i] = (q.x[i] + (nx[i] + nx[prev]) * pad).toFloat().coerceIn(0f, (w - 1).toFloat())
+            ry[i] = (q.y[i] + (ny[i] + ny[prev]) * pad).toFloat().coerceIn(0f, (h - 1).toFloat())
+        }
+        return if (ImageOps.isConvexQuad(rx, ry)) DocumentDetector.Quad(rx, ry) else q
     }
 
     private fun axisAlignedQuad(bbox: IntArray): DocumentDetector.Quad = DocumentDetector.Quad(

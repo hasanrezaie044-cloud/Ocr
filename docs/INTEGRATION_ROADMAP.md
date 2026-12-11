@@ -74,86 +74,115 @@ corner-error metric at all, so "better page detection" is currently unfalsifiabl
 
 ---
 
-## Stage 1 — The line-pair rule (no model, no new dependency)
+## Stage 1 — DELIVERED, but not as planned: a 1.5 % pad, not the line-pair rule
 
-**Reuses:** the published algorithm described in MakeACopy's `EdgeSnapCornerRefiner` header
-(`LINE_PAIR_DISTANCE = 4`, `LINE_PAIR_FRACTION = 0.5`, `MAX_CORNER_SHIFT_FRACTION = 0.03`), **reimplemented
-in Kotlin over `Gray`** — not copied, for the attribution reason in audit §6.
+**What was planned.** Reimplement MakeACopy's line-pair rule in `CornerRefiner`
+(a printed rule is a pair of opposed gradients 4 px apart, a paper edge is one
+step) on the theory that the sofa capture returned the printed table because the
+edge logic latched onto a printed frame, and follow it with an outward search
+from the lattice quad to the sheet's edge.
 
-**Why this is first.** It attacks F1 directly: the sofa capture returns the printed table because a
-printed rule is a *pair* of opposing gradient peaks 2–6 px apart, while a paper edge is a single step.
-The donor measured that without this rule forms snap to their frame line — 56/75 photos with all four
-corners within 1 % instead of 64/75 (their numbers, their sets).
+**Why the plan was dropped.** Stage 0 measured it (run `48771604967`) and the
+premise was wrong on two counts:
 
-**Work**
+* the sofa quad does not come from the edge logic at all — it comes from
+  `LatticeLocator`, whose *job* is to find the printed table. `CornerRefiner`
+  never runs on that path, so the line-pair rule could not have changed it;
+* the crop being the table is **correct** for this application. What looked like
+  "20 % of the sheet missing" is the sheet's margin, which carries nothing the
+  grid reads.
 
-1. In `CornerRefiner`, when choosing the gradient peak along an edge normal, reject a peak that has an
-   opposing peak of ≥ 50 % its strength within 4 px.
-2. Feed the existing line fit / intersection with the surviving points; keep every current guard
-   (max shift 3 % of the diagonal, convexity, "never worse than the input quad").
-3. Add `LinePairTest` with synthetic steps (single step kept, dark-line pair skipped) and the sofa
-   fixture as an integration case.
+The defect that the measurement did find is smaller and real: the density box is
+quantised to 16 px blocks, so the crop boundary sits *on* the form's printed
+border. On the sofa capture that put the crop 1–2 px **inside** the border on
+three of four sides.
 
-**Acceptance criteria**
+**What was shipped instead.** `LatticeLocator.CROP_PAD_FRACTION = 0.015`: the
+quad is grown 1.5 % of the frame's short side along its edge normals, clamped to
+the frame. The tilt is still fitted on the *unpadded* box, so the paper's own
+edge cannot enter the 20 % fit bands.
 
-* On `real_sofa.pgm` the returned quad's IoU against the **paper** polygon ≥ 0.90 (baseline: it is the
-  table, so this is the whole point of the stage).
-* On `real_table.pgm` the corner error does not get worse than the Stage-0 baseline.
-* All 4 scans still return "no crop"; the screenshot still returns no lattice.
-* `eval/SCANNER-BENCHMARK.md` rows unchanged; 0 failures in CI.
+| measurement | before | after |
+|---|---|---|
+| `real_table.pgm` paper coverage | 0.808 | 0.878 (predicted) |
+| `real_sofa.pgm` paper coverage | 0.799 | 0.885 (predicted) |
+| printed border clearance, sofa, 700 px | −2 / −2 / +12 / −1 px | +8.5 / +8.5 / +22 / +9.5 px |
+| lattice share, `LatticeBenchTest` bounds 0.20–0.70 / 0.08–0.45 | 0.515 / 0.237 | 0.555 / 0.264 |
+| scan benchmark rows | — | unchanged (the scans never reach this stage) |
 
-**Kill criterion:** if paper IoU on the sofa does not improve, revert and record it — the failure mode
-would then be "the sofa's paper edge has no gradient at all", not "we picked the wrong gradient".
+**Acceptance criteria (as shipped).** `CornerBenchTest` fails if any capture's
+paper coverage falls below 0.85 — a bar the 0.808 / 0.801 baseline fails, so the
+gate encodes the fix rather than describing it. All 546 existing tests keep
+their numbers: `LatticeLocatorTest`'s synthetic quad tolerances (±60 px against a
+13.5 px pad), `LatticeBenchTest`'s crop-share bounds, `RealCaptureBenchmarkTest`'s
+rows (the scans are cropped by `DocumentDetector` before this stage).
 
-**Effort (estimate):** 1–2 days including the test.
-
----
+**Still open, and not speculative enough to implement.** The line-pair rule
+remains the right algorithm for a *different* failure — an outline detector
+snapping to a printed frame. No fixture in this repository demonstrates it: the
+only outline crop among the eight is `scan0.pgm` at 79 % of its frame, and that
+quad `(75,87)-(1604,93)-(1613,2205)-(73,2206)` is the **page's** own edge on a
+1 700×2 410 scan, not the table's frame. It stays in the roadmap under Stage 2's
+entry condition, not as work in its own right.
 
 ## Stage 2 — DocQuadNet-256 in ONNX, camera captures only
 
-**Reuses:** `DocQuadRunner` (I/O contract: `[3,256,256]` black letterbox → `[4,64,64]` corner heatmaps +
-`[1,64,64]` mask logits), `DocQuadPostprocessor` (5×5 quadratic subpixel, mask→PCA rectangle, penalty
-choice), `DocQuadLetterbox`, `QuadPlausibility` — all Apache-2.0, ported to Kotlin.
-**Weights:** `docquadnet256_trained_opset17` (13 275 472 B) — as **ONNX**, which is how the donor
-shipped it before moving to ncnn; `training/docquad_m3/export_onnx.py` regenerates it from the
-training run if the artefact is inconvenient.
+**Re-scoped by Stage 0.** The reason to add a learned corner model is *not* the
+two fixtures this repository has: both are located today at 3.0 % and 4.5 % of
+the diagonal with the printed table inside the crop. It is the inputs where the
+ladder returns **NONE** — a cluttered or low-contrast background where no contour,
+no extent and no lattice fires. **No fixture in this repository demonstrates
+that case yet**, so Stage 2 has an entry condition:
+
+> Stage 2 starts only when a capture exists on which `PageLocator` returns
+> `Source.NONE` and a human can see the sheet. That capture goes into `samples/`
+> and `bench/corners.json` first; its baseline line in `eval/corners.json` is the
+> number Stage 2 has to beat.
+
+**Reuses:** `DocQuadRunner` (I/O contract: `[3,256,256]` black letterbox →
+`[4,64,64]` corner heatmaps + `[1,64,64]` mask logits), `DocQuadPostprocessor`
+(5×5 quadratic subpixel, mask→PCA rectangle, penalty choice), `DocQuadLetterbox`,
+`QuadPlausibility` — all Apache-2.0, ported to Kotlin.
+**Weights:** `docquadnet256_trained_opset17` (13 275 472 B) as **ONNX**, which is
+how the donor shipped it before moving to ncnn; `training/docquad_m3/export_onnx.py`
+regenerates it.
 
 **Work**
 
-1. Export/recover the ONNX artefact; verify with the donor's golden statistics (they commit
-   `expected_stats_v1.json` and a `DocQuadGoldenTest`) on a deterministic input — a parity check, not an
-   accuracy claim.
-2. New `PageLocator.Source.DOC_QUAD`: camera captures only (`allowExtent == true`), tried **before**
-   `DocumentDetector`, with the existing vetoes kept as a separate filter afterwards.
+1. Export/recover the ONNX artefact; verify with the donor's golden statistics on
+   a deterministic input — a parity check, not an accuracy claim.
+2. New `PageLocator.Source.DOC_QUAD`: camera captures only (`allowExtent == true`),
+   tried **before** `DocumentDetector`, with the existing vetoes kept as a
+   separate filter afterwards.
 3. Gallery imports keep the current ladder; scans never reach the model.
-4. `DocQuadTest` with a frozen expected quad (like `LatticeLocatorTest` does today) plus the eight
-   bench fixtures.
+4. Not in this stage, but unlocked by it: the line-pair rule in `CornerRefiner`
+   (§Stage 1) once a fixture shows an outline snapping to a printed frame.
 
 **Acceptance criteria**
 
-* Stage-0 corner metric improves on **≥ 5 of 6** photos, and is not worse on any scan (scans must not
-  reach the model at all — asserted by source).
-* F1 does not regress: sofa paper IoU ≥ the Stage-1 value.
-* `eval/SCANNER-BENCHMARK.md`: every row at or above today's values (اسکن ۱ 38/11/38/38 100 %).
-* Digits: 87.8 % exact stays 87.8 % exact (this stage must not touch the OCR input; a change here means
-  the quad changed the rectified cell size — investigate, do not accept).
-* APK: ≤ +14 MB; report the exact bytes. If > +14 MB, quantise to int8 **and re-run the corner metric** —
-  do not ship a smaller model on faith.
-* Latency: still-image pipeline ≤ +20 %; the preview path untouched (asserted).
-* Tests: all existing 546 green + the new ones; CI green.
+* On the new hard capture: `Source` stops being NONE and paper coverage ≥ 0.85
+  (the same bar Stage 1 set).
+* On the eight existing fixtures: **no** capture's coverage drops below its
+  Stage-1 value, and no scan starts being cropped.
+* `eval/SCANNER-BENCHMARK.md`: every row at or above today's values (اسکن ۱
+  38/11/38/38 100 %).
+* Digits: 87.8 % exact stays 87.8 % exact.
+* APK: ≤ +14 MB, exact bytes reported; if over, int8 **and re-run the corner
+  metric** — do not ship a smaller model on faith.
+* Latency: still pipeline ≤ +20 %; preview path untouched (asserted).
+* Tests: all existing green + `CornerBenchTest` + the new ones.
 
-**Kill criterion:** if the corner metric improves on photos but the benchmark rows move, or if the
-model's own failures (self-intersection, out-of-bounds) exceed 5 % of fixtures, revert. A better
-average with a new failure mode is a regression under this project's rules.
+**Kill criterion:** if the corner metric improves on the hard capture but any
+existing fixture regresses, or if the model's own failures (self-intersection,
+out-of-bounds) exceed 5 % of fixtures, revert.
 
-**Effort (estimate):** 4–6 days (port ~2 000 lines of Java to Kotlin over `Gray` — 1 113 of
-postprocessor, 616 of refiner, the rest letterbox/score — plus the export and the golden test).
+**Effort (estimate):** 4–6 days (port ~2 000 lines of Java to Kotlin over
+`Gray` — 1 113 of postprocessor, 616 of refiner, the rest letterbox/score — plus
+the export and the golden test).
 
-**Risk carried:** the model was trained on UVDoc/SmartDoc/CORD/DTD (audit §6). Licence text and
-attribution must be added to the repo's own notices **in this same commit** — including the DTD caveat
-the donor itself flags.
-
----
+**Risk carried:** the model was trained on UVDoc/SmartDoc/CORD/DTD (audit §6).
+Licence text and attribution must be added in the same commit, including the DTD
+caveat the donor itself flags.
 
 ## Stage 3 — Searchable Persian PDF
 

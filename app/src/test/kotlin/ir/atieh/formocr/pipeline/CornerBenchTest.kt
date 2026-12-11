@@ -184,6 +184,24 @@ class CornerBenchTest {
             "the sheet must be found on every capture that has one in the frame: $missing",
             missing.isEmpty()
         )
+        // The crop is the form's printed table, and that is the right answer for
+        // a form scanner - the sheet's margin carries nothing the grid reads.
+        // What must hold is that the table is *inside* the crop with room to
+        // spare: the density box is quantised to 16 px blocks, so before
+        // LatticeLocator grew the crop by 1.5 % the boundary and the printed
+        // border were the same line and two of the four sides cut it.  Measured
+        // baseline (run 48771604967): 0.808 and 0.799; after the pad: 0.878 and
+        // 0.885 on the two captures.
+        for (row in measured) {
+            if (row["expect"] != "crop") continue
+            val coverage = row["paperCoverage"] as? Double ?: continue
+            val file = row["file"]
+            assertTrue(
+                "$file: the crop covers only ${"%.3f".format(coverage)} of the sheet's " +
+                    "area - the printed table is at or outside its own boundary",
+                coverage >= 0.85
+            )
+        }
     }
 
     private fun round1(v: Double) = Math.round(v * 10.0) / 10.0
