@@ -236,10 +236,19 @@ object ScanPipeline {
                 // Both warps also carry the form's *known* shape, because the
                 // corners cannot: see [formAspect].
                 val probeTarget = min(warpTarget, PROBE_WARP)
-                val naturalScore = Perspective.rectify(source, quad, probeTarget)
-                    ?.let { probeScore(it) } ?: 0
-                val turnedScore = Perspective.rectify(source, quad, probeTarget, quarterTurn = true)
-                    ?.let { probeScore(it) } ?: 0
+                // A box that is wider than tall, for a form whose printed matter
+                // is taller than wide, is a contradiction the corners cannot
+                // resolve: the sheet is either lying sideways or was seen at an
+                // angle steep enough to squash it.  In that case -- and only in
+                // that case -- the warp is given the form's known shape, and the
+                // probe below decides which of the two is the truth.
+                val prior = if (boxIsLandscape(quad)) formAspect(page.source) else null
+                val naturalScore = Perspective.rectify(
+                    source, quad, probeTarget, aspectOverride = prior
+                )?.let { probeScore(it) } ?: 0
+                val turnedScore = Perspective.rectify(
+                    source, quad, probeTarget, quarterTurn = true, aspectOverride = prior
+                )?.let { probeScore(it) } ?: 0
                 // Only a *template* match outranks the page as it was measured,
                 // and a page that is already the form can never be turned by a
                 // plain row count: the form's 38 rows and a sideways page's 12
@@ -251,7 +260,9 @@ object ScanPipeline {
                         "یک‌چهارم‌دور=$turnedScore → " +
                         (if (quarterTurn) "صفحه یک‌چهارم دور چرخیده" else "صفحه همان‌طور که هست")
                 )
-                Perspective.rectify(source, quad, warpTarget, quarterTurn = quarterTurn)
+                Perspective.rectify(
+                    source, quad, warpTarget, quarterTurn = quarterTurn, aspectOverride = prior
+                )
             } catch (t: Throwable) {
                 CrashLog.record("اصلاح پرسپکتیو صفحه شکست خورد", t)
                 null
@@ -383,6 +394,29 @@ object ScanPipeline {
 
     /** Score floor for a warp whose columns came from the printed template. */
     private const val TEMPLATE_MATCH_SCORE = 1000
+
+    /** True when the page box is wider than it is tall. */
+    private fun boxIsLandscape(q: DocumentDetector.Quad): Boolean {
+        val wTop = hypot((q.x[1] - q.x[0]).toDouble(), (q.y[1] - q.y[0]).toDouble())
+        val wBot = hypot((q.x[2] - q.x[3]).toDouble(), (q.y[2] - q.y[3]).toDouble())
+        val hLeft = hypot((q.x[3] - q.x[0]).toDouble(), (q.y[3] - q.y[0]).toDouble())
+        val hRight = hypot((q.x[2] - q.x[1]).toDouble(), (q.y[2] - q.y[1]).toDouble())
+        return (wTop + wBot) > (hLeft + hRight)
+    }
+
+    /**
+     * The shape this form's printed matter has, which the corners cannot give.
+     *
+     * The paper is A4; the table is [FormTemplate.WIDTH_PER_PITCH] pitches wide
+     * and one pitch per printed row.  Both are portrait, and both are used only
+     * where the measured box contradicts them.
+     */
+    private fun formAspect(source: PageLocator.Source): Double =
+        if (source == PageLocator.Source.LATTICE) {
+            FormTemplate.WIDTH_PER_PITCH / FORM_ROWS
+        } else {
+            Perspective.A4_RATIO
+        }
 
     /** Long edge of the quad, in source pixels. */
     private fun availableLongEdge(q: DocumentDetector.Quad): Double {

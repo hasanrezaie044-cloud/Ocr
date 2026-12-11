@@ -304,7 +304,8 @@ object Perspective {
         src: Gray,
         quad: DocumentDetector.Quad,
         targetLongEdge: Int = TARGET_LONG_EDGE,
-        quarterTurn: Boolean = false
+        quarterTurn: Boolean = false,
+        aspectOverride: Double? = null
     ): Gray? {
         val wTop = hypot(quad.x[1] - quad.x[0], quad.y[1] - quad.y[0])
         val wBot = hypot(quad.x[2] - quad.x[3], quad.y[2] - quad.y[3])
@@ -327,7 +328,28 @@ object Perspective {
         val k = target / longEdge
         var outW: Int
         var outH: Int
-        if (aspect.source == AspectSource.MEAN_SIDES) {
+        if (aspectOverride != null) {
+            // A *known* page shape supplied by the caller, used only where the
+            // measured box contradicts it outright (see `ScanPipeline`).
+            //
+            // The corners of a photographed page do not determine its aspect --
+            // the homography is defined up to exactly that one unknown -- so a
+            // page seen at a low angle arrives squashed, and warping to the
+            // measured box keeps the squash.  Measured on the report's carpet
+            // capture: rows compressed 1.45x, and the eleven-column template
+            // then cannot fit (scale 0.52 against 0.79-0.98 on every scan that
+            // does fit).  Warped to the table's own pitch ratio instead, the same
+            // pixels gave 39 rows, eleven template columns and 38 date cells.
+            //
+            // Note what this is *not*: a blanket "assume A4".  Applying it to
+            // every page cost scan 1 twelve template hits (12 -> 4) for a 2.5%
+            // change in width, because a real scan is cropped by its own edges
+            // and is not exactly A4.
+            val outLong = max(120, (longEdge * k).roundToInt())
+            val outShort = max(120, (outLong * aspectOverride).roundToInt())
+            outW = outShort
+            outH = outLong
+        } else if (aspect.source == AspectSource.MEAN_SIDES) {
             // Nothing was corrected, so nothing changes: the sides are the
             // measurement.  Spelled out rather than falling through the branch
             // below so that every already-calibrated input -- the four scans,
