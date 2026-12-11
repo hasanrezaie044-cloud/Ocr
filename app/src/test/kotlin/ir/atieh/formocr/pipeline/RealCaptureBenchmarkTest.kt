@@ -391,6 +391,7 @@ class RealCaptureBenchmarkTest {
         val turnedCapture = loadPgm("cloth-rot90.pgm")
         var turnedMeasure: Measurement? = null
         var turnedUpright: List<Measurement> = emptyList()
+        var uprightMeasure: Measurement? = null
         // The enhancement sweep on the upright carpet capture: which input, if
         // any, lets the grid see this sheet's 38 rows.
         val tuned = ArrayList<Measurement>()
@@ -417,6 +418,7 @@ class RealCaptureBenchmarkTest {
                     System.currentTimeMillis() - t2
                 )
                 turnedUpright = turnedUpright + m2
+                uprightMeasure = m2
                 table.append("| ").append(m2.row()).append('\n')
 
                 // ---- what the engine actually feeds the grid -----------------
@@ -678,6 +680,19 @@ class RealCaptureBenchmarkTest {
         // the CamScanner scan of the same sheet, which reads 38x11.  The
         // numbers are in the report; the fix they call for is a closer capture,
         // not a knob.
+        // The page the pipeline hands on must be a *table*: straightening it is
+        // what takes the report's carpet capture from 0 rows to 38 (the 38x16
+        // row above), and 38 rows is the form.  Columns are a separate matter --
+        // at 31.8 px rows the eleven-column template does not fit and the grid
+        // falls back to generic columns, which is recorded, not hidden.
+        uprightMeasure?.let { m ->
+            assertTrue(
+                "${m.label}: the page the pipeline stores must read as a table, " +
+                    "got ${m.rows}x${m.columns.size} at ${m.pageW}x${m.pageH}",
+                m.rows in 22..46
+            )
+        }
+
         turnedMeasure?.let { m ->
             assertTrue(
                 "${m.label}: the page must be cut out of the turned frame, got " +

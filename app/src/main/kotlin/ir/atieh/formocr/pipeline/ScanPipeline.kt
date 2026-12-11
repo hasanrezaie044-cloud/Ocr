@@ -287,6 +287,20 @@ object ScanPipeline {
                 }
                 prefilter -> downscaleTo(warped, desired.roundToInt())
                 else -> warped
+            }.let { page ->
+                // Straighten the page, not just for the grid.  The corners the
+                // locator finds follow the *paper*, so a hand-held sheet lands
+                // a degree or two off even after the warp, and the row ladder
+                // collapses long before the eye notices: measured on this
+                // project's reference page, 1.0 deg of tilt takes 43 rules to 0
+                // (see [Deskew]).  `OcrEngine` has always straightened its own
+                // copy; doing it here means the page the reviewer sees and the
+                // PDF carries is straight too -- which is what a scan is
+                // expected to look like -- and the grid the benchmark measures
+                // sees the same pixels the engine will.
+                val straightened = runCatching { Deskew.autoRotate(page) }.getOrElse { page }
+                if (straightened !== page) notes.add("صفحه صاف شد")
+                straightened
             }
             AppLog.add(
                 "اسکن: برگه ${source.w}x${source.h} -> تلنگر ${warpTarget}px" +
