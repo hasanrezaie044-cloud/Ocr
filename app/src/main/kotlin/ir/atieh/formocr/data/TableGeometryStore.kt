@@ -36,11 +36,9 @@ object TableGeometryStore {
             append("savedAt=").append(savedAt).append('\n')
             append("signature=").append(signature).append('\n')
             if (note != null) append("note=").append(note.replace('\n', ' ')).append('\n')
-            append("geometry{
-")
+            append("geometry{\n")
             append(geometry.toText())
-            append("}
-")
+            append("}\n")
         }
 
         companion object {
