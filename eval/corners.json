@@ -10,7 +10,7 @@
       "source": "OUTLINE",
       "turn": 0,
       "reason": "برگه: چهار خط لبه بدون کانتور بسته (پهنا=82٪)؛ گوشه‌ها با گرادیان لبه تنظیم شدند (45.9px)",
-      "elapsedMs": 717,
+      "elapsedMs": 782,
       "quad": [
         [
           75.045067,
@@ -43,7 +43,7 @@
       "source": "NONE",
       "turn": 0,
       "reason": "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه",
-      "elapsedMs": 1046,
+      "elapsedMs": 744,
       "quad": null,
       "cornerErrorPct": null,
       "iou": null,
@@ -58,7 +58,7 @@
       "source": "NONE",
       "turn": 0,
       "reason": "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه",
-      "elapsedMs": 616,
+      "elapsedMs": 487,
       "quad": null,
       "cornerErrorPct": null,
       "iou": null,
@@ -73,7 +73,7 @@
       "source": "NONE",
       "turn": 0,
       "reason": "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه",
-      "elapsedMs": 555,
+      "elapsedMs": 422,
       "quad": null,
       "cornerErrorPct": null,
       "iou": null,
@@ -88,7 +88,7 @@
       "source": "LATTICE",
       "turn": 0,
       "reason": "برگه: شبکهٔ جدول (80733 پیکسل خط، روشنایی کادر 150) — کاغذ پیدا نشد، جدول لنگر شد",
-      "elapsedMs": 215,
+      "elapsedMs": 169,
       "quad": [
         [
           61.562939,
@@ -121,7 +121,7 @@
       "source": "LATTICE",
       "turn": 0,
       "reason": "برگه: شبکهٔ جدول (124516 پیکسل خط، روشنایی کادر 236) — کاغذ پیدا نشد، جدول لنگر شد",
-      "elapsedMs": 200,
+      "elapsedMs": 153,
       "quad": [
         [
           181.75061,
@@ -154,7 +154,7 @@
       "source": "LATTICE",
       "turn": 0,
       "reason": "برگه: شبکهٔ جدول (39972 پیکسل خط، روشنایی کادر 109) — کاغذ پیدا نشد، جدول لنگر شد",
-      "elapsedMs": 201,
+      "elapsedMs": 158,
       "quad": [
         [
           609.778137,
@@ -187,7 +187,7 @@
       "source": "LATTICE",
       "turn": 0,
       "reason": "برگه: شبکهٔ جدول (39917 پیکسل خط، روشنایی کادر 71) — کاغذ پیدا نشد، جدول لنگر شد",
-      "elapsedMs": 181,
+      "elapsedMs": 143,
       "quad": [
         [
           609.778137,
@@ -220,7 +220,7 @@
       "source": "LATTICE",
       "turn": 90,
       "reason": "برگه: شبکهٔ جدول (41211 پیکسل خط، روشنایی کادر 108) — کاغذ پیدا نشد، جدول لنگر شد — با چرخش 90°",
-      "elapsedMs": 439,
+      "elapsedMs": 363,
       "quad": [
         [
           463.403229,
@@ -253,7 +253,7 @@
       "source": "OUTLINE",
       "turn": 0,
       "reason": "برگه: چهار خط لبه بدون کانتور بسته (پهنا=82٪)؛ گوشه‌ها با گرادیان لبه تنظیم شدند (17.9px)",
-      "elapsedMs": 257,
+      "elapsedMs": 199,
       "quad": [
         [
           77.355171,
@@ -286,7 +286,7 @@
       "source": "NONE",
       "turn": 0,
       "reason": "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه",
-      "elapsedMs": 686,
+      "elapsedMs": 547,
       "quad": null,
       "cornerErrorPct": null,
       "iou": null,
