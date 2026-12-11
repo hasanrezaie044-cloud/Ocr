@@ -135,7 +135,18 @@ object PageLocator {
         // crop with its own guards, and this one only ever *adds* a result where
         // there was none.
         if (allowLattice) {
-            val lattice = runCatching { LatticeLocator.locate(gray) }.getOrNull()
+            // A thrown exception here used to disappear into runCatching{}.getOrNull()
+            // and look exactly like "this frame has no lattice", so a crash in the
+            // density map was indistinguishable, in every log a user can send, from
+            // a scene the stage was never designed for.  Behaviour is unchanged --
+            // a failure still means "carry on down the ladder" -- but it is now a
+            // line in the diagnostics.
+            val lattice = try {
+                LatticeLocator.locate(gray)
+            } catch (t: Throwable) {
+                AppLog.add("شبکهٔ جدول: استثنا در جست‌وجو", t)
+                null
+            }
             if (lattice != null) {
                 return Page(
                     lattice.quad, Source.LATTICE,

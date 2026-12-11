@@ -419,7 +419,12 @@ jobs:
           } > CI-FAILURE-LOG.md
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f CI-FAILURE-LOG.md eval/SCANNER-BENCHMARK.md 2>/dev/null || git add -f CI-FAILURE-LOG.md
+          # The corner measurement is written before its own assertions, so a
+          # failing gate still has the numbers next to it; without this it only
+          # reaches the repository on success, which is exactly backwards.
+          git add -f CI-FAILURE-LOG.md eval/SCANNER-BENCHMARK.md eval/corners.json 2>/dev/null \
+            || git add -f CI-FAILURE-LOG.md eval/SCANNER-BENCHMARK.md 2>/dev/null \
+            || git add -f CI-FAILURE-LOG.md
           git commit -m "ci: failure log for run $GITHUB_RUN_ID"
           git push || echo "::warning::could not push the failure log"
 

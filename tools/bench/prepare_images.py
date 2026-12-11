@@ -70,6 +70,30 @@ PAPER_LABELS = {
     "frame-sofa-825.png": [(188, 197), (631, 195), (633, 764), (191, 766)],
 }
 
+# The same capture, but the corners of the form's **printed table** inside it.
+#
+# `capture-cloth-2400x1800.jpg` is the page the app itself stored for a capture it
+# could not locate: the sheet lying on a patterned carpet and a table mat, at the
+# 2400x1800 the camera delivered, recovered from the searchable PDF the app
+# exported for that record (`/DCTDecode` stream, byte-identical to the stored
+# page -- the export embeds it untouched).  The raw camera frame was never sent,
+# so this processed page is the closest available fixture, and it is enough for
+# the question it has to answer: can the ladder find this scene at all?
+#
+# What the user saw on that record, in order: «برگه پیدا نشد», then a data table
+# whose cells came from a narrow strip in the middle of the page and a highlight
+# box two printed rows below the row it was asked about.  If the locator finds the
+# table here, the ladder can do the scene and the device failure is something the
+# capture path feeds it; if it does not, this fixture reproduces the report.
+TABLE_LABELS = {
+    "capture-cloth-2400x1800.jpg": {
+        # the sheet's own edges (blue in docs/img/table-cloth-quads.jpg)
+        "paper": [(573, 412), (1820, 395), (1815, 1392), (575, 1400)],
+        # the printed table's frame (red in the same image)
+        "table": [(636, 498), (1812, 480), (1810, 1356), (630, 1374)],
+    },
+}
+
 
 REFERENCE_SCANS = (
     "CamScanner ۲۰۲۶-۱۲-۰۸ ۲۲.۴۷.jpg",
@@ -118,6 +142,22 @@ def main():
                 "paper": [[round(x * k, 1), round(y * k, 1)] for x, y in label],
             })
 
+    # The capture the app could not locate, at its native size: downscaling it
+    # would answer a different question than the one the device asked.
+    for name, labels in TABLE_LABELS.items():
+        path = os.path.join(SAMPLES, name)
+        if not os.path.exists(path):
+            print(f"missing capture: {name}")
+            continue
+        slug = os.path.splitext(name)[0]
+        w, h, k = save(path, 0, os.path.join(OUT, f"{slug}.pgm"))
+        fixtures.append({
+            "file": f"{slug}.pgm", "w": w, "h": h, "source": name,
+            "expect": "table",
+            "paper": [[round(x * k, 1), round(y * k, 1)] for x, y in labels["paper"]],
+            "table": [[round(x * k, 1), round(y * k, 1)] for x, y in labels["table"]],
+        })
+
     photo = find("۲۳۳۵۴۷")
     if not photo:
         candidates = [p for p in jpegs()
@@ -140,7 +180,10 @@ def main():
             "generated_by": "tools/bench/prepare_images.py",
             "note": ("paper polygon per fixture, TL,TR,BR,BL, in that fixture's own "
                      "pixels; 'crop' means the sheet is in the frame and must be "
-                     "found, 'no-crop' means the fixture is already a page"),
+                     "found, 'no-crop' means the fixture is already a page, 'table' "
+                     "means the sheet's edge cannot be used and the printed table "
+                     "must be found instead -- those rows also carry the table's "
+                     "own polygon"),
             "fixtures": fixtures,
         }, f, ensure_ascii=False, indent=2)
     print(f"corners.json: {len(fixtures)} fixtures")

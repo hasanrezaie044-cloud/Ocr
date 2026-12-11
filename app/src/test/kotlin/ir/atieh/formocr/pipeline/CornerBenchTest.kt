@@ -41,7 +41,9 @@ class CornerBenchTest {
         val h: Int,
         val expect: String,
         /** Paper polygon, TL,TR,BR,BL, in this fixture's pixels. */
-        val paper: List<DoubleArray>
+        val paper: List<DoubleArray>,
+        /** The printed table's polygon, for `expect: "table"` rows. */
+        val table: List<DoubleArray>? = null
     )
 
     private fun labels(): List<Fixture>? {
@@ -59,12 +61,20 @@ class CornerBenchTest {
                 )
             } ?: return@mapNotNull null
             if (pts.size != 4) return@mapNotNull null
+            val tablePts = (f["table"] as? List<*>)?.mapNotNull { p ->
+                val pair = p as? List<*> ?: return@mapNotNull null
+                doubleArrayOf(
+                    (pair[0] as? Number)?.toDouble() ?: return@mapNotNull null,
+                    (pair[1] as? Number)?.toDouble() ?: return@mapNotNull null
+                )
+            }?.takeIf { it.size == 4 }
             Fixture(
                 file = f["file"] as? String ?: return@mapNotNull null,
                 w = (f["w"] as? Number)?.toInt() ?: 0,
                 h = (f["h"] as? Number)?.toInt() ?: 0,
                 expect = f["expect"] as? String ?: "crop",
-                paper = pts
+                paper = pts,
+                table = tablePts
             )
         }
     }
@@ -153,12 +163,14 @@ class CornerBenchTest {
             row["source"] = page.source.name
             row["reason"] = page.reason
             row["elapsedMs"] = elapsed
+            val tableLabel = f.table
             if (q == null) {
                 row["quad"] = null
                 row["cornerErrorPct"] = null
                 row["iou"] = null
                 row["paperCoverage"] = null
-                if (f.expect == "crop") missing.add(f.file)
+                row["tableCoverage"] = null
+                if (f.expect == "crop" || f.expect == "table") missing.add(f.file)
             } else {
                 val quad = quadOf(q)
                 val inter = area(clip(quad, f.paper))
@@ -168,6 +180,13 @@ class CornerBenchTest {
                 row["cornerErrorPct"] = round1(cornerErrorPct(quad, f.paper, gray.w, gray.h))
                 row["iou"] = round3(if (aq + ap - inter <= 0.0) 0.0 else inter / (aq + ap - inter))
                 row["paperCoverage"] = round3(if (ap <= 0.0) 0.0 else inter / ap)
+                // For a "table" row the question is the opposite one: the crop may
+                // stop at the printed frame, but it must contain all of it, and it
+                // must not be the whole photograph wearing a crop's clothes.
+                row["tableCoverage"] = if (tableLabel == null) null else
+                    round3(area(clip(quad, tableLabel)) / area(tableLabel))
+                row["cropOfTable"] = if (tableLabel == null) null else
+                    round3(aq / area(tableLabel))
             }
             measured.add(row)
         }
@@ -192,6 +211,30 @@ class CornerBenchTest {
         // border were the same line and two of the four sides cut it.  Measured
         // baseline (run 48771604967): 0.808 and 0.799; after the pad: 0.878 and
         // 0.885 on the two captures.
+        // A capture whose paper edge is unusable but whose printed table is in
+        // plain sight (the sheet on a patterned carpet, 2400x1800).  The sheet's
+        // margin carries nothing the grid reads, so the crop is allowed to stop
+        // at the table -- but it has to contain the table, and it has to be a
+        // crop: the whole frame is 4.2x the table's area and would pass a
+        // coverage test while having found nothing.
+        for (row in measured) {
+            if (row["expect"] != "table") continue
+            val file = row["file"]
+            val labelled = row["tableCoverage"] as? Double
+            assertTrue("$file: a crop must be produced", labelled != null)
+            val coverage = labelled ?: 0.0
+            assertTrue(
+                "$file: the crop covers only ${"%.3f".format(coverage)} of the printed " +
+                    "table - part of the form is outside the crop",
+                coverage >= 0.90
+            )
+            val ratio = row["cropOfTable"] as? Double ?: 0.0
+            assertTrue(
+                "$file: the crop is ${"%.2f".format(ratio)}x the table's area - that is a " +
+                    "crop of the photograph, not of the form",
+                ratio in 0.90..1.45
+            )
+        }
         for (row in measured) {
             if (row["expect"] != "crop") continue
             val coverage = row["paperCoverage"] as? Double ?: continue
