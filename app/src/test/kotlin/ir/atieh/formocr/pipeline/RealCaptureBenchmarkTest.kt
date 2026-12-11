@@ -114,6 +114,9 @@ class RealCaptureBenchmarkTest {
          */
         val pitch: Double,
         val scale: Double,
+        /** The detector's confidence and matched-rule count, 0 when no grid. */
+        val confidence: Float,
+        val ruleHits: Int,
         /** The column `ColumnTyper` re-typed, "c3 (تاریخ) 32/32", or "—". */
         val promoted: String,
         /** Cells in that column that carry date geometry (0 when none). */
@@ -124,15 +127,16 @@ class RealCaptureBenchmarkTest {
 
         fun row(): String = "| $label | ${pageW}x$pageH | $rows | ${columns.size} | " +
             "$dateCells | $skeletons | ${(skeletonRate * 100).toInt()}% | ${cellHeight}px | " +
-            "${"%.1f".format(pitch)} | ${"%.3f".format(scale)} | ${elapsedMs}ms | " +
+            "${"%.1f".format(pitch)} | ${"%.3f".format(scale)} | " +
+            "${"%.2f".format(confidence)} | $ruleHits | ${elapsedMs}ms | " +
             (if (columns.isEmpty()) "—" else columns.joinToString("،") { it.key }) +
             " | " + promoted
     }
 
     private fun header(): String =
         "| image | page | rows | columns | date cells | skeletons | rate | cell height | " +
-            "pitch | scale | time | columns found | generic date column |\n" +
-            "|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+            "pitch | scale | conf | rules | time | columns found | generic date column |\n" +
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
 
     private fun looksLikeDate(cell: Gray): Boolean =
         runCatching { DateSkeleton.outline(cell) }.getOrNull()
@@ -142,7 +146,7 @@ class RealCaptureBenchmarkTest {
         val grid = runCatching { FormGridDetector().detect(page) }.getOrNull()
             ?: return Measurement(
                 label, page.w, page.h, 0, emptyList(), -1, 0, 0, 0, elapsed,
-                0.0, 0.0, "—", 0
+                0.0, 0.0, 0f, 0, "—", 0
             )
         val cells = runCatching { CellExtractor.extract(grid, page) }.getOrDefault(emptyList())
 
@@ -168,7 +172,7 @@ class RealCaptureBenchmarkTest {
         return Measurement(
             label, page.w, page.h, grid.rows, grid.columns, grid.firstVisibleColumn,
             dateCells.size, ok, medianH, elapsed, grid.pitch, grid.scale,
-            promotedLabel, promotion?.dated ?: 0
+            grid.confidence, grid.ruleHits, promotedLabel, promotion?.dated ?: 0
         )
     }
 
@@ -291,6 +295,7 @@ class RealCaptureBenchmarkTest {
         // The four orientations are measured as well, because the broken run
         // rotated the page a quarter turn and the upright pass had been rejected
         // for finding 41 columns -- more columns than the form has.
+        val device = ArrayList<Measurement>()
         val devicePage = loadPgm("form-page-2130x3007.pgm")
         if (devicePage != null) {
             // One at a time, and built inside the loop: a 2130x3007 page is
@@ -307,6 +312,7 @@ class RealCaptureBenchmarkTest {
                 val image = make()
                 val t0 = System.currentTimeMillis()
                 val m = measure(label, image, System.currentTimeMillis() - t0)
+                device.add(m)
                 table.append("| ").append(m.row()).append('\n')
             }
         }
@@ -354,6 +360,12 @@ class RealCaptureBenchmarkTest {
               (`pitch=۵۵٫۳، scale=۰٫۹۰۶`).  A grid fitted to the wrong thing
               shows up here first: the report's broken run read the same sheet
               at `pitch=۲۱٫۷، scale=۰٫۳۵۶`.
+            * *conf*, *rules* — the detector's confidence (0..1, capped at 0.5
+              for a generic table) and the number of printed rules that matched
+              the fit.  These two plus the row count are the whole input to
+              `OrientationRules.score`, so a row where the upside-down candidate
+              would outscore the upright one can be *computed* from this table
+              instead of argued about.
             * *skeletons* — how many of them segment into the ten-slot 4-2-2
               skeleton `DateSkeleton` needs.  This is the stage the device log
               named when it read 0 of 38 dates from a camera capture; the device
@@ -406,6 +418,34 @@ class RealCaptureBenchmarkTest {
                 "measured: " + measured.joinToString("; ") { "${it.label}=${it.promoted}" },
             cropped != null && cropped.promotedDated >= 15
         )
+
+        // The device report's own sheet.  Measured on a clean page of this form
+        // (run 48828747599): 38 rows x 11 template columns, 38 date cells, 37 of
+        // 38 skeletons at native size and 38/38 at 1700 px, pitch 61.5 / scale
+        // 1.008 and 49.1 / 0.804.  Those are the numbers this fixture exists to
+        // hold: the broken run read the same sheet at 32x15, 0 rules, scale
+        // 0.356, so the detector *can* read this paper and the capture path is
+        // what has to be fixed upstream.
+        val deviceUpright = device.filter { it.label.contains("۰°") }
+        assertTrue("the device page must be measured upright at least once", deviceUpright.size >= 1)
+        for (m in deviceUpright) {
+            assertEquals("${m.label}: this sheet is 38 rows", 38, m.rows)
+            assertEquals(
+                "${m.label}: this sheet is 11 columns and the template must match all of them",
+                11, m.columns.size
+            )
+            assertEquals("${m.label}: 38 date cells", 38, m.dateCells)
+            assertTrue(
+                "${m.label}: the date column must segment, got ${m.skeletons}/${m.dateCells}",
+                m.dateCells > 0 && m.skeletonRate >= 0.90
+            )
+        }
+        // The same page a quarter turn away has no lattice at all.  This is the
+        // property the 2026-12-10 gate relies on: a sideways guess is not a
+        // table, and must not be able to win the orientation search.
+        for (m in device.filter { it.label.contains("۹۰°") || it.label.contains("۲۷۰°") }) {
+            assertEquals("${m.label}: a quarter turn away has no lattice", 0, m.rows)
+        }
 
         // The capture: processed, and not worse than the old path.
         assertTrue(
