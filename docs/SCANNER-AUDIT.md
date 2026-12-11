@@ -585,7 +585,37 @@ lock on such a scene — the preview will still say «همهٔ لبه‌های �
 the fact instead. Teaching the preview the same trick is a separate change with
 its own per-frame budget.
 
-## Implementation order (evidence first, smallest change that moves a number)## Implementation order (evidence first, smallest change that moves a number)## Implementation order (evidence first, smallest change that moves a number)
+### J. From "the capture reads nothing" to a page the grid can read
+
+§I ended with the capture located but unread: 0 rows on the crop, and 37-45 px
+per printed row against 55 in the scan of the same sheet.  Four changes, each
+measured before and after (runs 48854143730, 48856563158, 48857253432,
+48860868309):
+
+| change | why | measured |
+|---|---|---|
+| `PageLocator` retries the ladder at 90°/270° | every rung hunts horizontal rules; a sideways form has none | `cloth-rot90`: NONE → LATTICE, table coverage 0.949 |
+| the page is straightened in the pipeline (`Deskew`), not only inside `OcrEngine` | on this project's own reference page 1.0° of tilt takes 43 rules to 0 | carpet capture: **0 rows → 38 rows** at 31.8 px pitch |
+| the warp's orientation is decided by the grid, not by the shape of the page box | a foreshortened upright page has a landscape box: the old rule turned it on its side (14 "rows" = the 12 column boundaries) | the page stored is upright; `Perspective.rectify` takes the angle |
+| the form's known shape replaces the measured one *only where the box contradicts it* | the corners cannot determine a page's aspect; this capture is squashed 1.45x | turned variant of the same capture: **39 rows, 11 template columns, 38 date cells** |
+
+The shape prior is deliberately narrow.  Applying A4 to every page cost scan 1
+twelve template hits (12 → 4) and dropped its confidence from 1.00 to 0.50 for a
+2.5 % change in width, because a real scan is cropped by its own edges and is not
+exactly A4.  It is therefore used only when the page box is *wider than tall* for
+printed matter that is taller than wide -- the one case the corners cannot
+resolve, where the sheet is either lying sideways or was seen at an angle steep
+enough to squash it -- and the grid's four-angle search decides which.
+
+What is still open, stated plainly: the same capture, upright in the frame,
+gives 38 rows at a 36.9 px pitch and a sixteen-column generic lattice with no
+dates, while the same pixels rotated give 39 rows at 44.4 px, eleven template
+columns and 38 dates.  Both crops are the table; the difference is the
+resampling, and at 27 px per printed row in the source the row pitch the ladder
+finds is not stable.  That instability -- not the locator, not the orientation,
+not the shape -- is what remains between this capture and a full read.
+
+## Implementation order (evidence first, smallest change that moves a number)## Implementation order (evidence first, smallest change that moves a number)## Implementation order (evidence first, smallest change that moves a number)## Implementation order (evidence first, smallest change that moves a number)
 
 1. ~~Contours + quad fit + ranking~~ — **rejected by measurement** (§D): the
    edge map has no region of 12 % of the frame on either photograph, and the
