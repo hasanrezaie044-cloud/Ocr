@@ -176,6 +176,54 @@ This is stage 2b of the ladder (`PageLocator` → `LatticeLocator`), it runs onl
 where the earlier stages returned nothing, and its corners come from four least
 squares fits to the outermost rules of each side, not from the block bounds.
 
+### E. The page's aspect ratio: Zhang–He, and A4 only when it is A4
+
+`Perspective.rectify` sized its output from the quad's own sides. A photographed
+page is a **trapezium**: the near edge projects longer than the far one, so the
+mean of the two short sides over the mean of the two long ones overstates the
+width, and the error goes straight into every cell's height-to-width ratio after
+rectification — i.e. into row segmentation.
+
+Measured, by projecting an A4 rectangle through a pinhole camera and comparing
+the two estimators:
+
+| tilt | mean-side ratio | error | Zhang–He ratio | error |
+|---|---|---|---|---|
+| 12° | 0.7149 | +1.1 % | 0.7071 | +0.00 % |
+| 20° | 0.7218 | +2.1 % | 0.7071 | +0.00 % |
+| 30° | 0.7876 | +11.4 % | 0.7071 | +0.00 % |
+| 35°, yaw 25° | 0.7458 | +5.5 % | 0.7071 | +0.00 % |
+
+(truth 0.7071; the estimate reproduces it for f = 1000, 1500 and 2500 px alike,
+i.e. it does not need the camera.) With the corners jittered by up to ±3 px over
+1 080 trials the error stays at 0.03–0.25 % median and ≤ 3 % at the 95th
+percentile.
+
+The method is Zhang & He's: the quad's two vanishing points must be orthogonal
+in the camera frame, which fixes the focal length; the ratio is then the value at
+which `K⁻¹H` decomposes into two orthogonal axes of equal length, found by a
+60-point log scan plus golden section — one 8×8 solve per evaluation, under a
+millisecond per capture.
+
+**The guards are the interesting part, and every one of them was needed by a real
+file in this repository:**
+
+| input | unguarded Zhang–He | guard that fires |
+|---|---|---|
+| axis-aligned crop | no vanishing point | parallel sides |
+| the sofa capture's lattice quad | f² < 0 | negative focal |
+| 2 992² photo's page quad | ratio **1.000** (a square), residual 0.11 | residual > 1e-3 (noise measures 1e-14) |
+| the same quad | a square is 41 % off the sides | deviation > 25 % from the mean-side ratio |
+
+With those four, the real photograph's page quad comes out at 0.730 short:long —
+3.3 % wide, because its perspective is too weak for the vanishing points to be
+believable. That is what the **A4 normalisation** is for: when the measured
+ratio is within 3.5 % of 210:297 it is set to 210:297 exactly, so the rectified
+page is A4 to the pixel and everything the grid detector knows about the form's
+paper holds again. A sheet that is genuinely not A4 is untouched — US Letter is
+0.773, 9 % away — and so is every table crop (the photo's lattice is 0.824, the
+sofa's 0.751), which must keep its measured shape because it is not a page.
+
 ## Implementation order (evidence first, smallest change that moves a number)
 
 1. ~~Contours + quad fit + ranking~~ — **rejected by measurement** (§D): the
@@ -185,8 +233,10 @@ squares fits to the outermost rules of each side, not from the block bounds.
 2. **Polarity-agnostic acceptance** (items 3 + 4): paper-border veto **done**,
    lattice anchor **done** (§D, `LatticeLocator`); seam test for the sofa's
    *page* edge (the lattice there sits inside the sheet) is still open.
-3. **Aspect from the homography** (Zhang–He). Acceptance: a synthetic quad skewed
-   by a known perspective rectifies to the source aspect within 2 %.
+3. ~~Aspect from the homography~~ — **done** (§E): measured 0.03–0.25 % error on
+   noisy synthetic projections against 1.1–11.4 % for the mean-side estimate,
+   with four guards that all fire on real files, plus A4 normalisation at a 3.5 %
+   tolerance.
 4. Only then: threshold window vs. stroke width, and any OCR work.
 
 Each step ships as its own commit with its own test, and the release APK is

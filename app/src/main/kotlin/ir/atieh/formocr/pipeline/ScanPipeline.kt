@@ -144,6 +144,11 @@ object ScanPipeline {
         val rectified: Gray
         val quad = page.quad
         if (quad != null) {
+            val aspect = Perspective.measureAspect(quad, source.w, source.h)
+            AppLog.add(
+                "اسکن: نسبت کوتاه/بلند ${(aspect.ratio * 100).roundToInt()}٪ " +
+                    "(${aspect.source.labelFa}، از اضلاع ${(aspect.measured * 100).roundToInt()}٪)"
+            )
             val avail = availableLongEdge(quad)
             val desired = requestedLongEdge.toDouble()
             // Warp target: never shrink a lot inside the warp (bilinear point
