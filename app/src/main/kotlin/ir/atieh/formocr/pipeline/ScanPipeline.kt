@@ -4,6 +4,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * The professional scan pipeline: capture in, OCR-ready page out.
@@ -73,16 +74,37 @@ object ScanPipeline {
     private const val ENLARGE_MAX = 2.5
 
     /**
-     * Rows at which a warp is accepted without comparing it to the alternative.
+     * Long edge of the throwaway warps the orientation is decided on.
      *
-     * The form has 38 rows and a sideways page reports its twelve column
-     * boundaries as rows, so anything in the twenties and up is the table as it
-     * should be and needs no second opinion.
+     * The probe only compares a capture with itself, turned a quarter, so a
+     * small copy answers it as well as a full one: the question is whether the
+     * rules in it form a table at all, and a table's forty rows are as visible
+     * at 500 px as at 2000.
      */
-    private const val UNAMBIGUOUS_ROWS = 20
+    private const val PROBE_WARP = 500
 
-    /** Long edge of the copy the orientation probe reads. */
-    private const val PROBE_LONG_EDGE = 900
+    /**
+     * Row counts that count as "the table" when the orientation is chosen.
+     *
+     * The form has 38-42 rows depending on the month; a sideways page reports
+     * about twelve.  The band has to separate those two cases only -- it does
+     * not accept a grid, and a capture that lands outside it in both
+     * orientations is left as it was.
+     */
+    private val PROBE_PLAUSIBLE = 20..60
+
+    /** Rows the form prints, for the pixels-per-row estimate. */
+    private const val FORM_ROWS = 39.0
+
+    /**
+     * Pixels per printed row below which a capture is called small.
+     *
+     * Measured on this project's own fixtures: the form reads 38 rows and 38
+     * dates at 55 px per row, 37 of 38 at 45, and returns nothing at 27
+     * (`capture-cloth-2400x1800`, the report's carpet photo).  40 is the line
+     * between "worth reading" and "ask for a closer capture".
+     */
+    private const val SMALL_SHEET_PX_PER_ROW = 40.0
 
     /** Below this a page is not worth enlarging; the capture simply is small. */
     const val MIN_LONG_EDGE = 1500
@@ -161,6 +183,29 @@ object ScanPipeline {
                 "اسکن: نسبت کوتاه/بلند ${(aspect.ratio * 100).roundToInt()}٪ " +
                     "(${aspect.source.labelFa}، از اضلاع ${(aspect.measured * 100).roundToInt()}٪)"
             )
+            // How many pixels a printed row gets is the number that decides
+            // whether this capture can be read at all, and it is known here,
+            // before the warp: the page's own area divided by the rows it
+            // prints.  Measured on the report's captures, the form reads at ~55
+            // px per row and stops at ~37; the carpet capture was 27.  Saying so
+            // is the difference between "برگه پیدا نشد" and a user who knows to
+            // step closer.
+            runCatching {
+                val wTop = hypot((quad.x[1] - quad.x[0]).toDouble(), (quad.y[1] - quad.y[0]).toDouble())
+                val wBot = hypot((quad.x[2] - quad.x[3]).toDouble(), (quad.y[2] - quad.y[3]).toDouble())
+                val hLeft = hypot((quad.x[3] - quad.x[0]).toDouble(), (quad.y[3] - quad.y[0]).toDouble())
+                val hRight = hypot((quad.x[2] - quad.x[1]).toDouble(), (quad.y[2] - quad.y[1]).toDouble())
+                val side = sqrt(((wTop + wBot) / 2.0) * ((hLeft + hRight) / 2.0))
+                val perRow = side / FORM_ROWS
+                if (perRow < SMALL_SHEET_PX_PER_ROW) {
+                    val msg = "برگه در کادر کوچک است: هر ردیف حدود ${perRow.roundToInt()} پیکسل " +
+                        "(برای خواندن دست‌کم ${SMALL_SHEET_PX_PER_ROW.roundToInt()} لازم است)؛ " +
+                        "نزدیک‌تر عکس بگیرید تا برگه بیشتر کادر را پر کند"
+                    notes.add(msg)
+                    AppLog.add("اسکن: $msg")
+                }
+            }
+
             val avail = availableLongEdge(quad)
             val desired = requestedLongEdge.toDouble()
             // Warp target: never shrink a lot inside the warp (bilinear point
@@ -211,19 +256,26 @@ object ScanPipeline {
                 // scan by scoring all four with the template; the page it
                 // stores is its chosen one (`deskewed`), so the reviewer and
                 // the PDF still see the form upright.
-                val natural = Perspective.rectify(source, quad, warpTarget)
-                val score = natural?.let { tableRows(it) } ?: 0
-                if (score >= UNAMBIGUOUS_ROWS) {
-                    natural
-                } else {
-                    val turned = Perspective.rectify(source, quad, warpTarget, quarterTurn = true)
-                    val turnedScore = turned?.let { tableRows(it) } ?: 0
-                    AppLog.add(
-                        "اسکن: جهت با محتوا سنجیده شد — طبیعی=$score ردیف، " +
-                            "یک‌چهارم‌دور=$turnedScore ردیف"
-                    )
-                    if (turned != null && turnedScore > score) turned else natural
-                }
+                // Which way is upright is decided by asking the grid, on two
+                // throwaway warps a fifth of the size.  The question is not
+                // "which orientation has more lines" -- a sideways page has the
+                // same number of them, swapped -- but "which one is a *table*",
+                // and only the detector answers that: a sideways form reports
+                // its twelve column boundaries as rows, which is not a table
+                // either.  The turn is therefore taken only when it produces a
+                // plausible row count and the unturned page does not.
+                val probeTarget = min(warpTarget, PROBE_WARP)
+                val naturalSmall = Perspective.rectify(source, quad, probeTarget)
+                val naturalRows = naturalSmall?.let { probeRows(it) } ?: 0
+                val turnedSmall = Perspective.rectify(source, quad, probeTarget, quarterTurn = true)
+                val turnedRows = turnedSmall?.let { probeRows(it) } ?: 0
+                val quarterTurn = turnedRows in PROBE_PLAUSIBLE && naturalRows !in PROBE_PLAUSIBLE
+                AppLog.add(
+                    "اسکن: جهت با محتوا سنجیده شد — ردیف طبیعی=$naturalRows، " +
+                        "یک‌چهارم‌دور=$turnedRows → " +
+                        (if (quarterTurn) "صفحه یک‌چهارم دور چرخیده" else "صفحه همان‌طور که هست")
+                )
+                Perspective.rectify(source, quad, warpTarget, quarterTurn = quarterTurn)
             } catch (t: Throwable) {
                 CrashLog.record("اصلاح پرسپکتیو صفحه شکست خورد", t)
                 null
@@ -314,20 +366,13 @@ object ScanPipeline {
     }
 
     /**
-     * How many table rows the cheap probe sees in [page], 0 when it sees none.
+     * Rows the grid finds in a throwaway warp, 0 when it finds no grid at all.
      *
-     * The same first stage the live preview runs, on a downscaled copy: it
-     * answers "do the rules here run across, or down?" without the cost of a
-     * full grid fit.  Used only to choose between two warps of the same capture,
-     * so a consistent, cheap signal is all it has to be.
+     * Used only to compare a capture with itself turned a quarter, so a wrong
+     * number is harmless as long as it is *consistent*.
      */
-    private fun tableRows(page: Gray): Int = try {
-        val small = if (max(page.w, page.h) > PROBE_LONG_EDGE) {
-            ImageOps.downscale(page, PROBE_LONG_EDGE)
-        } else {
-            page
-        }
-        FormGridDetector().hint(small)?.rows ?: 0
+    private fun probeRows(page: Gray): Int = try {
+        FormGridDetector().detect(page)?.rows ?: 0
     } catch (t: Throwable) {
         0
     }

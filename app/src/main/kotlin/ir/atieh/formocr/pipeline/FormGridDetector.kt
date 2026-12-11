@@ -57,19 +57,7 @@ class FormGridDetector(
      * out of the text, and dropping it there floods the row list with text
      * runs.
      */
-    private val minColumnSupport: Float = 0.12f,
-
-    /**
-     * Coverage a row boundary needs when the page is faint enough that the
-     * ordinary bar finds fewer than four rules.
-     *
-     * Measured on the carpet capture (`capture-cloth-2400x1800`): this is the
-     * lowest bar at which the 38 printed rules separate from the rows of text,
-     * with the coverage profile taken over a vertically dilated mask.  It is a
-     * *fallback* bar, applied only after the primary one has already failed, so
-     * a page that reads today is measured exactly as it was.
-     */
-    private val faintRowCoverage: Float = FAINT_ROW_COVERAGE
+    private val minColumnSupport: Float = 0.12f
 ) {
 
     companion object {
@@ -85,14 +73,6 @@ class FormGridDetector(
          * show 0.55 and above, stacked text shows under 0.2.
          */
         const val MIN_RULE_CONTINUITY = 0.45f
-
-        /**
-         * The row-coverage bar used when the ordinary one finds under four
-         * rules -- see [faintRowCoverage].  0.12 measured on the carpet capture
-         * as the point where its 38 printed rules separate from its rows of
-         * text once the mask is vertically dilated.
-         */
-        private const val FAINT_ROW_COVERAGE = 0.12f
     }
 
     /** Detected geometry, in the plane of the image that was passed in. */
@@ -200,31 +180,7 @@ class FormGridDetector(
         val hWidth = max(1, hSpan[1] - hSpan[0])
         val hMask = ImageOps.openHorizontal(ink, max(24, hWidth / 28))
         val hCov = ImageOps.rowCoverage(hMask, hSpan[0], hSpan[1], dilate = false)
-        var hRows = findRuleRows(hCov, minRowCoverage)
-        var faint = false
-        if (hRows.size < 4) {
-            // A capture that was never sharp -- the sheet at a third of the
-            // frame, or foreshortened by the camera angle -- has rules that the
-            // horizontal opening breaks into dashes.  Measured on the report's
-            // carpet capture: peak coverage 0.37 against 0.99 on a scan of the
-            // same sheet, and at the 0.25 bar that is *two* rules for a
-            // thirty-eight row table.  The vertical neighbour restores the
-            // continuity the print has, and the bar drops to where those rules
-            // separate from text; whether what comes back is a table or a page
-            // of writing is then decided by the even-ladder search below, not
-            // here.
-            val soft = ImageOps.rowCoverage(hMask, hSpan[0], hSpan[1], dilate = true)
-            val softRows = findRuleRows(soft, FAINT_ROW_COVERAGE)
-            if (softRows.size >= 4) {
-                hRows = softRows
-                faint = true
-                AppLog.add(
-                    "تشخیص جدول: خطوط محو — ${softRows.size} خط با پوشش بیشینه=" +
-                        "${"%.2f".format(soft.maxOrNull() ?: 0f)} " +
-                        "(آستانهٔ اصلی ${minRowCoverage} فقط ${findRuleRows(hCov, minRowCoverage).size} خط داد)"
-                )
-            }
-        }
+        val hRows = findRuleRows(hCov, minRowCoverage)
         if (hRows.size < 4) {
             // This is the failure the device reported, and the message now
             // carries the numbers needed to tell its causes apart.
@@ -307,7 +263,7 @@ class FormGridDetector(
         val scale = FormTemplate.WIDTH_PER_PITCH * pitch / FormTemplate.TOTAL_UNITS
         if (scale <= 0.0) return null
         AppLog.add(
-            "تشخیص جدول: ${rows} ردیف" + (if (faint) " (خطوط محو)" else "") + "، pitch=${"%.1f".format(pitch)}، " +
+            "تشخیص جدول: ${rows} ردیف، pitch=${"%.1f".format(pitch)}، " +
                 "${vRules.size} خط عمودی، scale=${"%.4f".format(scale)}، " +
                 "ضخامت جوهر=${"%.3f".format(inkCoverage)}"
         )
