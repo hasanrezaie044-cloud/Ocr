@@ -202,7 +202,14 @@ class RealCaptureBenchmarkTest {
                 }
             }
         }
-        val file = File(path)
+        // The Gradle test's working directory is `app/`, so a bare relative
+        // path lands in the module and the workflow's `git add` never sees it.
+        // Same root discovery as [writeReport]: the directory that already has
+        // an `eval/` beside it.
+        val root = sequenceOf("..", ".", "../..").map { File(it) }.firstOrNull {
+            File(it, "eval").isDirectory
+        } ?: return
+        val file = File(root, path)
         file.parentFile?.mkdirs()
         file.outputStream().buffered().use { o ->
             o.write("P5\n${out.w} ${out.h}\n255\n".toByteArray())
