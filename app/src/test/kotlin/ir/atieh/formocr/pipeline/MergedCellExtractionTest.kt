@@ -88,6 +88,42 @@ class MergedCellExtractionTest {
     }
 
     @Test
+    fun theHeaderBandIsNotDataRowOne() {
+        // The reported bug, without any image: a lattice whose first band is the
+        // printed column-header row must number the *second* band as data row 1.
+        val g = grid(
+            columnBounds = intArrayOf(60, 180, 300, 420),
+            rowTops = intArrayOf(40, 140, 200, 260, 320)
+        )
+        val page = page()
+        // Ink in the header band and in the first two data bands, none in the last.
+        for (x in 80 until 400 step 4) page[x, 90] = 30       // header band text
+        for (x in 80 until 400 step 6) page[x, 170] = 30      // data row 1
+        for (x in 80 until 400 step 6) page[x, 230] = 30      // data row 2
+
+        val withHeader = CellExtractor.extract(g, page, headerRows = 1)
+        assertEquals("شمارهٔ اولین ردیف داده باید ۱ باشد", 1, withHeader.minOf { it.row })
+        val firstData = withHeader.first { it.row == 1 }
+        assertEquals(
+            "ردیف ۱ باید از باند دوم شروع شود",
+            140f.toDouble(),
+            firstData.rect.top.toDouble(),
+            0.5
+        )
+        // The blank trailing band is not exported as an empty row.
+        assertTrue(
+            "باند بی‌جوهر نباید ردیف داده شود",
+            withHeader.none { it.rect.top >= 320f }
+        )
+
+        // And without the header convention the header band *is* row 1 -- the old
+        // behaviour, kept explicit so the difference is a tested fact.
+        val noHeader = CellExtractor.extract(g, page, headerRows = 0)
+        assertEquals(1, noHeader.minOf { it.row })
+        assertEquals(40f.toDouble(), noHeader.first { it.row == 1 }.rect.top.toDouble(), 0.5)
+    }
+
+    @Test
     fun aStructureOfTheWrongSizeIsIgnored() {
         // A structure measured on a different grid must not silently drop slots.
         val g = grid(

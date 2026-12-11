@@ -5,7 +5,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
-import javax.imageio.ImageIO
 
 /**
  * The supplied work form, as a regression fixture.
@@ -23,20 +22,63 @@ import javax.imageio.ImageIO
  */
 class ReferenceFormTest {
 
+    /**
+     * Reads the fixture, a binary PGM.
+     *
+     * Not a JPEG: `javax.imageio` is part of java.desktop and Android's unit-test
+     * classpath does not have it (nor does `BitmapFactory` work off-device), so
+     * the fixture is plain greyscale bytes that any JVM can read with
+     * `DataInputStream`.  The image itself is the user's own scan, downscaled to
+     * 1200 px wide -- the detector works at 420 px internally, so nothing that
+     * matters is lost.
+     */
     private fun loadReference(): Gray? {
-        val img = runCatching {
-            javaClass.classLoader?.getResourceAsStream("forms/form_reference.jpg")?.use { ImageIO.read(it) }
-        }.getOrNull()
-            ?: runCatching {
-                val f = File("src/test/resources/forms/form_reference.jpg")
-                if (f.exists()) ImageIO.read(f) else null
-            }.getOrNull()
+        val stream = javaClass.classLoader?.getResourceAsStream("forms/form_reference.pgm")
+            ?: run {
+                val f = File("src/test/resources/forms/form_reference.pgm")
+                if (f.exists()) java.io.FileInputStream(f) else null
+            }
             ?: return null
-        val w = img.width
-        val h = img.height
-        val argb = IntArray(w * h)
-        img.getRGB(0, 0, w, h, argb, 0, w)
-        return ImageOps.fromArgb(argb, w, h)
+        return stream.use { input ->
+            val data = java.io.DataInputStream(java.io.BufferedInputStream(input))
+            val magic = StringBuilder()
+            while (magic.length < 2) {
+                val c = data.read()
+                if (c < 0) return@use null
+                if (c.toChar().isWhitespace()) continue
+                magic.append(c.toChar())
+            }
+            if (magic.toString() != "P5") return@use null
+            var w = -1
+            var h = -1
+            var maxv = -1
+            var token = StringBuilder()
+            while (maxv < 0) {
+                val c = data.read()
+                if (c < 0) return@use null
+                val ch = c.toChar()
+                if (ch.isWhitespace()) {
+                    if (token.isEmpty()) continue
+                    val v = token.toString().toInt()
+                    token = StringBuilder()
+                    when {
+                        w < 0 -> w = v
+                        h < 0 -> h = v
+                        else -> maxv = v
+                    }
+                } else {
+                    token.append(ch)
+                }
+            }
+            if (w <= 0 || h <= 0) return@use null
+            val gray = Gray.of(w, h, 255)
+            val row = ByteArray(w)
+            for (y in 0 until h) {
+                data.readFully(row)
+                for (x in 0 until w) gray.data[y * w + x] = row[x]
+            }
+            gray
+        }
     }
 
     @Test
