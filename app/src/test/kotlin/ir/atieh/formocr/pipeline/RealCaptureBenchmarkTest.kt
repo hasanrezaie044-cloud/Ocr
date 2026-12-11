@@ -349,6 +349,7 @@ class RealCaptureBenchmarkTest {
         // as a grid that cannot read the page it just cut out.
         val turnedCapture = loadPgm("cloth-rot90.pgm")
         var turnedMeasure: Measurement? = null
+        var turnedUpright: List<Measurement> = emptyList()
         if (turnedCapture != null) {
             val t0 = System.currentTimeMillis()
             val run = ScanPipeline.run(turnedCapture, allowExtent = true)
@@ -359,6 +360,23 @@ class RealCaptureBenchmarkTest {
             )
             turnedMeasure = m
             table.append("| ").append(m.row()).append('\n')
+            // The crop arrives turned; the engine's orientation search will
+            // score all four right angles on it.  These two rows are the
+            // geometry half of that search (the template, which is what
+            // `OrientationRules.mayRotate` requires before it will turn a
+            // page), so the product's ability to read a turned frame is
+            // measured here instead of asserted from a device log.
+            turnedUpright = listOf(90, 270).map { deg ->
+                val t = System.currentTimeMillis()
+                val up = ImageOps.rotateRightAngle(run.rectified, deg)
+                val mu = measure(
+                    "برداشت چرخیدهٔ ۹۰° — کادر با چرخش ${deg}°",
+                    up,
+                    System.currentTimeMillis() - t
+                )
+                table.append("| ").append(mu.row()).append('\n')
+                mu
+            }
         }
 
         // ---- the one capture that is not a scan ---------------------------
@@ -550,6 +568,18 @@ class RealCaptureBenchmarkTest {
         // engine for the 180-degree verdict).  Asserting `rows in 22..46` here
         // was wrong twice over: it failed on a page the product does read, and
         // it would have passed by accident on a rotation.
+        // At least one right angle of the crop must match the eleven-column
+        // template; otherwise the engine's search has nothing to choose on a
+        // turned capture and the locator fix would only move the failure.
+        if (turnedUpright.isNotEmpty()) {
+            assertTrue(
+                "no right angle of the turned crop matches the form's template: " +
+                    turnedUpright.joinToString("; ") {
+                        "${it.label}=${it.rows}x${it.columns.size} for ->${it.skeletons} dates"
+                    },
+                turnedUpright.any { it.rows in 22..46 && it.columns.size == 11 }
+            )
+        }
         turnedMeasure?.let { m ->
             assertTrue(
                 "${m.label}: the page must be cut out of the turned frame, got " +
