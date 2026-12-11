@@ -141,8 +141,7 @@ object PageLocator {
                     lattice.quad, Source.LATTICE,
                     "برگه: شبکهٔ جدول (${lattice.rules} پیکسل خط، " +
                         "روشنایی کادر ${lattice.borderMedian.roundToInt()}) — " +
-                        "کاغذ پیدا نشد، جدول لنگر شد" +
-                        (if (lattice.clipped) " — لبهٔ برگه از کادر بیرون زده" else "")
+                        "کاغذ پیدا نشد، جدول لنگر شد"
                 )
             }
         }

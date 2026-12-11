@@ -132,20 +132,45 @@ darker than its own wide neighbourhood, closed 9 px, opened along each axis at
 5 % of the frame, then counted per 16 px block and thresholded at 18 % of the
 busiest block. The largest connected block region is the table in every case:
 
-| image (700 px working width) | rule density h/v | dense bbox | area | frame-border median / share ≥ 210 | verdict |
-|---|---|---|---|---|---|
-| 2 992² photo, form on a wooden floor | .093/.045 | (112,144)–(640,592) | 48.3 % | 151 / 0.01 | crop |
-| 825×1090 capture, form on a white sofa | .140/.078 | (192,240)–(512,672) | 21.3 % | 236 / 0.72 | crop |
-| CamScanner scan of the form | .093/.024 | (16,16)–(672,912) | 85.3 % | 254 / 0.93 | **no crop** |
-| the reference scan this project ships | identical to the above | (16,16)–(672,912) | 85.3 % | 254 / 0.93 | **no crop** |
+All figures at a 700 px working width, block cut 18 %, on the files CI prepares
+with `tools/bench/prepare_images.py`:
 
-The last two rows are why this stage must be paired with a veto rather than used
-alone: **a scan is itself a lattice inside a paper frame**, and cropping it to
-its table would be the «same image, different table structure» bug in a new
-disguise. The veto is the frame's own border band — outer 6 % of the short side
-— being paper (median ≥ 240 *and* ≥ 88 % of it above 210). The two populations
-are far apart (0.01, 0.72 against 0.93) and the sofa, white paper on white
-upholstery, lands on the correct side.
+| image | dense bbox | area | clear of the frame | border median / share ≥ 210 | rejected by | verdict |
+|---|---|---|---|---|---|---|
+| 2 992² photo, form on a wooden floor | (96,144)–(640,592) | 49.7 % | 8.6 % | 150.6 / 0.006 | — | **crop** |
+| 825×1030 capture, form on a white sofa | (192,192)–(528,624) | 23.7 % | 24.6 % | 236.4 / 0.779 | — | **crop** |
+| scan 1 — CamScanner, the reference scan | (16,32)–(672,912) | 83.0 % | 2.3 % | 254.8 / 0.878 | area cap | no crop |
+| the reference form fixture | (16,16)–(672,912) | 85.3 % | 2.3 % | 254.8 / 0.878 | area cap | no crop |
+| scan 3 — SnapScanner, 1 700 px | (16,16)–(672,880) | 83.0 % | 2.3 % | 255.0 / 0.886 | area + border | no crop |
+| scan 2 — CamScanner ۲۳.۳۰ | (16,16)–(672,848) | 79.9 % | 2.3 % | 239.0 / 0.637 | margin | no crop |
+| scan 4 — SnapScanner, 1 104 px | (0,0)–(688,1296) | 97.0 % | 0 % | 254.3 / 0.803 | area + margin | no crop |
+| the app's own processing screenshot (form cut off) | (0,288)–(688,1456) | 75.8 % | **0 %** | 193.8 / 0.385 | margin | no crop |
+
+The last four rows are why this stage must be paired with vetoes rather than
+used alone. **A scan is itself a lattice inside a paper frame**, and cropping it
+to its table would be the «same image, different table structure» bug in a new
+disguise. Three vetoes, all measured here:
+
+* **the frame's own border band is paper** — outer 6 % of the short side,
+  median ≥ 240 *and* ≥ 88 % of it above 210. The populations are wide apart
+  (0.006 and 0.78 against 0.88, 0.89) and the sofa, white paper on white
+  upholstery, lands on the correct side;
+* **the lattice keeps a margin from the frame** — at least 5 % of the short
+  side, because a sheet with scene around it always leaves some, and a lattice
+  that reaches the edge means the surroundings were never photographed. Both
+  real captures clear it by 8.6 % and 24.6 %; scans 2 and 4 and the screenshot
+  clear it by 2.3 %, 0 % and 0 %;
+* **the lattice is not almost the whole frame** — a 80 % cap, which on its own
+  catches the three full-page scans (83–97 %).
+
+No single veto covers every row — scan 2 is at 0.637 and scan 4 at 0.803 on the
+border test, and the reference scan sits on 0.878 against a 0.88 bar —
+which is exactly why there are three of them and why the numbers are published
+here rather than a claim that one threshold works.
+
+The margin veto is not cosmetic: without it the app's own processing screenshot
+was cropped to the visible part of its table and its grid fell from 34 rows to
+17 (`RealCaptureBenchmarkTest`).
 
 This is stage 2b of the ladder (`PageLocator` → `LatticeLocator`), it runs only
 where the earlier stages returned nothing, and its corners come from four least

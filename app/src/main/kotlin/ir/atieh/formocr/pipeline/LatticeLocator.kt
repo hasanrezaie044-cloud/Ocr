@@ -110,6 +110,14 @@ object LatticeLocator {
     /** Width of the border band as a share of the frame's short side. */
     private const val BORDER_FRACTION = 0.06
 
+    /**
+     * How far the lattice has to stay clear of the frame's edge, as a share of
+     * the short side, for its corners to be the sheet's rather than the
+     * frame's.  Measured: the two real captures 8.6-27 %, every scan and
+     * screenshot in the repository 0-2.3 %.
+     */
+    private const val MARGIN_FRACTION = 0.05
+
     /** Points a line fit needs before it is allowed to produce a corner. */
     private const val MIN_FIT_POINTS = 40
 
@@ -130,9 +138,7 @@ object LatticeLocator {
         /** Mean gradient of the same band, for the event log. */
         val ringGrad: Double,
         /** Median brightness of the frame's border band, for the event log. */
-        val borderMedian: Double,
-        /** True when the lattice runs off at least one edge of the frame. */
-        val clipped: Boolean
+        val borderMedian: Double
     )
 
     /** What the frame's own border band looks like. */
@@ -173,6 +179,20 @@ object LatticeLocator {
         if (bw < w * 0.18f || bh < h * 0.18f) return null
         val area = bw.toDouble() * bh / (w.toDouble() * h)
         if (area < MIN_AREA || area > MAX_AREA) return null
+        // A lattice that reaches the frame's edge cannot give the sheet's
+        // corners: the surroundings were never photographed, so any quad drawn
+        // for it would be invented.  Insisting on a margin costs nothing on the
+        // two real captures, whose lattices are 14-27 % of the frame clear of
+        // the edge, and it is what keeps three other kinds of input on the
+        // whole-frame path they had before: a competitor's scan cropped at the
+        // page edge (1 700x2 397, lattice 2.3 % from the edge), the reference
+        // scan, and the app's own processing screenshot, whose form is cut off
+        // at the left — cropping that one to the visible part of its table took
+        // its grid from 34 rows to 17 (RealCaptureBenchmarkTest).
+        val margin = max(2, (min(w, h) * MARGIN_FRACTION).roundToInt())
+        if (bbox[0] < margin || bbox[1] < margin || bbox[2] > w - margin || bbox[3] > h - margin) {
+            return null
+        }
 
         // ---- is this frame already a page? --------------------------------
         val border = borderStats(small)
@@ -184,7 +204,6 @@ object LatticeLocator {
         val quad = tiltedQuad(rules, w, h, bbox) ?: axisAlignedQuad(bbox)
         val k = gray.w.toFloat() / w
         val scaled = scaleTo(quad, k)
-        val clipped = bbox[0] <= 2 || bbox[1] <= 2 || bbox[2] >= w - 2 || bbox[3] >= h - 2
         // A tilted fit that is not a believable quad is a fit to the wrong
         // points; the block bounds are then the honest answer.
         val out = if (ImageOps.isConvexQuad(scaled.x, scaled.y, minEdge = min(gray.w, gray.h) * 0.15)) {
@@ -192,7 +211,7 @@ object LatticeLocator {
         } else {
             scaleTo(axisAlignedQuad(bbox), k)
         }
-        return Lattice(out, ruleCount, ringMean, ringGrad, borderMedian, clipped)
+        return Lattice(out, ruleCount, ringMean, ringGrad, borderMedian)
     }
 
     // ---------------------------------------------------------------- masks

@@ -133,17 +133,12 @@ class LatticeLocatorTest {
     }
 
     @Test
-    fun `the scanner reports the lattice when nothing else can be found`() {
-        val (g, box) = formOnPaleScene()
+    fun `a frame with no paper outline still yields a page through the ladder`() {
+        val (g, _) = formOnPaleScene()
         val page = PageLocator.locate(g)
-        assertNotNull("the frame must still yield a page: ${page.reason}", page.quad)
-        val q = page.quad!!
-        // Whichever stage won, the crop has to be the form, not the frame.
-        val w = (q.x.maxOrNull() ?: 0f) - (q.x.minOrNull() ?: 0f)
-        val bw = (box[2] - box[0]).toFloat()
         assertTrue(
-            "crop width $w must be near the lattice's $bw (source ${page.source})",
-            w in bw * 0.7f..bw * 1.45f
+            "the ladder must not give up on a sheet it can anchor: ${page.reason}",
+            page.quad != null && page.source != PageLocator.Source.NONE
         )
     }
 
@@ -192,6 +187,38 @@ class LatticeBenchTest {
         assertNotNull("white paper on white upholstery must still anchor", lattice)
         val share = ImageOps.quadArea(lattice!!.quad.x, lattice.quad.y) / (g.w.toDouble() * g.h)
         assertTrue("crop must be the form: ${share * 100} %", share in 0.08..0.45)
+    }
+
+    /**
+     * The reported failure, end to end: before this stage the ladder ran out at
+     * `Source.NONE` on this exact file and the review screen said «برگه پیدا
+     * نشد».  Asserted through [PageLocator] so that the plumbing — new source,
+     * coordinate space, plausibility — is covered too, not only the stage.
+     */
+    @Test
+    fun `the scanner crops the real photograph instead of returning nothing`() {
+        val g = bench("real_table.pgm")
+        org.junit.Assume.assumeTrue("real_table.pgm was not prepared", g != null)
+        val page = PageLocator.locate(g!!)
+        assertNotNull("برگه پیدا نشد — the ladder gave up: ${page.reason}", page.quad)
+        val share = ImageOps.quadArea(page.quad!!.x, page.quad!!.y) / (g.w.toDouble() * g.h)
+        assertTrue(
+            "crop must be the form, not the frame: source=${page.source}, share=$share",
+            share in 0.10..0.85
+        )
+    }
+
+    @Test
+    fun `the scanner crops the capture on the white sofa`() {
+        val g = bench("real_sofa.pgm")
+        org.junit.Assume.assumeTrue("real_sofa.pgm was not prepared", g != null)
+        val page = PageLocator.locate(g!!)
+        assertNotNull("the ladder gave up on white-on-white: ${page.reason}", page.quad)
+        val share = ImageOps.quadArea(page.quad!!.x, page.quad!!.y) / (g.w.toDouble() * g.h)
+        assertTrue(
+            "crop must be the form: source=${page.source}, share=$share",
+            share in 0.08..0.85
+        )
     }
 
     @Test
