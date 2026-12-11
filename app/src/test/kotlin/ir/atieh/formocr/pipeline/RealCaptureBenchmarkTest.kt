@@ -339,6 +339,28 @@ class RealCaptureBenchmarkTest {
             table.append("| ").append(pipelineM.row()).append('\n')
         }
 
+        // ---- the capture the ladder only finds turned ----------------------
+        //
+        // Same pixels as `capture-cloth-2400x1800`, a quarter turn clockwise.
+        // Before `PageLocator` retried a right angle this frame produced NONE
+        // and the whole photograph went to the grid (run 48841275034); the
+        // device's own still arrives in this state (`عکس: … چرخش=90°`).  The row
+        // measures the whole shipped path, so a wrong turn direction shows up
+        // as a grid that cannot read the page it just cut out.
+        val turnedCapture = loadPgm("cloth-rot90.pgm")
+        var turnedMeasure: Measurement? = null
+        if (turnedCapture != null) {
+            val t0 = System.currentTimeMillis()
+            val run = ScanPipeline.run(turnedCapture, allowExtent = true)
+            val m = measure(
+                "برداشت چرخیدهٔ ۹۰° — خط لولهٔ کامل",
+                run.rectified,
+                System.currentTimeMillis() - t0
+            )
+            turnedMeasure = m
+            table.append("| ").append(m.row()).append('\n')
+        }
+
         // ---- the one capture that is not a scan ---------------------------
         // `samples/۲۰۲۶۱۱۱۲_۲۳۳۵۴۷.jpg` is a screenshot taken while the app was
         // processing a camera capture: a status bar, a progress bar, and the
@@ -516,6 +538,18 @@ class RealCaptureBenchmarkTest {
                 "${m.label}: the pipeline must segment the date column, got " +
                     "${m.skeletons}/${m.dateCells}",
                 m.skeletonRate >= 0.90
+            )
+        }
+
+        // The turned capture must come out as the form, not as a sideways
+        // photograph: the locator turns the frame to find the page, and the
+        // pipeline turns the rectified page back so the grid reads rows and
+        // columns rather than a lattice on its side.
+        turnedMeasure?.let { m ->
+            assertTrue(
+                "${m.label}: the page must be cut out and read, got " +
+                    "${m.rows}x${m.columns.size} at ${m.pageW}x${m.pageH}",
+                m.rows in 22..46
             )
         }
 

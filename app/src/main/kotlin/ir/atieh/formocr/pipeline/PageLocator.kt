@@ -60,7 +60,20 @@ object PageLocator {
         val source: Source,
         val reason: String,
         /** True when the sheet runs off at least one edge of the frame. */
-        val clipped: Boolean = false
+        val clipped: Boolean = false,
+        /**
+         * Degrees clockwise the page must be turned to be upright, or 0.
+         *
+         * The quad is always in the frame the caller passed in, with the same
+         * corner correspondence the detector measured -- a consumer that turns
+         * the page must turn it, not re-order the quad.  When nothing
+         * is found there, the ladder is retried on the frame turned by 90 and
+         * 270 degrees -- a form lying sideways produces vertical printed rules,
+         * and every rung of this ladder looks for horizontal ones.  [turn] is
+         * the rotation that made the page findable, which is also the rotation
+         * that makes the rectified page upright.
+         */
+        val turn: Int = 0
     )
 
     /**
@@ -88,6 +101,78 @@ object PageLocator {
         hint: DocumentDetector.Quad? = null,
         allowExtent: Boolean = true,
         allowLattice: Boolean = true
+    ): Page {
+        val erect = locateErect(gray, hint, allowExtent, allowLattice)
+        if (erect.quad != null) return erect
+        // Nothing on the frame as it was handed over.  A quarter turn is the
+        // one transformation this project has measured to matter: the capture
+        // that «برگه پیدا نشد» on 2026-12-11 was located by this ladder at
+        // table coverage 0.999 until it was turned 90 degrees, and then every
+        // rung failed on it (`eval/corners.json`: `capture-cloth-2400x1800`
+        // LATTICE, `cloth-rot90` NONE, same pixels).  The cost is two extra
+        // ladder runs and it is only paid by a frame that already failed.
+        for (deg in intArrayOf(90, 270)) {
+            val turned = ImageOps.rotateRightAngle(gray, deg)
+            val p = locateErect(turned, null, allowExtent, allowLattice)
+            if (p.quad != null) {
+                AppLog.add(
+                    "برگه: در فریم داده‌شده پیدا نشد؛ با چرخش ${deg}° پیدا شد " +
+                        "(${p.source.labelFa}) — صفحه باید ${deg}° چرخانده شود"
+                )
+                return Page(
+                    unRotateQuad(p.quad, gray.w, gray.h, deg),
+                    p.source,
+                    p.reason + " — با چرخش ${deg}°",
+                    p.clipped,
+                    turn = deg
+                )
+            }
+            AppLog.add("برگه: چرخش ${deg}° هم پیدا نشد — ${p.reason}")
+        }
+        return erect
+    }
+
+    /**
+     * Map a quad found in the frame rotated [deg] clockwise back to the frame
+     * the caller handed over.
+     *
+     * `ImageOps.rotateRightAngle`'s forward maps are (x, y) → (h-1-y, x) at 90°
+     * and (x, y) → (y, w-1-x) at 270°, with `w`, `h` the *source* dimensions;
+     * these are their inverses, so the returned quad is always in the caller's
+     * coordinates and no consumer has to know a rotation happened.
+     */
+    private fun unRotateQuad(
+        q: DocumentDetector.Quad?,
+        srcW: Int,
+        srcH: Int,
+        deg: Int
+    ): DocumentDetector.Quad? {
+        if (q == null) return null
+        val x = FloatArray(4)
+        val y = FloatArray(4)
+        for (i in 0 until 4) {
+            if (deg == 90) {
+                x[i] = q.y[i]
+                y[i] = (srcH - 1) - q.x[i]
+            } else {
+                x[i] = (srcW - 1) - q.y[i]
+                y[i] = q.x[i]
+            }
+        }
+        // The vertex correspondence is left exactly as the rotation left it:
+        // `Perspective.rectify` maps quad[0] to the page's origin, so shifting
+        // the starting vertex here would silently rotate the rectified page by
+        // another right angle on top of [Page.turn].  The cyclic order of the
+        // four corners is unchanged by the mapping, so the crop is the same
+        // quad the detector measured.
+        return DocumentDetector.Quad(x, y)
+    }
+
+    private fun locateErect(
+        gray: Gray,
+        hint: DocumentDetector.Quad?,
+        allowExtent: Boolean,
+        allowLattice: Boolean
     ): Page {
         // ---- 1. preview hint -------------------------------------------
         if (hint != null && isPlausible(gray, hint)) {

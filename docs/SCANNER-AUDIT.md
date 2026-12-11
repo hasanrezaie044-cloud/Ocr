@@ -511,7 +511,49 @@ than from constants.
 Nothing here claims the bad run is fixed: the capture that produced it is still
 the defect, and it needs the frame, not the page.
 
-## Implementation order (evidence first, smallest change that moves a number)## Implementation order (evidence first, smallest change that moves a number)
+### I. The ladder was orientation-blind — and that was «برگه پیدا نشد»
+
+§H proved the grid reads the report's sheet completely, so the failure had to be
+upstream: the frame the locator is handed.  Two differences between the app's
+still and the page it stores were *measured by the app itself*, so each became a
+derived fixture of the one capture the ladder does locate, changing exactly one
+thing:
+
+| fixture | what changed | measured result |
+|---|---|---|
+| `capture-cloth-2400x1800` | nothing (baseline) | **LATTICE**, table coverage 0.999, border brightness 109 |
+| `cloth-dark` | −38 levels: mean 102.1, sd 51.6, 46.5 % of pixels < 100 — the failing capture measured 102 / 50 / 47.3 % | **LATTICE**, the *identical* quad, coverage 0.999, border brightness 71 |
+| `cloth-rot90` | the same pixels a quarter turn clockwise | **NONE**, reason `برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه` |
+
+The dark row is the useful negative result: **darkness is not the cause.** At
+the brightness the phone actually recorded, the ladder returns the same quad to
+the third decimal. The rotated row reproduces the device's failure *character for
+character* — the message in the report is the message in `eval/corners.json` —
+with nothing changed but the orientation. Every rung looks for horizontal rules
+(`DocumentDetector`'s four edge lines, the extent blob's proportions, and
+`LatticeLocator`'s horizontal density map), and a page lying sideways has none.
+
+Evidence, run
+[48841275034](https://github.com/hasanrezaie44-cloud/Ocr/actions/runs/48841275034):
+5/5 green, the two rows above in `eval/corners.json`.
+
+The fix is a retry, not a redesign: `PageLocator.locate` runs the ladder on the
+frame as given, and only if that returns nothing, on the same frame turned 90°
+and 270°. The quad is mapped back into the caller's coordinates
+(`unRotateQuad`, the exact inverse of `ImageOps.rotateRightAngle`'s transposes)
+and `Page.turn` says which rotation made the page findable — which is also the
+rotation `ScanPipeline` applies to the rectified page, so the page the reviewer
+sees is upright. The cost is two extra ladder runs, paid only by a frame that
+already failed, and zero on every capture that works today.
+
+Limits, stated: this makes the *capture* work when the form is lying sideways.
+It does not teach the live preview (`SEARCHING_DOCUMENT`, `DocumentAnalyzer`) to
+lock on such a scene — the preview will still say «همهٔ لبه‌های برگه را داخل کادر
+دوربین قرار دهید» while the shutter is pressed, and the frame is located after
+the fact instead. Teaching the preview the same trick is a separate change with
+its own per-frame budget.
+
+## Implementation order (evidence first, smallest change that moves a number)## Implementation order (evidence first, smallest change that moves a number)## Implementation order (evidence first, smallest change that moves a number)
 
 1. ~~Contours + quad fit + ranking~~ — **rejected by measurement** (§D): the
    edge map has no region of 12 % of the frame on either photograph, and the

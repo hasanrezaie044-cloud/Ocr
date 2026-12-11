@@ -161,6 +161,9 @@ class CornerBenchTest {
             row["h"] = gray.h
             row["expect"] = f.expect
             row["source"] = page.source.name
+            // Degrees the frame had to be turned to find the page (0 when it
+            // was found as given).  The quad below is in the frame as passed in.
+            row["turn"] = page.turn
             row["reason"] = page.reason
             row["elapsedMs"] = elapsed
             val tableLabel = f.table

@@ -235,7 +235,11 @@ def main():
         fixtures.append({
             "file": "cloth-rot90.pgm", "w": w2, "h": h2,
             "source": "capture-cloth-2400x1800.jpg rotated 90° cw",
-            "expect": "measure",
+            # Was `measure` while the ladder failed on it (run 48841275034:
+            # NONE, with the device report's exact message).  Now that the
+            # ladder retries a quarter turn, the table must be found here too,
+            # so the same coverage assertions apply as on the upright capture.
+            "expect": "table",
             # a point (x, y) of the source lands at (h - 1 - y, x) of the
             # rotated frame, so the source's TL becomes the new TR, and the
             # quad's TL becomes the source's BL.

@@ -177,7 +177,13 @@ object ScanPipeline {
                 }
             }
             val warped = try {
-                Perspective.rectify(source, quad, warpTarget)
+                // A page the locator only found after turning the frame by a
+                // right angle comes out of the warp still turned; this is the
+                // rotation that makes it upright, and it is exact (a
+                // transposition, no interpolation).
+                Perspective.rectify(source, quad, warpTarget)?.let { w ->
+                    if (page.turn == 0) w else ImageOps.rotateRightAngle(w, page.turn)
+                }
             } catch (t: Throwable) {
                 CrashLog.record("اصلاح پرسپکتیو صفحه شکست خورد", t)
                 null
