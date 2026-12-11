@@ -177,6 +177,39 @@ class RealCaptureBenchmarkTest {
         )
     }
 
+    /**
+     * Four right angles of [page], half size, side by side, as a PGM.
+     *
+     * PGM because the test has no image encoder and the file is only ever read
+     * by a human: `tools/bench/prepare_images.py`'s reader is the same P5 subset.
+     */
+    private fun writeStrip(path: String, page: Gray) {
+        val tiles = intArrayOf(0, 90, 180, 270).map { deg ->
+            val t = if (deg == 0) page else ImageOps.rotateRightAngle(page, deg)
+            ImageOps.scaleTo(
+                t,
+                maxOf(1, t.w / 2),
+                maxOf(1, t.h / 2)
+            )
+        }
+        val tileW = tiles.maxOf { it.w }
+        val tileH = tiles.maxOf { it.h }
+        val out = Gray.of(tileW * tiles.size, tileH, 255)
+        for ((i, t) in tiles.withIndex()) {
+            for (y in 0 until t.h) {
+                for (x in 0 until t.w) {
+                    out[i * tileW + x, y] = t[x, y]
+                }
+            }
+        }
+        val file = File(path)
+        file.parentFile?.mkdirs()
+        file.outputStream().buffered().use { o ->
+            o.write("P5\n${out.w} ${out.h}\n255\n".toByteArray())
+            o.write(out.data)
+        }
+    }
+
     private fun writeReport(body: String) {
         val root = sequenceOf("..", ".", "../..").map { File(it) }.firstOrNull {
             File(it, "eval").isDirectory
@@ -388,6 +421,14 @@ class RealCaptureBenchmarkTest {
                 // background, and thin faint rules.  Measured here rather than
                 // argued about, because these are the only knobs that make a
                 // small sheet behave like the CamScanner scan beside it.
+                // A diagnostic strip: the crop the grid is given, at all four
+                // right angles, half size, side by side.  Written to `eval/` as
+                // PGM so the numbers above can be checked against the actual
+                // picture instead of inferred from them -- "0 rows" has looked
+                // like a threshold problem twice already when the crop was
+                // simply not what the code assumed.
+                runCatching { writeStrip("eval/capture-cloth-strip.pgm", run2.rectified) }
+
                 val deskewed = runCatching { Deskew.autoRotate(run2.rectified) }.getOrNull()
                 if (deskewed != null) {
                     val variants = listOf(

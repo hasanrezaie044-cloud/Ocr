@@ -392,6 +392,10 @@ jobs:
           # labelled paper of each fixture is the number the page-detection work
           # is judged by, so it has to reach the repository, not a log.
           [ -f eval/corners.json ] && git add -f eval/corners.json
+          # And the crop the grid was handed, at four right angles: a
+          # diagnostic picture, so that "0 rows" can be checked against what the
+          # detector actually saw instead of inferred from the row count.
+          [ -f eval/capture-cloth-strip.pgm ] && git add -f eval/capture-cloth-strip.pgm
           if git diff --cached --quiet; then
             echo "verification record unchanged"
             exit 0
