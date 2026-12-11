@@ -1,6 +1,7 @@
 package ir.atieh.formocr.pipeline
 
 import java.io.File
+import kotlin.math.roundToInt
 import java.io.InputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -350,6 +351,9 @@ class RealCaptureBenchmarkTest {
         val turnedCapture = loadPgm("cloth-rot90.pgm")
         var turnedMeasure: Measurement? = null
         var turnedUpright: List<Measurement> = emptyList()
+        // The enhancement sweep on the upright carpet capture: which input, if
+        // any, lets the grid see this sheet's 38 rows.
+        val tuned = ArrayList<Measurement>()
         if (turnedCapture != null) {
             val t0 = System.currentTimeMillis()
             val run = ScanPipeline.run(turnedCapture, allowExtent = true)
@@ -374,6 +378,41 @@ class RealCaptureBenchmarkTest {
                 )
                 turnedUpright = turnedUpright + m2
                 table.append("| ").append(m2.row()).append('\n')
+
+                // ---- what the engine actually feeds the grid -----------------
+                //
+                // `measure` detects on the page as it is, but `OcrEngine`
+                // deskews and then detects, and the app offers the whitened
+                // variants below as scan filters.  A carpet capture has three
+                // problems this can separate: residual tilt, a grey paper
+                // background, and thin faint rules.  Measured here rather than
+                // argued about, because these are the only knobs that make a
+                // small sheet behave like the CamScanner scan beside it.
+                val deskewed = runCatching { Deskew.autoRotate(run2.rectified) }.getOrNull()
+                if (deskewed != null) {
+                    val variants = listOf(
+                        "اصلاح شیب" to deskewed,
+                        "اصلاح شیب + سیاه و سفید" to
+                            Enhancer.present(deskewed, ScanMode.BLACK_WHITE),
+                        "اصلاح شیب + اسکن هوشمند" to
+                            Enhancer.present(deskewed, ScanMode.SMART),
+                        "اصلاح شیب + شارپ" to ImageOps.unsharp(deskewed, 1.2, 1),
+                        "اصلاح شیب + ۱٫۴× + سیاه و سفید" to Enhancer.present(
+                            ImageOps.scaleTo(
+                                deskewed,
+                                (deskewed.w * 1.4).roundToInt(),
+                                (deskewed.h * 1.4).roundToInt()
+                            ),
+                            ScanMode.BLACK_WHITE
+                        )
+                    )
+                    for ((name, img) in variants) {
+                        val t3 = System.currentTimeMillis()
+                        val mv = measure("برداشت اصلی — $name", img, System.currentTimeMillis() - t3)
+                        table.append("| ").append(mv.row()).append('\n')
+                        tuned.add(mv)
+                    }
+                }
             }
             // The crop arrives turned; the engine's orientation search will
             // score all four right angles on it.  These two rows are the
