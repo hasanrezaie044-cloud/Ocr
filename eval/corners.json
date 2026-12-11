@@ -9,7 +9,7 @@
       "expect": "no-crop",
       "source": "OUTLINE",
       "reason": "برگه: چهار خط لبه بدون کانتور بسته (پهنا=82٪)؛ گوشه‌ها با گرادیان لبه تنظیم شدند (45.9px)",
-      "elapsedMs": 527,
+      "elapsedMs": 578,
       "quad": [
         [
           75.045067,
@@ -39,7 +39,7 @@
       "expect": "no-crop",
       "source": "NONE",
       "reason": "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه",
-      "elapsedMs": 531,
+      "elapsedMs": 607,
       "quad": null,
       "cornerErrorPct": null,
       "iou": null,
@@ -52,7 +52,7 @@
       "expect": "no-crop",
       "source": "NONE",
       "reason": "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه",
-      "elapsedMs": 274,
+      "elapsedMs": 345,
       "quad": null,
       "cornerErrorPct": null,
       "iou": null,
@@ -65,7 +65,7 @@
       "expect": "no-crop",
       "source": "NONE",
       "reason": "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه",
-      "elapsedMs": 255,
+      "elapsedMs": 340,
       "quad": null,
       "cornerErrorPct": null,
       "iou": null,
@@ -78,28 +78,28 @@
       "expect": "crop",
       "source": "LATTICE",
       "reason": "برگه: شبکهٔ جدول (80733 پیکسل خط، روشنایی کادر 150) — کاغذ پیدا نشد، جدول لنگر شد",
-      "elapsedMs": 171,
+      "elapsedMs": 226,
       "quad": [
         [
-          78.153702,
-          226.564514
+          61.562939,
+          210.155777
         ],
         [
-          1006.139587,
-          221.445709
+          1022.54834,
+          204.85495
         ],
         [
-          1009.846313,
-          893.435486
+          1026.437134,
+          909.844238
         ],
         [
-          81.86042,
-          898.554321
+          65.451683,
+          915.145081
         ]
       ],
-      "cornerErrorPct": 4.5,
-      "iou": 0.808,
-      "paperCoverage": 0.808
+      "cornerErrorPct": 3.1,
+      "iou": 0.878,
+      "paperCoverage": 0.878
     },
     {
       "file": "real_sofa.pgm",
@@ -108,28 +108,28 @@
       "expect": "crop",
       "source": "LATTICE",
       "reason": "برگه: شبکهٔ جدول (124516 پیکسل خط، روشنایی کادر 236) — کاغذ پیدا نشد، جدول لنگر شد",
-      "elapsedMs": 160,
+      "elapsedMs": 197,
       "quad": [
         [
-          192.238998,
-          191.814331
+          181.75061,
+          181.302719
         ],
         [
-          528.23877,
-          192.185928
+          538.750366,
+          181.69754
         ],
         [
-          527.760986,
-          624.185669
+          538.24939,
+          634.697266
         ],
         [
-          191.761215,
-          623.814087
+          181.249603,
+          634.30249
         ]
       ],
-      "cornerErrorPct": 3,
-      "iou": 0.801,
-      "paperCoverage": 0.801
+      "cornerErrorPct": 1.8,
+      "iou": 0.882,
+      "paperCoverage": 0.887
     },
     {
       "file": "photo_capture.pgm",
@@ -138,7 +138,7 @@
       "expect": "no-crop",
       "source": "NONE",
       "reason": "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه",
-      "elapsedMs": 352,
+      "elapsedMs": 474,
       "quad": null,
       "cornerErrorPct": null,
       "iou": null,
