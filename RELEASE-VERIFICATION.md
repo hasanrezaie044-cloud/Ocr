@@ -1,6 +1,6 @@
 # Release APK verification
 
-Run 48831980928 on `arena/759ac913-ocr`, commit f07814bade942e03935cad92d2ade6ef82e255d6.
+Run 48832821712 on `arena/759ac913-ocr`, commit 5eee9510b794ed001bda7c32bcccf6c9e6725a9a.
 
 | property | value |
 |---|---|
