@@ -322,6 +322,21 @@ class RealCaptureBenchmarkTest {
                 device.add(deg to m)
                 table.append("| ").append(m.row()).append('\n')
             }
+            // The shipped path on the same page, not just the detector.  It
+            // matters because `PageLocator` *does* crop this page even though it
+            // is already a page -- `OUTLINE`, 80 % of the frame, in
+            // `eval/corners.json` -- and the grid then has to survive that crop
+            // and the pipeline's downscale.  Measuring the detector alone would
+            // report a page the product never sees.
+            val t1 = System.currentTimeMillis()
+            val run = ScanPipeline.run(devicePage, allowExtent = false)
+            val pipelineM = measure(
+                "صفحهٔ گزارش — خط لولهٔ کامل",
+                run.rectified,
+                System.currentTimeMillis() - t1
+            )
+            device.add(-1 to pipelineM)
+            table.append("| ").append(pipelineM.row()).append('\n')
         }
 
         // ---- the one capture that is not a scan ---------------------------
@@ -475,6 +490,20 @@ class RealCaptureBenchmarkTest {
                 "the upright candidate ($upScore) must beat the upside-down one ($flipScore) " +
                     "on this sheet",
                 upScore > flipScore
+            )
+        }
+
+        // The whole shipped path on the same page: whatever PageLocator's crop
+        // and the pipeline's downscale do to it, the form must still come out as
+        // a plausible grid with its dates.  If this row ever disagrees with the
+        // detector rows above, the difference is exactly what the pipeline does
+        // to a good page -- which is the class of defect the 2026-12-10 report
+        // could not separate from a bad capture.
+        for (m in device.filter { it.first == -1 }.map { it.second }) {
+            assertTrue(
+                "${m.label}: the shipped path must still find the form, got " +
+                    "${m.rows}x${m.columns.size} at ${m.pageW}x${m.pageH}",
+                m.rows in 22..46 && m.columns.size >= 5
             )
         }
 
