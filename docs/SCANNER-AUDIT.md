@@ -557,6 +557,27 @@ PDF see the form upright either way — and the locator's own result is asserted
 where it belongs, in the corner bench: `cloth-rot90` is now a `table` row,
 **LATTICE, `turn=90`, table coverage 0.949**.
 
+**What this does not fix, measured.** With the page located, the crop of *this
+scene* still does not read. Run
+[48845003097](https://github.com/hasanrezaie44-cloud/Ocr/actions/runs/48845003097)
+measures both captures through `ScanPipeline`:
+
+| fixture | page the grid sees | rows | columns | dates | pitch |
+|---|---|---|---|---|---|
+| `capture-cloth-2400x1800` (upright) | 1705x1968 | 0 | — | 0 | — |
+| `cloth-rot90` | 1397x1924 | 0 | — | 0 | — |
+| `cloth-rot90`, crop turned 90° / 270° | 1924x1397 | 14 | 12 generic | 0 | 33.8 |
+| `form-page-2130x3007` (the same sheet, scanned flat) | 1790x2448 | **38** | **11** | **38** | **55.3** |
+
+The upright and the turned capture fail identically, so the rotation was never
+the reading problem. The difference is how many pixels a printed row gets: the
+table is 1397–1705 px tall in these crops, i.e. 37–45 px per row, against 55 px
+in the scan of the same sheet that reads 38 rows and 38 dates. This is the
+sheet being a third of the frame, not a threshold: the raw still is 4080x3060
+and the table covers about 1070 px of it, so no setting recovers rows that were
+never sampled. What the app can do is say so — the refusal already tells the
+user to frame the sheet more tightly; it does not yet say *how much*.
+
 Limits, stated: this makes the *capture* work when the form is lying sideways.
 It does not teach the live preview (`SEARCHING_DOCUMENT`, `DocumentAnalyzer`) to
 lock on such a scene — the preview will still say «همهٔ لبه‌های برگه را داخل کادر
