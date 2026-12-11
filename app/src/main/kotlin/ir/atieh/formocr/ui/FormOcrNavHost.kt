@@ -217,6 +217,10 @@ fun FormOcrNavHost(
                     val rec = openRecord
                     if (rec != null) export("PDF") { ExportActions.pdf(context, rec, openCells, uri) }
                 },
+                onExportSearchablePdf = { uri ->
+                    val rec = openRecord
+                    if (rec != null) export("PDF") { ExportActions.searchablePdf(context, rec, openCells, uri) }
+                },
                 onSharePdf = {
                     val rec = openRecord
                     if (rec != null) export("PDF") { ExportActions.sharePdf(context, rec, openCells) }

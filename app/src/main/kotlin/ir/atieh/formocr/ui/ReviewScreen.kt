@@ -118,6 +118,8 @@ fun ReviewScreen(
     onExportCsv: (Uri) -> Unit,
     onExportXlsx: (Uri) -> Unit,
     onExportPdf: (Uri) -> Unit,
+    /** The scanned page with an invisible text layer (see `SearchablePdf`). */
+    onExportSearchablePdf: (Uri) -> Unit = {},
     onSharePdf: () -> Unit = {},
     /**
      * Hands a corrected cell to the training centre as a verified sample.
@@ -147,6 +149,9 @@ fun ReviewScreen(
     val pdfPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri -> uri?.let { scope.launch { busy = true; onExportPdf(it); busy = false } } }
+    val searchablePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri -> uri?.let { scope.launch { busy = true; onExportSearchablePdf(it); busy = false } } }
 
     val columns = remember(cells) { TableColumn.order(cells.map { it.columnKey }) }
     val byRow = remember(cells) { cells.groupBy { it.rowIndex }.toSortedMap() }
@@ -199,6 +204,18 @@ fun ReviewScreen(
                             onClick = {
                                 menuOpen = false
                                 pdfPicker.launch("form_${record?.id ?: 0}.pdf")
+                            }
+                        )
+                        // A second PDF, and a different artifact: the pages above
+                        // rebuild the table and keep the scan as a thumbnail; this
+                        // one *is* the scan, with the values invisible over it, so
+                        // a search for «تهران» or for an amount lands on the form
+                        // where it was printed.
+                        DropdownMenuItem(
+                            text = { Text("PDF قابل جست‌وجو (تصویر صفحه)") },
+                            onClick = {
+                                menuOpen = false
+                                searchablePicker.launch("form_${record?.id ?: 0}_searchable.pdf")
                             }
                         )
                     }

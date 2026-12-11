@@ -2,12 +2,15 @@ package ir.atieh.formocr.ui
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.core.content.FileProvider
 import ir.atieh.formocr.data.Cell
 import ir.atieh.formocr.data.Record
 import ir.atieh.formocr.export.Exporter
+import ir.atieh.formocr.export.SearchablePdf
 import java.io.File
+import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -69,4 +72,60 @@ object ExportActions {
                 Exporter.writePdf(record, cells, 595, 842, out, pagesDir)
             } ?: error("cannot open output stream")
         }
+
+    /**
+     * The scanned page with an invisible text layer over it — the export to open
+     * when the question is "where on the form is this number?" rather than
+     * "give me the values".  The table PDF above is a reconstruction and stays
+     * the readable artifact; this one keeps the paper as paper and makes the
+     * values inside it selectable and searchable in place.
+     *
+     * The stored rectified page is embedded exactly as it is (JPEG, `DCTDecode`,
+     * no re-encode), and each cell's text goes into that cell's own box.
+     *
+     * Falls back to the table PDF — silently, because the file is still a
+     * correct export — when the layer cannot be built: no page image, a page
+     * that is not JPEG, more than 250 distinct characters on the page, or a
+     * record whose cells carry no geometry (every record written before the
+     * rectangles were stored).
+     */
+    suspend fun searchablePdf(context: Context, record: Record, cells: List<Cell>, uri: Uri) =
+        withContext(Dispatchers.IO) {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                if (!writeSearchablePage(context, record, cells, out)) {
+                    Exporter.writePdf(record, cells, 595, 842, out, File(context.filesDir, "pages"))
+                }
+            } ?: error("cannot open output stream")
+        }
+
+    /** True when the searchable page was written; false means "use the table PDF". */
+    private fun writeSearchablePage(
+        context: Context,
+        record: Record,
+        cells: List<Cell>,
+        out: OutputStream
+    ): Boolean {
+        val name = record.imagePath ?: return false
+        val file = if (File(name).isAbsolute) File(name) else File(File(context.filesDir, "pages"), name)
+        if (!file.isFile || file.length() <= 0L) return false
+        val jpeg = runCatching { file.readBytes() }.getOrNull() ?: return false
+        // Only a JPEG can go in untouched; anything else would have to be
+        // re-encoded, and then the table PDF is the better answer.
+        if (jpeg.size < 4 || jpeg[0] != 0xFF.toByte() || jpeg[1] != 0xD8.toByte()) return false
+        // Bounds only: the bitmap itself is never decoded.
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+        val runs = ArrayList<SearchablePdf.Run>(cells.size)
+        for (c in cells) {
+            val left = c.cellLeft ?: continue
+            val top = c.cellTop ?: continue
+            val right = c.cellRight ?: continue
+            val bottom = c.cellBottom ?: continue
+            val text = c.effectiveText.trim()
+            if (text.isEmpty()) continue
+            runs.add(SearchablePdf.Run(text, left, top, right, bottom))
+        }
+        return SearchablePdf.write(jpeg, bounds.outWidth, bounds.outHeight, runs, out)
+    }
 }
