@@ -244,8 +244,9 @@ returns the cells as the table above describes.
   blanks dropped); the golden painted-form table is what lands in the file character for character, and
   the transform inverts; geometry outside the page is clamped instead of written off-page; 251 distinct
   characters are refused rather than mis-encoded.
-* Run `48797238077`: **566 tests, 0 failures**, APK **38,402,212 B — unchanged**, and
-  `eval/SCANNER-BENCHMARK.md` rows byte-identical except latency (no pipeline code is on this path).
+* Run `48799747964` (the run of the shipped code, all five jobs green): **566 tests, 0 failures**,
+  APK **38,402,212 B — unchanged**, and `eval/SCANNER-BENCHMARK.md` rows byte-identical except latency
+  (no pipeline code is on this path).
 
 **Limits, stated.** One byte per code, so at most 250 distinct characters per page (a form page uses
 well under 100) — above that the action falls back to the table PDF. So do a record with no stored cell
