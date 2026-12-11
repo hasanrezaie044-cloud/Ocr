@@ -91,7 +91,11 @@ object CellExtractor {
             // A trailing band with no ink at all is not a data row; forms often
             // have one or two blank bands below the last printed line, and they
             // used to be exported as extra empty rows.
-            if (dropEmptyBands && ri > lastInked) {
+            // ``lastInked >= 0`` matters: on a page with no ink at all (a blank
+            // sheet, or a synthetic page in a test) every band would look like a
+            // trailing blank and the whole table would vanish.  No ink anywhere
+            // means no evidence about trailing bands, so nothing is dropped.
+            if (dropEmptyBands && lastInked >= 0 && ri > lastInked) {
                 skippedEmpty++
                 continue
             }
