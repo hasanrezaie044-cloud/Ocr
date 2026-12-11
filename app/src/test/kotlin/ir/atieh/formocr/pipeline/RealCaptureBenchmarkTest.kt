@@ -499,11 +499,23 @@ class RealCaptureBenchmarkTest {
         // detector rows above, the difference is exactly what the pipeline does
         // to a good page -- which is the class of defect the 2026-12-10 report
         // could not separate from a bad capture.
+        // Measured (run 48831980928): 1790x2448, 38x11, 38 date cells, 37
+        // skeletons, pitch 55.3, scale 0.907 -- which is the device report's
+        // good run to the digit (`pitch=۵۵٫۳، scale=۰٫۹۰۶`).  That match is why
+        // this page is the same sheet as the report, and it is asserted so the
+        // product path cannot lose a column on a good page unnoticed.
         for (m in device.filter { it.first == -1 }.map { it.second }) {
+            assertEquals("${m.label}: the shipped path must keep 38 rows", 38, m.rows)
+            assertEquals(
+                "${m.label}: the shipped path must keep all eleven columns at " +
+                    "${m.pageW}x${m.pageH}",
+                11, m.columns.size
+            )
+            assertEquals("${m.label}: 38 date cells through the pipeline", 38, m.dateCells)
             assertTrue(
-                "${m.label}: the shipped path must still find the form, got " +
-                    "${m.rows}x${m.columns.size} at ${m.pageW}x${m.pageH}",
-                m.rows in 22..46 && m.columns.size >= 5
+                "${m.label}: the pipeline must segment the date column, got " +
+                    "${m.skeletons}/${m.dateCells}",
+                m.skeletonRate >= 0.90
             )
         }
 

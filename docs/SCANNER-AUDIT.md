@@ -460,8 +460,10 @@ The 2026-12-10 report's own page arrived from the user on 2026-12-11
 (`samples/form-page-2130x3007.jpg`, a CamScanner export of that sheet at
 2130x3007). Hand-counted on projections: 41 horizontal rules at a 62 px pitch —
 four of them the header band — and 12 vertical rules, so 38 rows × 11 columns.
-Measured by `RealCaptureBenchmarkTest`, run
-[48829980087](https://github.com/hasanrezaie44-cloud/Ocr/actions/runs/48829980087):
+Measured by `RealCaptureBenchmarkTest`, runs
+[48829980087](https://github.com/hasanrezaie44-cloud/Ocr/actions/runs/48829980087)
+and [48831980928](https://github.com/hasanrezaie44-cloud/Ocr/actions/runs/48831980928)
+(the last row):
 
 | orientation | page | rows | columns | date cells | skeletons | pitch | scale | conf | rules |
 |---|---|---|---|---|---|---|---|---|---|
@@ -470,17 +472,24 @@ Measured by `RealCaptureBenchmarkTest`, run
 | 90° | 3007x2130 | 0 | — | 0 | 0 | — | — | 0.00 | 0 |
 | 180° | 2130x3007 | 38 | 8 (partial) | 0 | 0 | 61.5 | 1.007 | 0.65 | 6 |
 | 270° | 3007x2130 | 0 | — | 0 | 0 | — | — | 0.00 | 0 |
+| **shipped path** (`ScanPipeline.run`) | 1790x2448 | 38 | **11** (full template) | 38 | 37 (97 %) | **55.3** | **0.907** | 1.00 | 12 |
 
-Three things follow, and the first one moves the whole investigation:
+Four things follow, and the first one identifies the page:
 
-1. **`FormGridDetector` reads this paper.** 38 rows, all eleven template
+1. **The shipped path reproduces the device log's good run to the digit.**
+   `ScanPipeline.run` on this page — locator crop, perspective, downscale,
+   grid — gives `pitch=۵۵٫۳` and `scale=۰٫۹۰۷` where the report's good run says
+   `pitch=۵۵٫۳، scale=۰٫۹۰۶`. That is how this page is known to be the same
+   sheet, and it is asserted now: 38 rows, 11 columns, 38 date cells, ≥90 %
+   skeletons, through the product path and not only through the detector.
+2. **`FormGridDetector` reads this paper.** 38 rows, all eleven template
    columns, and 37 of 38 dates segmenting at native size; 38 of 38 at the
    1700 px working width. The broken run's `32 ردیف x 15 ستون، خطوط=۰،
    scale=۰٫۳۵۶` is therefore not a property of this sheet. It is a property of
    the image the capture path handed the detector — a frame whose page was never
    located, so the fit landed on something else at 0.36 of the right scale. The
    grid defect and the «برگه پیدا نشد» defect are the same defect, seen twice.
-2. **The upside-down pass scores exactly what the device log says.** With the
+3. **The upside-down pass scores exactly what the device log says.** With the
    measured values, `OrientationRules.score` gives 180° `1000 + 0.65×100 + 6 =
    1071`, which is the report's `جهت 180°: امتیاز=۱۰۷۱` to the point. That is how
    this page was identified as the sheet in that report. Upright scores
@@ -488,7 +497,7 @@ Three things follow, and the first one moves the whole investigation:
    points, because the partial eight-column match is less confident, not by any
    construction. When the upright pass is *rejected* it scores 0 and loses to
    1071, which is the report's good run before the text verdict saved it.
-3. **A quarter turn away there is no lattice at all** (0 rows at 90° and 270°).
+4. **A quarter turn away there is no lattice at all** (0 rows at 90° and 270°).
    So the gate added in §G is consistent with this page: a sideways *generic*
    guess can never be a better answer than the upright pass, whatever its row
    count says.
