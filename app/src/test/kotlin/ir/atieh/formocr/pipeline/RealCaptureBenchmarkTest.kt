@@ -104,6 +104,16 @@ class RealCaptureBenchmarkTest {
         val skeletons: Int,
         val cellHeight: Int,
         val elapsedMs: Long,
+        /**
+         * The grid's own scale and row pitch, as the device log prints them.
+         *
+         * They are in the row because that is how a bad grid was diagnosed on a
+         * phone: the 2026-12-10 report's good run had `pitch=۵۵٫۳، scale=۰٫۹۰۶`
+         * and its broken run `pitch=۲۱٫۷، scale=۰٫۳۵۶` on the same sheet.  Two
+         * numbers a reviewer can compare against a log beat a description.
+         */
+        val pitch: Double,
+        val scale: Double,
         /** The column `ColumnTyper` re-typed, "c3 (تاریخ) 32/32", or "—". */
         val promoted: String,
         /** Cells in that column that carry date geometry (0 when none). */
@@ -114,15 +124,15 @@ class RealCaptureBenchmarkTest {
 
         fun row(): String = "| $label | ${pageW}x$pageH | $rows | ${columns.size} | " +
             "$dateCells | $skeletons | ${(skeletonRate * 100).toInt()}% | ${cellHeight}px | " +
-            "${elapsedMs}ms | " +
+            "${"%.1f".format(pitch)} | ${"%.3f".format(scale)} | ${elapsedMs}ms | " +
             (if (columns.isEmpty()) "—" else columns.joinToString("،") { it.key }) +
             " | " + promoted
     }
 
     private fun header(): String =
-        "| image | page | rows | columns | date cells | skeletons | rate | cell height | time | " +
-            "columns found | generic date column |\n" +
-            "|---|---|---|---|---|---|---|---|---|---|---|"
+        "| image | page | rows | columns | date cells | skeletons | rate | cell height | " +
+            "pitch | scale | time | columns found | generic date column |\n" +
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|"
 
     private fun looksLikeDate(cell: Gray): Boolean =
         runCatching { DateSkeleton.outline(cell) }.getOrNull()
@@ -130,7 +140,10 @@ class RealCaptureBenchmarkTest {
 
     private fun measure(label: String, page: Gray, elapsed: Long): Measurement {
         val grid = runCatching { FormGridDetector().detect(page) }.getOrNull()
-            ?: return Measurement(label, page.w, page.h, 0, emptyList(), -1, 0, 0, 0, elapsed, "—", 0)
+            ?: return Measurement(
+                label, page.w, page.h, 0, emptyList(), -1, 0, 0, 0, elapsed,
+                0.0, 0.0, "—", 0
+            )
         val cells = runCatching { CellExtractor.extract(grid, page) }.getOrDefault(emptyList())
 
         // The production typing step: on a generic table the date column is
@@ -154,7 +167,8 @@ class RealCaptureBenchmarkTest {
 
         return Measurement(
             label, page.w, page.h, grid.rows, grid.columns, grid.firstVisibleColumn,
-            dateCells.size, ok, medianH, elapsed, promotedLabel, promotion?.dated ?: 0
+            dateCells.size, ok, medianH, elapsed, grid.pitch, grid.scale,
+            promotedLabel, promotion?.dated ?: 0
         )
     }
 
@@ -261,6 +275,42 @@ class RealCaptureBenchmarkTest {
             }
         }
 
+        // ---- the page from the device report of 2026-12-10 ----------------
+        //
+        // The report's own sheet, exported by CamScanner at 2130x3007: 38 rows
+        // and 11 columns, four of them header rules above the lattice.  The app
+        // was pointed at this sheet and produced `32 ردیف x 15 ستون، خطوط=۰،
+        // اعتماد=۰٫۵۰، ۰ تاریخ`, with `pitch=۲۱٫۷` and `scale=۰٫۳۵۶` against the
+        // good run's `۵۵٫۳` and `۰٫۹۰۶` -- a grid fitted to something that was
+        // not this table.
+        //
+        // Measuring the page itself answers the question the log could not: is
+        // the fit wrong on this paper (then the detector is the defect), or does
+        // the detector read this paper perfectly when it arrives whole and fail
+        // only on what the capture path hands it (then the capture path is)?
+        // The four orientations are measured as well, because the broken run
+        // rotated the page a quarter turn and the upright pass had been rejected
+        // for finding 41 columns -- more columns than the form has.
+        val devicePage = loadPgm("form-page-2130x3007.pgm")
+        if (devicePage != null) {
+            // One at a time, and built inside the loop: a 2130x3007 page is
+            // 6.4 MB, and five of them held at once is a test heap question
+            // that has nothing to do with what is being measured.
+            val variants = listOf<Pair<String, () -> Gray>>(
+                "صفحهٔ گزارش — ۰°" to { devicePage },
+                "صفحهٔ گزارش — ۰° با عرض ۱۷۰۰px" to { ImageOps.resizeToWidth(devicePage, 1700) },
+                "صفحهٔ گزارش — ۹۰°" to { ImageOps.rotateRightAngle(devicePage, 90) },
+                "صفحهٔ گزارش — ۱۸۰°" to { ImageOps.rotateRightAngle(devicePage, 180) },
+                "صفحهٔ گزارش — ۲۷۰°" to { ImageOps.rotateRightAngle(devicePage, 270) }
+            )
+            for ((label, make) in variants) {
+                val image = make()
+                val t0 = System.currentTimeMillis()
+                val m = measure(label, image, System.currentTimeMillis() - t0)
+                table.append("| ").append(m.row()).append('\n')
+            }
+        }
+
         // ---- the one capture that is not a scan ---------------------------
         // `samples/۲۰۲۶۱۱۱۲_۲۳۳۵۴۷.jpg` is a screenshot taken while the app was
         // processing a camera capture: a status bar, a progress bar, and the
@@ -299,6 +349,11 @@ class RealCaptureBenchmarkTest {
               38 rows by 11 columns; on a scan with its left columns cut off,
               fewer is correct.
             * *date cells* — date cells the extractor produced.
+            * *pitch*, *scale* — the grid's row pitch in page pixels and the
+              template's scale, printed exactly as the device log prints them
+              (`pitch=۵۵٫۳، scale=۰٫۹۰۶`).  A grid fitted to the wrong thing
+              shows up here first: the report's broken run read the same sheet
+              at `pitch=۲۱٫۷، scale=۰٫۳۵۶`.
             * *skeletons* — how many of them segment into the ten-slot 4-2-2
               skeleton `DateSkeleton` needs.  This is the stage the device log
               named when it read 0 of 38 dates from a camera capture; the device

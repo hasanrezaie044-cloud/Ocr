@@ -95,6 +95,23 @@ TABLE_LABELS = {
 }
 
 
+# Pages that are already a whole sheet, contributed from the device side.
+#
+# `form-page-2130x3007.jpg` is the 2026-12-10 report's own sheet: CamScanner's
+# export of the same form the app read as `32 ردیف x 15 ستون، خطوط=۰، ۰ تاریخ`
+# on a capture where the sheet was never located.  A clean page of this form is
+# what the grid detector claims to handle, so measuring *this* file separates two
+# questions the device log could not: does the detector read this sheet at all
+# (if not, the fit is the defect), or does it read it only when the page arrives
+# as a scan and not as a camera capture (if so, the capture path is the defect).
+# 2130x3007 is the native size of the export; 41 horizontal rules at a 62 px
+# pitch and 12 vertical rules, counted by hand on projections, so the truth is
+# 38 rows x 11 columns.
+DEVICE_PAGES = (
+    "form-page-2130x3007.jpg",
+)
+
+
 REFERENCE_SCANS = (
     "CamScanner ۲۰۲۶-۱۲-۰۸ ۲۲.۴۷.jpg",
     "CamScanner ۲۰۲۶-۱۱-۱۲ ۲۳.۳۰.jpg",
@@ -156,6 +173,20 @@ def main():
             "expect": "table",
             "paper": [[round(x * k, 1), round(y * k, 1)] for x, y in labels["paper"]],
             "table": [[round(x * k, 1), round(y * k, 1)] for x, y in labels["table"]],
+        })
+
+    # Pages contributed from the device side, at native size: resizing would
+    # answer a different question than the one the report asked.
+    for name in DEVICE_PAGES:
+        path = os.path.join(SAMPLES, name)
+        if not os.path.exists(path):
+            print(f"missing device page: {name}")
+            continue
+        slug = os.path.splitext(name)[0]
+        w, h, _ = save(path, 0, os.path.join(OUT, f"{slug}.pgm"))
+        fixtures.append({
+            "file": f"{slug}.pgm", "w": w, "h": h, "source": name,
+            "expect": "no-crop", "paper": [[0, 0], [w, 0], [w, h], [0, h]],
         })
 
     photo = find("۲۳۳۵۴۷")
