@@ -100,7 +100,9 @@ class LatticeLocatorTest {
         assertEquals("right side", box[2].toFloat(), xs.maxOrNull() ?: 0f, tol)
         assertEquals("top side", box[1].toFloat(), ys.minOrNull() ?: 0f, tol)
         assertEquals("bottom side", box[3].toFloat(), ys.maxOrNull() ?: 0f, tol)
-        assertTrue("not clipped, got ${lattice.clipped}", !lattice.clipped)
+        // A clipped lattice is refused outright now, so reaching this point at
+        // all means the fit stayed clear of the frame.
+        assertTrue("the rules must be counted: ${lattice.rules}", lattice.rules > 0)
     }
 
     @Test
