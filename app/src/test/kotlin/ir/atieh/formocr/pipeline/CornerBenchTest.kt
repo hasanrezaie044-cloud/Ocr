@@ -1,0 +1,200 @@
+package ir.atieh.formocr.pipeline
+
+import java.io.File
+import java.io.InputStream
+import kotlin.math.abs
+import kotlin.math.hypot
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import ir.atieh.formocr.pipeline.training.Json
+
+/**
+ * Where the page locator actually lands, measured against a labelled paper.
+ *
+ * Until this class existed the repository had no corner-error number at all:
+ * `LatticeBenchTest` asserts that a crop is *a* crop (20–70 % of the frame) and
+ * `RealCaptureBenchmarkTest` asserts what the grid does with it, but nothing
+ * answered "is the quad on the sheet, or on the printed table inside it?".  For
+ * a form that fills its paper, both answers pass every previous test — which is
+ * exactly the failure the user reported as «ستون‌ها جابه‌جا شده‌اند».
+ *
+ * The reference polygons come from `tools/bench/prepare_images.py`
+ * (`bench/corners.json`): the paper's own corners, hand-labelled on the two real
+ * captures and read back onto the photograph, and the frame itself for the four
+ * scans, where the correct answer is *no crop*.  They are committed as numbers,
+ * not re-derived here, so this test cannot agree with the code by construction.
+ *
+ * The numbers are written to `eval/corners.json` before any assertion, and CI
+ * commits that file — the same mechanism `RealCaptureBenchmarkTest` uses, for
+ * the same reason: a measurement that dies in a log nobody can read is not
+ * evidence.
+ */
+class CornerBenchTest {
+
+    // ---------------------------------------------------------------- inputs
+
+    /** Minimal view of one fixture in `bench/corners.json`. */
+    private class Fixture(
+        val file: String,
+        val w: Int,
+        val h: Int,
+        val expect: String,
+        /** Paper polygon, TL,TR,BR,BL, in this fixture's pixels. */
+        val paper: List<DoubleArray>
+    )
+
+    private fun labels(): List<Fixture>? {
+        val stream = javaClass.getResourceAsStream("/bench/corners.json") ?: return null
+        val text = stream.use { it.readBytes().toString(Charsets.UTF_8) }
+        val root = Json.parseObjectOrEmpty(text)
+        val list = root["fixtures"] as? List<*> ?: return null
+        return list.mapNotNull { raw ->
+            val f = raw as? Map<*, *> ?: return@mapNotNull null
+            val pts = (f["paper"] as? List<*>)?.mapNotNull { p ->
+                val pair = p as? List<*> ?: return@mapNotNull null
+                doubleArrayOf(
+                    (pair[0] as? Number)?.toDouble() ?: return@mapNotNull null,
+                    (pair[1] as? Number)?.toDouble() ?: return@mapNotNull null
+                )
+            } ?: return@mapNotNull null
+            if (pts.size != 4) return@mapNotNull null
+            Fixture(
+                file = f["file"] as? String ?: return@mapNotNull null,
+                w = (f["w"] as? Number)?.toInt() ?: 0,
+                h = (f["h"] as? Number)?.toInt() ?: 0,
+                expect = f["expect"] as? String ?: "crop",
+                paper = pts
+            )
+        }
+    }
+
+    private fun image(name: String): Gray? {
+        val stream: InputStream = javaClass.getResourceAsStream("/bench/$name") ?: return null
+        return stream.use { Pgm.read(it) }
+    }
+
+    // -------------------------------------------------------------- geometry
+
+    private fun cross(ax: Double, ay: Double, bx: Double, by: Double) = ax * by - ay * bx
+
+    private fun signedArea(p: List<DoubleArray>): Double {
+        var s = 0.0
+        for (i in p.indices) {
+            val j = (i + 1) % p.size
+            s += p[i][0] * p[j][1] - p[j][0] * p[i][1]
+        }
+        return s / 2.0
+    }
+
+    /** Sutherland–Hodgman: [subject] clipped by the convex [clip], both CCW-normalised. */
+    private fun clip(subject: List<DoubleArray>, clip: List<DoubleArray>): List<DoubleArray> {
+        val c = if (signedArea(clip) < 0) clip.reversed() else clip
+        var out: List<DoubleArray> = if (signedArea(subject) < 0) subject.reversed() else subject
+        for (i in c.indices) {
+            if (out.isEmpty()) return out
+            val a = c[i]
+            val b = c[(i + 1) % c.size]
+            val input = out
+            val result = ArrayList<DoubleArray>(input.size + 2)
+            for (j in input.indices) {
+                val p = input[j]
+                val q = input[(j + 1) % input.size]
+                val dp = cross(b[0] - a[0], b[1] - a[1], p[0] - a[0], p[1] - a[1])
+                val dq = cross(b[0] - a[0], b[1] - a[1], q[0] - a[0], q[1] - a[1])
+                if (dp >= 0) result.add(p)
+                if ((dp >= 0) != (dq >= 0)) {
+                    val t = dp / (dp - dq)
+                    result.add(doubleArrayOf(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
+                }
+            }
+            out = result
+        }
+        return out
+    }
+
+    private fun area(p: List<DoubleArray>): Double = if (p.size < 3) 0.0 else abs(signedArea(p))
+
+    private fun quadOf(q: DocumentDetector.Quad): List<DoubleArray> =
+        (0 until 4).map { doubleArrayOf(q.x[it].toDouble(), q.y[it].toDouble()) }
+
+    /** Mean corner distance divided by the frame diagonal, in percent. */
+    private fun cornerErrorPct(q: List<DoubleArray>, paper: List<DoubleArray>, w: Int, h: Int): Double {
+        var sum = 0.0
+        for (i in 0 until 4) sum += hypot(q[i][0] - paper[i][0], q[i][1] - paper[i][1])
+        return 100.0 * (sum / 4.0) / hypot(w.toDouble(), h.toDouble())
+    }
+
+    // --------------------------------------------------------------- measure
+
+    @Test
+    fun `the page locator is measured against the labelled paper`() {
+        val fixtures = labels()
+        assumeTrue("bench/corners.json was not prepared", fixtures != null && fixtures.isNotEmpty())
+        val measured = ArrayList<Map<String, Any?>>()
+        val missing = ArrayList<String>()
+        for (f in fixtures!!) {
+            val gray = image(f.file)
+            if (gray == null) {
+                if (System.getenv("CI") != null) {
+                    throw AssertionError("/bench/${f.file} is missing on CI")
+                }
+                continue
+            }
+            val started = System.currentTimeMillis()
+            val page = PageLocator.locate(gray)
+            val elapsed = System.currentTimeMillis() - started
+            val q = page.quad
+            val row = LinkedHashMap<String, Any?>()
+            row["file"] = f.file
+            row["w"] = gray.w
+            row["h"] = gray.h
+            row["expect"] = f.expect
+            row["source"] = page.source.name
+            row["reason"] = page.reason
+            row["elapsedMs"] = elapsed
+            if (q == null) {
+                row["quad"] = null
+                row["cornerErrorPct"] = null
+                row["iou"] = null
+                row["paperCoverage"] = null
+                if (f.expect == "crop") missing.add(f.file)
+            } else {
+                val quad = quadOf(q)
+                val inter = area(clip(quad, f.paper))
+                val aq = area(quad)
+                val ap = area(f.paper)
+                row["quad"] = quad.map { listOf(it[0], it[1]) }
+                row["cornerErrorPct"] = round1(cornerErrorPct(quad, f.paper, gray.w, gray.h))
+                row["iou"] = round3(if (aq + ap - inter <= 0.0) 0.0 else inter / (aq + ap - inter))
+                row["paperCoverage"] = round3(if (ap <= 0.0) 0.0 else inter / ap)
+            }
+            measured.add(row)
+        }
+        write("eval/corners.json", Json.write(LinkedHashMap<String, Any?>().apply {
+            put("measured_by", "CornerBenchTest")
+            put("note", "paper polygon per fixture from tools/bench/prepare_images.py; " +
+                "cornerErrorPct is mean corner distance / frame diagonal; " +
+                "paperCoverage below ~0.9 means the crop found the printed table, not the sheet")
+            put("fixtures", measured)
+        }) + "\n")
+
+        assertTrue("no fixture could be measured", measured.isNotEmpty())
+        assertTrue(
+            "the sheet must be found on every capture that has one in the frame: $missing",
+            missing.isEmpty()
+        )
+    }
+
+    private fun round1(v: Double) = Math.round(v * 10.0) / 10.0
+    private fun round3(v: Double) = Math.round(v * 1000.0) / 1000.0
+
+    private fun write(path: String, body: String) {
+        val root = sequenceOf("..", ".", "../..").map { File(it) }.firstOrNull {
+            File(it, "eval").isDirectory
+        } ?: return
+        val file = File(root, path)
+        file.parentFile?.mkdirs()
+        file.writeText(body)
+    }
+}

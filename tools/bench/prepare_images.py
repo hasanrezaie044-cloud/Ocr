@@ -13,11 +13,19 @@ with twenty lines of Kotlin and no dependency at all.
     width (it is only 1848 px wide, and the whole point of the scanner work is
     what happens to a real capture).
 
+It also writes `corners.json`: the **paper** polygon of each fixture, so the
+tests can measure where the page locator lands instead of agreeing with it.
+Two of those polygons are hand labels (the corners of the white sheet, read off
+the 2992^2 photograph and the 825x1030 sofa capture at 2x zoom, verified by
+drawing the quad back onto the image); the scans are already cropped pages, so
+their polygon is the frame itself and the expected answer is *no crop*.
+
 Run by CI before `./gradlew test`; also runnable by hand:
 
     python3 tools/bench/prepare_images.py
 """
 import glob
+import json
 import os
 import sys
 
@@ -48,6 +56,19 @@ def save(path_src, width, dest, slug=None):
         img = img.resize((width, round(img.height * width / img.width)), Image.LANCZOS)
     img.convert("L").save(dest)  # PGM (P5) for a single-channel image
     print(f"{os.path.basename(dest)}: {img.width}x{img.height} from {os.path.basename(path_src)}")
+    return img.width, img.height, (img.width / Image.open(path_src).width)
+
+
+# The corners of the **paper** in the two real captures, in *source* pixels,
+# ordered TL, TR, BR, BL.  Hand labels: the sheet's own boundary read off a
+# 2x-zoom grid and confirmed by drawing the quad back onto the photograph
+# (`docs/img/paper-corners-*.jpg`).  They are not the table's printed frame --
+# that sits inside this quad by the sheet's margin, and telling the two apart
+# is the whole point of the measurement.
+PAPER_LABELS = {
+    "real-2992-table.jpg": [(121, 535), (2973, 513), (2989, 2514), (137, 2537)],
+    "frame-sofa-825.png": [(188, 197), (631, 195), (633, 764), (191, 766)],
+}
 
 
 REFERENCE_SCANS = (
@@ -60,6 +81,7 @@ REFERENCE_SCANS = (
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    fixtures = []
     # Every scan of this form that the repository ships.  One reference is an
     # anecdote; four are a benchmark, and they come from two different
     # competing apps, so the numbers are not one product's preprocessing.
@@ -68,7 +90,11 @@ def main():
         if not os.path.exists(path):
             print(f"missing reference scan: {name}")
             continue
-        save(path, 1700, os.path.join(OUT, f"scan{i}.pgm"))
+        w, h, _ = save(path, 1700, os.path.join(OUT, f"scan{i}.pgm"))
+        fixtures.append({
+            "file": f"scan{i}.pgm", "w": w, "h": h, "source": name,
+            "expect": "no-crop", "paper": [[0, 0], [w, 0], [w, h], [0, h]],
+        })
 
     # The two captures that «برگه پیدا نشد» was reported on.  The first is a
     # 2992x2992 photograph of the form on a wooden floor; the second is the
@@ -83,7 +109,14 @@ def main():
         if not os.path.exists(path):
             print(f"missing capture: {name}")
             continue
-        save(path, width, os.path.join(OUT, dest))
+        w, h, k = save(path, width, os.path.join(OUT, dest))
+        label = PAPER_LABELS.get(name)
+        if label:
+            fixtures.append({
+                "file": dest, "w": w, "h": h, "source": name,
+                "expect": "crop",
+                "paper": [[round(x * k, 1), round(y * k, 1)] for x, y in label],
+            })
 
     photo = find("۲۳۳۵۴۷")
     if not photo:
@@ -93,7 +126,24 @@ def main():
         photo = max(candidates, key=os.path.getsize) if candidates else None
     if not photo:
         sys.exit("no camera photograph in samples/")
-    save(photo, 0, os.path.join(OUT, "photo_capture.pgm"))
+    w, h, _ = save(photo, 0, os.path.join(OUT, "photo_capture.pgm"))
+    # The app's own processing screenshot: the form is cut off by the frame and
+    # the page runs off it, so the correct answer is not to crop to a table.
+    fixtures.append({
+        "file": "photo_capture.pgm", "w": w, "h": h,
+        "source": os.path.basename(photo), "expect": "no-crop",
+        "paper": [[0, 0], [w, 0], [w, h], [0, h]],
+    })
+
+    with open(os.path.join(OUT, "corners.json"), "w", encoding="utf-8") as f:
+        json.dump({
+            "generated_by": "tools/bench/prepare_images.py",
+            "note": ("paper polygon per fixture, TL,TR,BR,BL, in that fixture's own "
+                     "pixels; 'crop' means the sheet is in the frame and must be "
+                     "found, 'no-crop' means the fixture is already a page"),
+            "fixtures": fixtures,
+        }, f, ensure_ascii=False, indent=2)
+    print(f"corners.json: {len(fixtures)} fixtures")
 
 
 if __name__ == "__main__":

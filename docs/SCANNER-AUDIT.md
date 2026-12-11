@@ -245,6 +245,37 @@ rather than luck.
 `LatticeBenchTest` now *fails* on CI when `tools/bench/prepare_images.py` did
 not produce its fixtures, so these tests can no longer pass by being skipped.
 
+### F. Where the page locator lands: a corner metric, finally
+
+Everything above measures *what happens after* the crop: the grid fits, the
+dates segment, the digits read. None of it says whether the quad is on the
+**sheet** or on the **printed table inside it** — and for a form that fills its
+paper, both answers pass every one of those tests. That is the gap the
+«ستون‌ها جابه‌جا شده‌اند» report fell into.
+
+`CornerBenchTest` closes it. Its reference polygons come from
+`tools/bench/prepare_images.py` (`bench/corners.json`) and are **hand labels**:
+the paper's own corners on the two real captures, read off a 2× zoom grid and
+confirmed by drawing the quad back onto the photograph
+(`docs/img/paper-corners-table.jpg`, `docs/img/paper-corners-sofa.jpg`); for the
+four scans and the processing screenshot the polygon is the frame itself and the
+correct answer is *no crop*. The labels are committed as numbers, so the test
+cannot agree with the code by construction.
+
+Three numbers per fixture, written to `eval/corners.json` (CI commits it):
+
+* **cornerErrorPct** — mean corner distance / frame diagonal, so it is
+  resolution-independent;
+* **iou** — labelled paper vs returned quad;
+* **paperCoverage** — share of the *labelled paper* the quad covers. This is the
+  one that separates the two failure modes: a quad on the printed table covers
+  roughly 0.5–0.7 of the sheet, a quad on the sheet covers ≈ 0.95.
+
+The labelling is hand work and not exact; its own precision is about ±10 px on
+the 2 992² photograph, i.e. 0.24 % of that frame's diagonal, which is well below
+the gap between "the table" and "the sheet" (150–200 px on the sides). It is a
+reference, not a ground truth to four digits, and the report says so.
+
 ### E. The page's aspect ratio: Zhang–He, and A4 only when it is A4
 
 `Perspective.rectify` sized its output from the quad's own sides. A photographed

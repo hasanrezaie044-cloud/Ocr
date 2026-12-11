@@ -388,6 +388,10 @@ jobs:
           # its own assertions: committing it on success is how the measurements
           # reach the repository instead of dying in a log nobody can read.
           [ -f eval/SCANNER-BENCHMARK.md ] && git add -f eval/SCANNER-BENCHMARK.md
+          # Same for the corner measurement: where the page locator lands on the
+          # labelled paper of each fixture is the number the page-detection work
+          # is judged by, so it has to reach the repository, not a log.
+          [ -f eval/corners.json ] && git add -f eval/corners.json
           if git diff --cached --quiet; then
             echo "verification record unchanged"
             exit 0
