@@ -222,8 +222,35 @@ private fun BackupButtons(app: FormOcrApp) {
                     val dao = app.database.formDao()
                     val recs = dao.allRecords()
                     val map = recs.associate { it.id to dao.cells(it.id) }
+                    // Training samples and confirmed geometries travel with the
+                    // records: a restore that only replayed documents left the
+                    // training screen empty, because the crops are files and the
+                    // lattices live outside the database.
+                    val samples = app.database.trainingDao().all()
+                    val payload = ir.atieh.formocr.data.Backup.Training(
+                        samples = samples.map { s ->
+                            ir.atieh.formocr.data.Backup.Sample(
+                                text = s.text,
+                                category = s.category,
+                                groupId = s.groupId,
+                                verified = s.verified,
+                                source = s.source,
+                                note = s.note,
+                                createdAt = s.createdAt,
+                                contentHash = s.contentHash,
+                                cropBase64 = s.imagePath?.let { p ->
+                                    runCatching {
+                                        java.io.File(app.filesDir, p).readBytes()
+                                    }.getOrNull()?.let { bytes ->
+                                        android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                                    }
+                                }
+                            )
+                        },
+                        geometries = ir.atieh.formocr.data.TableGeometryStore.exportText(app.filesDir)
+                    )
                     ctx.contentResolver.openOutputStream(uri)?.use { out ->
-                        ir.atieh.formocr.data.Backup.write(recs, map, out)
+                        ir.atieh.formocr.data.Backup.write(recs, map, out, payload)
                     }
                 }
             }
@@ -237,9 +264,37 @@ private fun BackupButtons(app: FormOcrApp) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     val dao = app.database.formDao()
                     ctx.contentResolver.openInputStream(uri)?.use { input ->
-                        ir.atieh.formocr.data.Backup.restore(input) { rec, cells ->
-                            dao.save(rec, cells)
-                        }
+                        ir.atieh.formocr.data.Backup.restore(
+                            input,
+                            sink = { rec, cells -> dao.save(rec, cells) },
+                            onTraining = { t ->
+                                val tdao = app.database.trainingDao()
+                                for (s in t.samples) {
+                                    val path = s.cropBase64?.let { b64 ->
+                                        runCatching {
+                                            val bytes = android.util.Base64.decode(b64, android.util.Base64.NO_WRAP)
+                                            ir.atieh.formocr.pipeline.training.SampleStorage
+                                                .saveBytes(app.filesDir, bytes, "restored-" + System.nanoTime())
+                                        }.getOrNull()
+                                    }
+                                    tdao.insert(
+                                        ir.atieh.formocr.data.TrainingSampleEntity(
+                                            text = s.text,
+                                            category = s.category,
+                                            groupId = s.groupId,
+                                            imagePath = path,
+                                            verified = s.verified,
+                                            createdAt = s.createdAt,
+                                            contentHash = s.contentHash,
+                                            note = s.note,
+                                            source = s.source
+                                        )
+                                    )
+                                }
+                                ir.atieh.formocr.data.TableGeometryStore
+                                    .importText(app.filesDir, t.geometries)
+                            }
+                        )
                     }
                 }
             }

@@ -69,6 +69,19 @@ object SampleStorage {
         runCatching { File(root, relativePath).delete() }
     }
 
+    /**
+     * Writes already-encoded crop bytes (a PNG restored from a backup).
+     *
+     * Used only by restore: the bytes are the original crop, so they are written
+     * verbatim -- re-encoding them would change the pixels a training sample is
+     * supposed to explain.  Returns the relative path stored in the database.
+     */
+    fun saveBytes(root: File, bytes: ByteArray, name: String): String? = runCatching {
+        val target = File(dir(root), if (name.endsWith(".png")) name else "$name.png")
+        target.writeBytes(bytes)
+        relative(target)
+    }.getOrNull()
+
     fun sha256(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
         return digest.joinToString("") { "%02x".format(it) }

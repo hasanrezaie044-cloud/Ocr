@@ -260,3 +260,64 @@ values in 0..1, and the list is never a length other than 0 or 4.
 Not done, and not claimed: a merge whose *boundary* is broken (a rule that fades
 in the middle of a printed line) is still resolved by `TableStructureBuilder`
 alone; the training UI does not yet let the user correct a merge by hand.
+
+## 1.11.0 — one lattice, and the root cause of the row shift
+
+### What was actually wrong
+
+Three geometries existed and none of them knew about the others:
+
+| where | frame | algorithm |
+|---|---|---|
+| live camera overlay | preview frame | quad from `DocumentDetector` |
+| Table Structure screen | **raw photo, 1600 px, never rectified** | learned scorer proposal |
+| OCR pipeline | **rectified page, up to 2400 px** | `FormGridDetector` on the deskewed page |
+
+The consequence is the reported one: the structure screen showed 40 rows × 13
+columns, the OCR run measured 38 × 11 on a different image, and a value read from
+the first data row was highlighted against the second. No index was off by one —
+two different lattices were being compared, and the confirmed geometry was saved
+as an annotation the engine never read.
+
+### The fix
+
+`pipeline/TableGeometry.kt` is now the single source of truth: page and source
+size, the document quad, ordered horizontal and vertical lines, cells with spans,
+header rows, confidence, confirmation state and origin. It serialises to plain
+text (testable, backup-embeddable) and converts to the `FormGridDetector.Grid` the
+existing consumers already understand, so cell cutting, row assembly, overlays and
+export all run on the *same* lines.
+
+* `OcrEngine.process(page, alreadyRectified, confirmed)` — a confirmed geometry is
+  used verbatim: no second detection, no silent replacement. Its cells come from
+  the geometry, and the log says which source was used. Row counts can no longer
+  disagree because there is only one lattice.
+* `TableGeometryStore` (`filesDir/layout-geometry/*.geo`) persists confirmed
+  lattices against a 16×16 page fingerprint, so the same form re-photographed
+  finds its geometry (`maxDistance = 0.12`) and a different form does not.
+* `TrainingViewModel` now annotates a page **rectified by `ScanPipeline`** — the
+  frame OCR cuts cells from — proposes rows with `FormGridDetector` first (the
+  model is the fallback, and says so), and on save writes the confirmed lattice to
+  the store as well as the annotation.
+* `AppState.process` looks the geometry up by fingerprint and hands it to the
+  engine.
+
+### Backup
+
+Backup schema 3 adds a `training` block: every sample with its crop bytes
+(base64) and all confirmed geometries in the store's text format. Restore writes
+the crops back (`SampleStorage.saveBytes`, verbatim bytes), re-inserts the samples
+and imports the geometries. Schema 2 files are still readable — the block is
+optional.
+
+### Tests
+
+`TableGeometryTest` (18 assertions across 15 tests): text round-trip, store
+persistence across instances, backup text export/import, validation (unordered
+lines, overlapping cells, spans leaving the table, unusual-but-consistent tables
+accepted), grid↔geometry identity, **cell boxes cut from a geometry equal the
+geometry's own boxes**, row/column index mapping, RTL reading order, merges,
+rescaling, fingerprints.
+
+Not claimed: a real photographed form has still not been through this code — there
+is no such image in this environment, so accuracy on real paper remains unproven.
