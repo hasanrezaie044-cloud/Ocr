@@ -136,6 +136,25 @@ object DatasetPackage {
         ZipFile(file).use { zip -> zip.entries().asSequence().map { it.name }.take(limit).toList() }
     }.getOrDefault(emptyList())
 
+    // ------------------------------------------------------------ extraction
+
+    /**
+     * A zip entry name that is safe to write flat into [into], or null.
+     *
+     * An entry name is attacker-controlled input: `..` would write outside the
+     * temporary directory, and an absolute name would land anywhere the app can
+     * write.  This mirrors `ModelUpdater.unpack` — flatten, refuse `..`, refuse
+     * absolute names, and then require the canonical parent to *be* [into] — so
+     * zip-slip is refused as a class rather than by one remembered check.
+     */
+    fun safeEntryName(raw: String, into: File): String? {
+        val base = raw.substringAfterLast('/').substringAfterLast('\\')
+        if (base.isBlank() || base == "." || base == "..") return null
+        if (base.contains("..") || base.startsWith("/")) return null
+        val target = File(into, base).canonicalFile
+        return if (target.parentFile == into.canonicalFile) base else null
+    }
+
     // --------------------------------------------------------------- reading
 
     fun read(file: File): Report {

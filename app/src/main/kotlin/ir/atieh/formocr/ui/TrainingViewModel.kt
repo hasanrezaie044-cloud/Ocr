@@ -1268,8 +1268,13 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
                             java.util.zip.ZipInputStream(input.buffered()).use { zip ->
                                 var entry = zip.nextEntry
                                 while (entry != null) {
-                                    val entryName = entry.name.substringAfterLast('/')
-                                    if (entryName.isNotBlank() && !entry.isDirectory) {
+                                    if (!entry.isDirectory) {
+                                        // A zip entry name is attacker-controlled: `..` would
+                                        // write outside tmpDir.  The package is refused rather
+                                        // than filtered, because a model whose weights were
+                                        // quietly dropped would fail much later, and less clearly.
+                                        val entryName = DatasetPackage.safeEntryName(entry.name, tmpDir)
+                                            ?: error("بستهٔ مدل یک نام فایل نامعتبر دارد: ${entry.name}")
                                         File(tmpDir, entryName).outputStream().use { out -> zip.copyTo(out) }
                                         entries++
                                     }

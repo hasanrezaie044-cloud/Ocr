@@ -2,6 +2,7 @@ package ir.atieh.formocr.pipeline.training
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -286,5 +287,25 @@ class DatasetPackageTest {
         val report = DatasetPackage.read(datasetZip(goodRows(), declaredTrain = 99))
         assertEquals(40, report.counts.train)
         assertTrue(report.warnings.toString(), report.warnings.any { it.contains("manifest می‌گوید") })
+    }
+
+    @Test
+    fun `an entry name that would escape the directory is refused`() {
+        // CodeQL flagged the model-unpack lane for writing `entry.name` to disk
+        // without a sanitiser.  The name is attacker-controlled, so the check is
+        // a rule, not one call site: `..`, an absolute name, or a path whose
+        // canonical parent is not the target directory is refused outright, and
+        // a nested name is flattened to its last component.
+        val dir = folder.newFolder("unpack")
+        assertEquals("weights.onnx", DatasetPackage.safeEntryName("model/weights.onnx", dir))
+        assertEquals("weights.onnx", DatasetPackage.safeEntryName("weights.onnx", dir))
+        // Flattening is what removes the classic attack: `../evil.onnx` becomes a
+        // plain name inside the directory instead of a path that leaves it.
+        assertEquals("evil.onnx", DatasetPackage.safeEntryName("../evil.onnx", dir))
+        assertEquals("passwd", DatasetPackage.safeEntryName("/etc/passwd", dir))
+        // What is left is refused, because the last component is not a file name.
+        for (hostile in listOf("..", "a/..", "model/..", ".", "", "  ")) {
+            assertNull("refused: $hostile", DatasetPackage.safeEntryName(hostile, dir))
+        }
     }
 }
