@@ -36,6 +36,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
@@ -70,6 +71,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -122,7 +124,10 @@ fun TrainingCenterScreen(
     onBack: () -> Unit,
     onNewSample: () -> Unit,
     onModels: () -> Unit,
-    onLayoutEditor: () -> Unit = {}
+    onLayoutEditor: () -> Unit = {},
+    onHome: () -> Unit = onBack,
+    onScans: () -> Unit = onBack,
+    onSettings: () -> Unit = onBack
 ) {
     val samples by vm.samples.collectAsStateWithLifecycle()
     val counts by vm.counts.collectAsStateWithLifecycle()
@@ -138,7 +143,9 @@ fun TrainingCenterScreen(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri: Uri? -> uri?.let { vm.exportDataset(it, appVersion) { msg -> lastExport = msg } } }
 
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -178,7 +185,10 @@ fun TrainingCenterScreen(
             LazyColumn(
                 Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                    start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp
+                    start = ir.atieh.formocr.ui.theme.FormOcrSpacing.screen,
+                    end = ir.atieh.formocr.ui.theme.FormOcrSpacing.screen,
+                    top = 8.dp,
+                    bottom = ir.atieh.formocr.ui.theme.FormOcrSpacing.navInset
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -186,6 +196,7 @@ fun TrainingCenterScreen(
                     MessageCard(message ?: lastExport, onDismiss = { vm.dismissMessage(); lastExport = null })
                 }
                 item { CountsCard(counts) }
+                item { TrainingStages(dataset != null, counts) }
                 item {
                     ActionGrid(
                         onNewSample = onNewSample,
@@ -234,6 +245,25 @@ fun TrainingCenterScreen(
                 }
             }
         }
+    }
+
+    ir.atieh.formocr.ui.theme.AppNavBar(
+        items = ir.atieh.formocr.ui.MainNavItems,
+        selected = 2,
+        onSelect = { i ->
+            when (i) {
+                0 -> onHome()
+                1 -> onScans()
+                3 -> onSettings()
+            }
+        },
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(
+                horizontal = ir.atieh.formocr.ui.theme.FormOcrSpacing.screen,
+                vertical = ir.atieh.formocr.ui.theme.FormOcrSpacing.navMargin
+            )
+    )
     }
 
     editing?.let { row ->
@@ -315,6 +345,68 @@ private fun StatBox(label: String, value: Int, color: Color, modifier: Modifier 
     }
 }
 
+/**
+ * The four stages, named separately on purpose.
+ *
+ * «ساخت مجموعه» and «آموزش» used to sit next to each other with no explanation,
+ * which invited the reading that the button trained something. It does not: the
+ * phone collects and audits data, the training run happens on a computer, and the
+ * result comes back as an ONNX file that must pass the inspector before it is
+ * even listed. The strip says exactly that, and each stage shows whether the
+ * current state satisfies it.
+ */
+@Composable
+private fun TrainingStages(datasetBuilt: Boolean, counts: TrainingViewModel.Counts) {
+    val verified = counts.verified
+    val stages = listOf(
+        Triple("۱ دادهٔ آموزشی", "$verified نمونهٔ تأییدشده", verified > 0),
+        Triple("۲ ساخت مجموعه", if (datasetBuilt) "آماده روی دیسک" else "ساخته نشده", datasetBuilt),
+        Triple("۳ آموزش", "روی رایانه (tools/training)", false),
+        Triple("۴ نصب و ارزیابی", "فایل ONNX از حافظه", false)
+    )
+    Surface(
+        shape = RoundedCornerShape(ir.atieh.formocr.ui.theme.FormOcrRadius.cardSmall),
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, ir.atieh.formocr.ui.theme.FormOcrColors.hairline)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("مسیر چهارمرحله‌ای", style = MaterialTheme.typography.titleSmall)
+            stages.forEach { (name, detail, done) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        if (done) Icons.Default.CheckCircle else Icons.Default.Info,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = if (done) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.width(104.dp),
+                        maxLines = 1
+                    )
+                    Text(
+                        detail,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Text(
+                "این گوشی هیچ آموزشی اجرا نمی‌کند و نوار پیشرفتی هم نشان نمی‌دهد؛ " +
+                    "شمارش نمونه‌ها و سنجه‌ها واقعی است و مدل تازه فقط پس از نصبِ سنجیده‌شده فعال می‌شود.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
 @Composable
 private fun ActionGrid(
     onNewSample: () -> Unit,
@@ -342,7 +434,7 @@ private fun ActionGrid(
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("ساخت مجموعه", fontSize = 13.sp)
+                Text("۲ ساخت مجموعه", fontSize = 13.sp)
             }
             OutlinedButton(
                 onClick = onExport,
@@ -352,7 +444,7 @@ private fun ActionGrid(
             ) {
                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("برون‌بری زیپ", fontSize = 13.sp)
+                Text("۴ برون‌بری زیپ", fontSize = 13.sp)
             }
         }
         OutlinedButton(
@@ -371,7 +463,7 @@ private fun ActionGrid(
         ) {
             Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("مدیریت مدل‌ها", fontSize = 13.sp)
+            Text("نصب و مدیریت مدل", fontSize = 13.sp)
         }
     }
 }
