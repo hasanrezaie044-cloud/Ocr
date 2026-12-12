@@ -63,46 +63,47 @@ What each executable check actually inspects:
 
 ## 3. GitHub tooling — actual activation status
 
-Verified on this repository (`hasanrezaie044-cloud/Ocr`, **public**) with the
-credentials available to this workspace. "Configured" means the file is committed
-and CI has run it; "requires action" names exactly what is missing.
+Verified on `hasanrezaie044-cloud/Ocr` (**public**) with the credentials available
+to this workspace, after the change was merged to `main` (`9a3962f`). "Active"
+means a run on `main` succeeded; "owner action" names exactly what only the
+repository owner can do.
 
 | Tool | Status | Evidence / what is missing |
 |---|---|---|
-| **CodeQL** | **Configured, runs on GitHub** | `.github/workflows/codeql.yml` — `java-kotlin`, `security-and-quality`, manual Gradle build. Free because the repo is public. Findings land in *Security → Code scanning*. Triggered by hand (`workflow_dispatch`) as well as on `main`, PRs and a weekly cron. |
-| **Copilot code review** | **Not activated — needs a Copilot subscription** | Enabling it is a repository setting, not a file: `gh api repos/…/copilot` returns 404 and the settings endpoints return 403 for this token. Instructions for it are nevertheless prepared (`.github/copilot-instructions.md`, `.github/agents/*`), so it adopts the project rules the moment the owner switches it on in *Settings → Copilot*. **Fallback: `code-reviewer` agent reviews every change.** |
-| **Dependabot version updates** | **Configured; becomes active when `dependabot.yml` reaches the default branch (`main`)** | `.github/dependabot.yml` — Gradle (grouped: Compose, AndroidX, OCR runtimes, build tools) and GitHub Actions; AGP/Kotlin/KSP majors ignored on purpose. Dependabot only reads this file from the default branch, so it activates on merge. |
-| **Dependabot alerts / vulnerability alerts** | **Not queryable with this token** | The repository settings API (`security_and_analysis`, `vulnerability-alerts`) returns 403 for the integration token. For a public repository GitHub enables the dependency graph and alerts by default; if the owner sees them off, *Settings → Code security* has the toggle. Nothing in the workflow depends on it. |
-| **Dependency review** | **The official action is blocked on this repository; an offline gate replaces it and runs** | First real run (PR #9) failed with *"Dependency review is not supported on this repository"* because the **dependency graph** is disabled — a repository setting, and the settings API returns 403 here. `tools/agents/dependency_delta.py` therefore does the gating: it diffs the manifests between base and head and fails on a new runtime coordinate or a toolchain major bump. The official action still runs as a best-effort, non-blocking job, so the licence check resumes by itself once the owner enables the dependency graph. |
-| **Secret scanning** | **Platform-managed; not configurable from here** | Public repositories get secret scanning from GitHub itself; there is no file to commit and the settings API is 403. **Fallback: the `code-reviewer` agent scans every tracked file for key patterns on every push.** |
-| **Branch protection / rulesets** | **Not applied — the token cannot write repository settings** | `gh api repos/…/rulesets` → `[]`, and creating one returns 403. Recommended ruleset (owner action): require `Build, test, package` + `Run specialised agents` on `main`, require a PR, block force-push. |
-| **GitHub Actions (build + agents)** | **Active** | `.github/workflows/android.yml` (build of record) and the new `.github/workflows/agents.yml` (offline agent pipeline, standard-library Python, no secrets). |
-| **Agent skills / subagents** | **Configured as files** | `.github/prompts/*.prompt.md` (reusable tasks), `.github/agents/*.md` (custom agents), `.github/instructions/*.instructions.md` (path-scoped rules). Copilot consumes them where the plan allows; the same files are read by any other agent working in this repo. |
+| **CodeQL** | **Active** — default branch, PRs, weekly cron, manual dispatch | `.github/workflows/codeql.yml`, `java-kotlin`, `security-and-quality`, manual Gradle build for extraction. Green on `main` (run 48961130175), on the pull request (run 48960727351) and on the verification branch (run 48958632411). Free because the repository is public. Alerts are read in *Security → Code scanning*; the REST endpoint needs a token with `security-events: read`, which this one is not. |
+| **Dependency review** | **Active, with the licence half blocked** | The offline gate (`dependency delta`) passes on the pull request (run 48960727491). `dependency-review-action` itself reports *"Dependency review is not supported on this repository. Please ensure that Dependency graph is enabled"* — the dependency graph is off, and the settings API answers 403. It therefore runs as a non-blocking informational job, and its licence check resumes by itself when the owner enables the graph. |
+| **Dependabot version updates** | **Active** — file is on `main` | `.github/dependabot.yml` merged in `9a3962f`: Gradle (grouped into Compose / AndroidX / OCR runtimes / build tools) and GitHub Actions, weekly on Monday, AGP·Kotlin·KSP·OCR-runtime majors ignored on purpose. Dependabot only reads this file from the default branch, so the next scheduled run is the first one that can open PRs; nothing was hand-created to fake it. |
+| **Dependabot alerts** | **Disabled — owner action** | The API answers plainly: *"Dependabot alerts are disabled for this repository."* Enabling is *Settings → Code security → Dependabot alerts*. The offline `code-analyst` agent still reports duplicate coordinates and version conflicts on every push. |
+| **Secret scanning** | **Platform-managed, not queryable here** | Public repositories get GitHub secret scanning without a file to commit; the settings API returns 403 for this token. **Fallback: the `code-reviewer` agent scans every tracked text file for key patterns on every push** (and the allow-list for the documented CI placeholder is explicit). |
+| **Copilot code review** | **Not activated — needs a Copilot subscription** | `gh api repos/…/copilot` → 404, settings endpoints → 403. The instructions it would use are prepared (`.github/copilot-instructions.md`, `.github/agents/*`), so the project rules apply the moment the owner enables it in *Settings → Copilot → Code review*. **Fallback: the `code-reviewer` agent reviews every change.** |
+| **Branch protection / rulesets** | **Not applied — 403 for this token** | `GET repos/…/rulesets` → `[]`; creating one is refused. Recommended for the owner: on `main`, require a pull request and the checks `Build, test, package`, `Run specialised agents`, `Analyze (Kotlin/Java)`, `Dependency delta (offline)`; block force-push. |
+| **GitHub Actions** | **Active** | `.github/workflows/android.yml` (build of record: unit tests, signed APK, scanner benchmark, training and layout gates, evaluation) and `.github/workflows/agents.yml` (offline agent pipeline, standard-library Python, no secrets). Green on `main` in the same merge. |
+| **Agent skills / subagents** | **Configured as files** | `.github/prompts/*.prompt.md` (reusable tasks), `.github/agents/*.md` (custom agents), `.github/instructions/*.instructions.md` (path-scoped rules), `AGENTS.md` (entry point). Any capable model reads them; Copilot consumes them where the plan allows. |
 
-Nothing in this table is a hard dependency of the build or of the offline agent
-pipeline.
+None of these is a dependency of the build or of the offline pipeline.
 
 ## 3a. Verified runs (evidence, not intent)
 
-All three workflows were executed on branch `arena/759ac913-ocr` before this
-document was finished:
-
 | Run | Workflow | Commit | Result |
 |---|---|---|---|
-| [48959309371](https://github.com/hasanrezaie044-cloud/Ocr/actions/runs/48959309371) | Agent workflow (offline, no secrets) | `7bc885d` | success |
-| 48958632411 | CodeQL `java-kotlin` (manual Gradle build + SARIF upload) | `edaa53d` | success |
-| [48959309388](https://github.com/hasanrezaie044-cloud/Ocr/actions/runs/48959309388) | Android CI (tests, release APK, benchmark, training gates) | `7bc885d` | success |
+| 48961130183 | Android CI on `main` — tests, release APK, benchmark, training gates, evaluation | `9a3962f` | success, `app-release-apk` = 22,316,678 bytes |
+| 48961130175 | CodeQL on `main` | `9a3962f` | success |
+| 48961130180 | Agent workflow on `main` | `9a3962f` | success |
+| 48960727491 | Dependency review on the pull request | `ab36571` | success (offline gate) |
+| 48960727440 | Android CI on the pull request | `ab36571` | success |
+| 48960727351 | CodeQL on the pull request | `ab36571` | success |
+| 48960727316 | Agent workflow on the pull request | `ab36571` | success |
+| 48958632411 | CodeQL verification run on the feature branch | `edaa53d` | success |
+| 48959309371 / 48959309388 | Agent workflow / Android CI on `7bc885d` | `7bc885d` | success / success |
 
-Two defects were found by running the pipeline rather than by writing it, and
-both were fixed in the same branch:
+Running the pipeline is what found its own defects, and each fix carries a test:
 
-- the QA agent ran `python3` instead of the interpreter that owned the packages,
-  so a green local run became a red CI run (`b9a33c8`);
-- the QA agent then invoked Gradle on a runner that has no generated benchmark
-  inputs, and reported a missing CI artifact as a test failure (`7bc885d`).
-
-That is the intended behaviour of the system: the agent found the problem, the
-report named the stage, and the fix is a commit with a test.
+- the QA agent shelled out to `python3` instead of the interpreter that owned the
+  packages, so a green local run became a red CI run (`b9a33c8`);
+- it then invoked Gradle on a runner with no generated benchmark inputs and
+  reported a missing CI artifact as a test failure (`7bc885d`);
+- `dependency-review-action` failed on a disabled repository setting rather than
+  on the change, which produced the offline delta gate (`7cc949a`, `2aee496`).
 
 ## 4. Fallback architecture
 
