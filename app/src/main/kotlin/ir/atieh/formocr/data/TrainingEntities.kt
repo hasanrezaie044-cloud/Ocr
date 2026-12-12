@@ -45,8 +45,20 @@ data class TrainingSampleEntity(
     val contentHash: String = "",
     /** Free-form Persian note from the collector. */
     val note: String? = null,
-    /** Where it came from: cell | camera | gallery | import */
-    val source: String = "cell"
+    /** Where it came from: cell | camera | gallery | import | region | region-free */
+    val source: String = "cell",
+    /**
+     * What the OCR engine said *before* the human corrected it.
+     *
+     * Kept because a correction on its own cannot answer the only question the
+     * dataset exists to answer: did the model get this wrong, and in what way?
+     * A sample with `text == prediction` is a sample the model already handles.
+     */
+    val prediction: String? = null,
+    /** Which geometry produced the crop, as JSON: page, row/col or free box. */
+    val cellBox: String? = null,
+    /** The page photograph the crop came from, relative to filesDir. */
+    val pagePath: String? = null
 ) {
     fun toSample(): TrainingSample = TrainingSample(
         id = id,
@@ -60,7 +72,12 @@ data class TrainingSampleEntity(
     )
 
     companion object {
-        fun fromSample(s: TrainingSample, note: String? = null, source: String = "cell") =
+        fun fromSample(
+            s: TrainingSample,
+            note: String? = null,
+            source: String = "cell",
+            prediction: String? = null
+        ) =
             TrainingSampleEntity(
                 id = s.id,
                 text = s.text,
@@ -71,7 +88,8 @@ data class TrainingSampleEntity(
                 createdAt = s.createdAt,
                 contentHash = s.contentHash,
                 note = note,
-                source = source
+                source = source,
+                prediction = prediction
             )
     }
 }
@@ -117,6 +135,20 @@ interface TrainingDao {
 
     @Query("UPDATE training_samples SET verified = :verified WHERE id = :id")
     suspend fun setVerified(id: Long, verified: Boolean)
+
+    /** Corrections made on one page, newest first — the workspace's history. */
+    @Query("SELECT * FROM training_samples WHERE groupId = :group ORDER BY createdAt DESC")
+    suspend fun byGroup(group: String): List<TrainingSampleEntity>
+
+    /** Edit a saved ground-truth label without touching the original prediction. */
+    @Query("UPDATE training_samples SET text = :text, verified = 1 WHERE id = :id")
+    suspend fun setTextAndVerify(id: Long, text: String)
+
+    @Query("SELECT COUNT(*) FROM training_samples WHERE prediction IS NOT NULL AND prediction != ''")
+    suspend fun predictedCount(): Int
+
+    @Query("SELECT COUNT(*) FROM training_samples WHERE prediction IS NOT NULL AND prediction != '' AND text = prediction")
+    suspend fun agreedCount(): Int
 
     @Query("SELECT DISTINCT groupId FROM training_samples")
     suspend fun groups(): List<String>

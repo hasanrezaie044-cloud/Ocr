@@ -18,6 +18,7 @@ import ir.atieh.formocr.pipeline.TableGeometry
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageLoader
 import ir.atieh.formocr.pipeline.ImageOps
+import ir.atieh.formocr.pipeline.training.Json
 import ir.atieh.formocr.pipeline.PersianText
 import ir.atieh.formocr.pipeline.layout.LayoutScorer
 import ir.atieh.formocr.pipeline.training.DatasetBuilder
@@ -824,6 +825,230 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
             }
             _upload.value = withContext(Dispatchers.IO) { uploader.state() }
         }
+    }
+
+    // ------------------------------------- visual correction workspace (1.16.0)
+    //
+    // Three jobs, deliberately separate all the way down to the function names:
+    //   readCell()        runs the production OCR engine on one crop;
+    //   saveCorrection()  stores a labelled sample (crop + prediction + label);
+    //   refresh()         recounts the dataset.
+    // Nothing here trains anything, and nothing here says the model improved.
+
+    /** One cell of a detected grid, in page pixels. */
+    data class CellBox(
+        val row: Int,
+        val col: Int,
+        val x0: Int,
+        val y0: Int,
+        val x1: Int,
+        val y1: Int,
+        val labelFa: String
+    ) {
+        fun rect(): IntArray = intArrayOf(x0, y0, x1, y1)
+        fun json(kind: String): String = Json.writeCompact(
+            Json.obj(
+                "kind" to kind, "row" to row, "col" to col,
+                "x0" to x0, "y0" to y0, "x1" to x1, "y1" to y1
+            )
+        )
+    }
+
+    data class TableCells(
+        val boxes: List<CellBox>,
+        val rows: Int,
+        val cols: Int,
+        val seededFrom: String,
+        val note: String
+    )
+
+    data class CellRead(
+        val text: String?,
+        val engine: String,
+        val millis: Long,
+        val category: SampleCategory
+    )
+
+    data class SavedCorrection(
+        val id: Long,
+        val text: String,
+        val prediction: String?,
+        val duplicateOf: String?
+    )
+
+    /** Rows of a detected table, in page pixels, for the overlay. */
+    suspend fun detectCells(page: Gray): TableCells = withContext(Dispatchers.Default) {
+        val session = buildLayoutSession(page)
+        val rowsF = session.annotator.rows
+        val colsF = session.annotator.cols
+        val spans = session.annotator.cells
+        val px = { f: Float, max: Int -> (f * (max - 1)).roundToInt().coerceIn(0, max - 1) }
+        val boxes = spans.map { c ->
+            val x0 = px(colsF[c.col0.coerceIn(0, colsF.size - 1)], page.w)
+            val x1 = px(colsF[c.col1.coerceIn(0, colsF.size - 1)], page.w)
+            val y0 = px(rowsF[c.row0.coerceIn(0, rowsF.size - 1)], page.h)
+            val y1 = px(rowsF[c.row1.coerceIn(0, rowsF.size - 1)], page.h)
+            CellBox(
+                row = c.row0, col = c.col0,
+                x0 = minOf(x0, x1), y0 = minOf(y0, y1),
+                x1 = maxOf(x0, x1), y1 = maxOf(y0, y1),
+                labelFa = "ردیف ${fa(c.row0 + 1)} · ستون ${fa(c.col0 + 1)}"
+            )
+        }.filter { it.x1 - it.x0 > 6 && it.y1 - it.y0 > 6 }
+        AppLog.add(
+            "کارگاه: ${boxes.size} خانه از ${rowsF.size - 1} ردیف × ${colsF.size - 1} ستون " +
+                "(${session.seededFrom})"
+        )
+        TableCells(
+            boxes = boxes,
+            rows = rowsF.size - 1,
+            cols = colsF.size - 1,
+            seededFrom = session.seededFrom,
+            note = session.note
+        )
+    }
+
+    /**
+     * Recognises one crop with the engine the app actually uses.
+     *
+     * The crop is taken from the rectified page at full resolution — not from the
+     * downscaled preview — because a 9 px Persian digit cannot survive a preview.
+     * The reading is returned together with the reader's name and the time it
+     * took, both of which are written into the sample and the log.
+     */
+    suspend fun readCell(page: Gray, rect: IntArray, category: SampleCategory): CellRead =
+        withContext(Dispatchers.Default) {
+            val x0 = rect[0].coerceIn(0, page.w - 1)
+            val y0 = rect[1].coerceIn(0, page.h - 1)
+            val x1 = rect[2].coerceIn(x0 + 1, page.w)
+            val y1 = rect[3].coerceIn(y0 + 1, page.h)
+            val started = System.currentTimeMillis()
+            val result = runCatching {
+                val crop = ImageOps.crop(page, x0, y0, x1, y1)
+                val engine = (appCtx as FormOcrApp).engine()
+                val reading = engine.readRegion(crop, category)
+                CellRead(
+                    text = reading.text?.takeIf { it.isNotBlank() },
+                    engine = reading.engine,
+                    millis = System.currentTimeMillis() - started,
+                    category = category
+                )
+            }.getOrElse { t ->
+                AppLog.add("کارگاه: خواندن خانه ناموفق بود", t)
+                CellRead(null, "none", System.currentTimeMillis() - started, category)
+            }
+            AppLog.add(
+                "کارگاه: ${category.key} ${x1 - x0}×${y1 - y0} با ${result.engine} در " +
+                    "${result.millis}ms → «${result.text ?: "خالی"}»"
+            )
+            result
+        }
+
+    /** Saves the page once per session so its crops can be traced back to it. */
+    suspend fun persistPage(page: Gray, sessionId: String): String? = withContext(Dispatchers.IO) {
+        runCatching { SampleStorage.savePng(root, page, "page-$sessionId").path }.getOrNull()
+    }
+
+    /**
+     * Stores one correction as a real training sample.
+     *
+     * The crop is written as a PNG next to the other samples, and the row keeps
+     * both texts: `prediction` (what the engine said) and `text` (what the human
+     * typed).  A duplicate — same crop hash, same label — is not inserted twice,
+     * but it is reported, because silently doing nothing looks like a lost save.
+     */
+    suspend fun saveCorrection(
+        page: Gray,
+        sessionId: String,
+        rect: IntArray,
+        prediction: String?,
+        text: String,
+        category: SampleCategory,
+        source: String,
+        cellJson: String,
+        pagePath: String?
+    ): Result<SavedCorrection> = withContext(Dispatchers.IO) {
+        runCatching {
+            val check = PersianNormalizer.check(text, category)
+            require(check.ok) { check.problem ?: "متن معتبر نیست." }
+            val crop = ImageOps.crop(
+                page,
+                rect[0].coerceIn(0, page.w - 1),
+                rect[1].coerceIn(0, page.h - 1),
+                rect[2].coerceIn(1, page.w),
+                rect[3].coerceIn(1, page.h)
+            )
+            val name = "w${System.currentTimeMillis()}"
+            val stored = SampleStorage.savePng(root, crop, name)
+            val existing = dao.byGroup(sessionId)
+                .firstOrNull { it.contentHash == stored.hash && it.text == check.canonical }
+            if (existing != null) {
+                return@runCatching SavedCorrection(
+                    existing.id, existing.text, existing.prediction,
+                    duplicateOf = "نمونهٔ یکسان از قبل وجود دارد (شناسهٔ ${fa(existing.id.toInt())})."
+                )
+            }
+            val id = dao.insert(
+                TrainingSampleEntity(
+                    text = check.canonical,
+                    category = category.key,
+                    groupId = sessionId,
+                    imagePath = stored.path,
+                    verified = true,
+                    contentHash = stored.hash,
+                    note = if (prediction.isNullOrBlank() || prediction == check.canonical) null
+                    else "پیش‌بینی موتور: $prediction",
+                    source = source,
+                    prediction = prediction,
+                    cellBox = cellJson,
+                    pagePath = pagePath
+                )
+            )
+            refresh()
+            SavedCorrection(id, check.canonical, prediction, null)
+        }
+    }
+
+    /** Corrections already made on this page, so a saved cell can be revisited. */
+    suspend fun correctionsFor(sessionId: String): List<TrainingSampleEntity> =
+        withContext(Dispatchers.IO) { runCatching { dao.byGroup(sessionId) }.getOrDefault(emptyList()) }
+
+    /** Edits a saved label; the original prediction is left untouched. */
+    fun relabel(sampleId: Long, text: String, category: SampleCategory, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            val check = PersianNormalizer.check(text, category)
+            if (!check.ok) {
+                onDone(check.problem ?: "متن معتبر نیست.")
+                return@launch
+            }
+            withContext(Dispatchers.IO) { runCatching { dao.setTextAndVerify(sampleId, check.canonical) } }
+            refresh()
+            onDone("برچسب ویرایش شد: ${check.canonical}")
+        }
+    }
+
+    /** How many samples carry a prediction, and how many the engine already got right. */
+    data class PredictionStats(val withPrediction: Int, val agreed: Int, val total: Int)
+
+    private val _predictionStats = MutableStateFlow(PredictionStats(0, 0, 0))
+    val predictionStats: StateFlow<PredictionStats> = _predictionStats.asStateFlow()
+
+    fun refreshPredictionStats() {
+        viewModelScope.launch {
+            _predictionStats.value = withContext(Dispatchers.IO) {
+                runCatching {
+                    PredictionStats(dao.predictedCount(), dao.agreedCount(), dao.totalCount())
+                }.getOrDefault(PredictionStats(0, 0, 0))
+            }
+        }
+    }
+
+    /** Reopens a page that was imported in an earlier session. */
+    suspend fun loadPageFromFile(relativePath: String): LayoutPage? = withContext(Dispatchers.IO) {
+        runCatching {
+            val gray = SampleStorage.load(root, relativePath) ?: return@withContext null
+            LayoutPage(gray, gray.previewBitmap(1600).asAndroidBitmap())
+        }.getOrNull()
     }
 
     // --------------------------------------------- model delivery (updates)

@@ -30,6 +30,11 @@ object Routes {
     const val MODELS = "training/models"
     const val LAYOUT_EDITOR = "training/layout"
 
+    /** The visual correction workspace: detected cells, and three free regions. */
+    const val CELL_WORKSPACE = "training/workspace?free={free}"
+
+    fun cellWorkspace(freeRegions: Boolean) = "training/workspace?free=$freeRegions"
+
     fun review(id: Long) = "review/$id"
 }
 
@@ -115,11 +120,22 @@ fun FormOcrNavHost(
         // the scan can still happen.  The retry is the same pill on the home
         // screen — no hidden state, no "try again" that does nothing.
         onFailure = { failure ->
+            // The fallback is offered, not forced: «not ready» means the scanner
+            // works if the user taps again a moment later, and pushing the camera
+            // in that case is how a working button starts feeling broken.
+            val fallback = failure.kind.fallbackRecommended
             vm.reportError(
                 failure.messageFa() +
-                    (if (failure.kind.needsNetwork) "" else "\n(دوربین خود برنامه باز شد.)")
+                    if (fallback && !failure.kind.needsNetwork) "\n(دوربین خود برنامه باز شد.)" else ""
             )
-            runCatching { nav.navigate(Routes.CAMERA) { launchSingleTop = true } }
+            if (fallback) {
+                runCatching { nav.navigate(Routes.CAMERA) { launchSingleTop = true } }
+            }
+        },
+        onCancelled = {
+            // Backing out is a decision: nothing to report, nothing to fall back
+            // to, and the scanner must be usable again immediately.
+            vm.reportError("اسکن لغو شد؛ هر وقت خواستید دوباره بزنید.")
         },
         onPages = { pages, pdf ->
             scope.launch {
@@ -396,7 +412,9 @@ fun FormOcrNavHost(
                 onBack = { nav.popBackStack() },
                 onNewSample = { nav.navigate(Routes.SAMPLE_EDITOR) },
                 onModels = { training.refreshModels(); nav.navigate(Routes.MODELS) },
-                onLayoutEditor = { training.refreshLayoutCounts(); nav.navigate(Routes.LAYOUT_EDITOR) }
+                onLayoutEditor = { training.refreshLayoutCounts(); nav.navigate(Routes.LAYOUT_EDITOR) },
+                onCellWorkspace = { nav.navigate(Routes.cellWorkspace(false)) },
+                onFreeRegions = { nav.navigate(Routes.cellWorkspace(true)) }
             )
         }
         composable(Routes.SAMPLE_EDITOR) {
@@ -404,6 +422,21 @@ fun FormOcrNavHost(
         }
         composable(Routes.LAYOUT_EDITOR) {
             LayoutEditorScreen(vm = training, onBack = { nav.popBackStack() })
+        }
+        composable(
+            Routes.CELL_WORKSPACE,
+            arguments = listOf(
+                androidx.navigation.navArgument("free") {
+                    type = androidx.navigation.NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) { entry ->
+            CellWorkspaceScreen(
+                vm = training,
+                freeRegionsFirst = entry.arguments?.getBoolean("free") ?: false,
+                onBack = { nav.popBackStack() }
+            )
         }
         composable(Routes.MODELS) {
             ModelManagerScreen(vm = training, onBack = { nav.popBackStack() })

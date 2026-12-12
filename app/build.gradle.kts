@@ -13,8 +13,8 @@ android {
         applicationId = "ir.atieh.formocr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "1.15.0"
+        versionCode = 23
+        versionName = "1.16.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -73,7 +73,22 @@ android {
             } else if (bundled.exists()) {
                 storeFile = bundled
                 storeType = "pkcs12"
-                storePassword = envOrNull("RELEASE_KEYSTORE_PASSWORD") ?: "formocr2026"
+                val secretPassword = envOrNull("RELEASE_KEYSTORE_PASSWORD")
+                if (secretPassword == null) {
+                    // The bundled key keeps update compatibility (same certificate),
+                    // but its password is in this file, which means anyone with the
+                    // repository can sign an APK that installs over a user's.  That
+                    // is a known, recorded risk (docs/AUDIT-1.16.0.md, SEC-1) with a
+                    // one-step fix that only a repository owner can make: add the
+                    // RELEASE_KEYSTORE_PASSWORD secret.  Saying so out loud in the CI
+                    // log beats leaving it to be discovered.
+                    println(
+                        "::warning::release APK uses the bundled keystore with its built-in " +
+                            "password; set RELEASE_KEYSTORE_PASSWORD (and RELEASE_KEY_ALIAS) " +
+                            "to take the password out of the repository"
+                    )
+                }
+                storePassword = secretPassword ?: "formocr2026"
                 keyAlias = envOrNull("RELEASE_KEY_ALIAS") ?: "formocr"
                 keyPassword = envOrNull("RELEASE_KEY_PASSWORD") ?: "formocr2026"
             } else {

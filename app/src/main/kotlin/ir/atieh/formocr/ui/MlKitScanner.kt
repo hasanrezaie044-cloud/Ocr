@@ -16,6 +16,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.common.api.ApiException
@@ -62,11 +63,33 @@ import kotlinx.coroutines.launch
  * Cancellation and failure are kept apart on purpose: cancelling is a decision,
  * and telling the user off for it is how a good button starts feeling broken.
  */
+/**
+ * How soon after the launch a `RESULT_CANCELED` stops being believable as a
+ * human decision.  1.5 s is well under the time it takes to read a scanned page
+ * and reach the back gesture, and well over the ~200 ms an immediate abort takes.
+ */
+private const val ABORT_WINDOW_MS = 1500L
+
 class MlKitScanHandle internal constructor() {
 
     /** True while the scanner activity is on screen. */
     var running by mutableStateOf(false)
         internal set
+
+    /**
+     * When the scanner was launched, in milliseconds.
+     *
+     * It is the only clock available for telling an *abort* from a *decision*:
+     * the scanner activity returns `RESULT_CANCELED` both when the user presses
+     * back after reading a page and when Play Services closes it before drawing
+     * anything.  The device log for 1.15.0 —
+     * `IllegalStateException: scanner cancelled or aborted (code 0)` —
+     * arrives within seconds, repeatedly, which is the second shape.
+     */
+    internal var launchedAt: Long = 0L
+
+    /** Whether the host activity was RESUMED at the moment of the launch. */
+    internal var launchedWhileResumed: Boolean = true
 
     internal var launchAction: (Int) -> Unit = {}
     internal var available: () -> Boolean = { true }
@@ -96,11 +119,44 @@ enum class FailureKind {
     MODULE_DOWNLOAD_FAILED,
     NO_DISK_SPACE,
     ACTIVITY_ERROR,
+    /** Play Services closed the scanner before it drew anything. */
+    SCANNER_ABORTED,
+    /** The host activity was not in the foreground, so the launch was refused. */
+    SCANNER_NOT_READY,
     UNKNOWN;
 
     val needsNetwork: Boolean
         get() = this == MODULE_UNAVAILABLE || this == MODULE_DOWNLOAD_FAILED
+
+    /**
+     * Whether opening the app's own camera is the right next step.
+     *
+     * For a fault inside Google's scanner it is: the camera works and the user
+     * wanted a page.  For «not ready» it is not — the scanner will work if the
+     * user taps again a moment later, and hijacking the screen in that case is
+     * how a working feature starts looking broken.
+     */
+    val fallbackRecommended: Boolean
+        get() = this != SCANNER_NOT_READY
 }
+
+/**
+ * The scanner returned before it could have shown anything.
+ *
+ * Carrying the elapsed time and the result code (rather than a bare sentence) is
+ * what makes the classification possible: [classifyScannerFailure] can tell this
+ * apart from a user pressing back, and the log line contains the numbers a
+ * device report needs.
+ */
+class ScannerAbortException(
+    val resultCode: Int,
+    val elapsedMs: Long,
+    val resumed: Boolean,
+    detail: String
+) : IllegalStateException(
+    "scanner aborted before drawing: resultCode=$resultCode elapsed=${elapsedMs}ms " +
+        "activityResumed=$resumed $detail"
+)
 
 /** A scanner failure with everything that was known about it, for the log. */
 data class ScannerFailure(
@@ -139,6 +195,11 @@ data class ScannerFailure(
         FailureKind.ACTIVITY_ERROR ->
             "اسکنر گوگل با خطا برگشت. متن خطا در گزارش تشخیص ثبت شد. " +
                 "می‌توانید دوباره تلاش کنید یا با دوربین خود برنامه اسکن کنید."
+        FailureKind.SCANNER_ABORTED ->
+            "اسکنر گوگل پیش از نمایش صفحه بستم شد (Play Services). این خطا در گزارش ثبت شد؛ " +
+                "می‌توانید دوباره تلاش کنید یا با دوربین خود برنامه اسکن کنید."
+        FailureKind.SCANNER_NOT_READY ->
+            "اسکنر همین لحظه آماده نبود. یک لحظه صبر کنید و دوباره «اسکن سند» را بزنید."
         FailureKind.UNKNOWN ->
             "اسکنر گوگل اجرا نشد و دلیل آن مشخص نبود. متن خطا در گزارش تشخیص ثبت شد. " +
                 "دوباره تلاش کنید یا از دوربین خود برنامه استفاده کنید."
@@ -157,6 +218,12 @@ data class ScannerFailure(
 fun classifyScannerFailure(t: Throwable?): ScannerFailure {
     if (t == null) {
         return ScannerFailure(FailureKind.UNKNOWN, null, null, "none", null)
+    }
+    if (t is ScannerAbortException) {
+        // An abort that happened while the activity was not resumed is a launch
+        // problem, not a Google problem, and it is fixable by waiting.
+        val kind = if (t.resumed) FailureKind.SCANNER_ABORTED else FailureKind.SCANNER_NOT_READY
+        return ScannerFailure(kind, t.resultCode, "RESULT_CANCELED", t.javaClass.name, t.message)
     }
     val api = t as? ApiException
     val code = api?.statusCode
@@ -194,13 +261,16 @@ fun rememberMlKitScanner(
     onPages: (List<Uri>, pdf: Uri?) -> Unit,
     onMessage: (String) -> Unit,
     /** Called for every fault, so the host can fall back to the camera. */
-    onFailure: (ScannerFailure) -> Unit = { onMessage(it.messageFa()) }
+    onFailure: (ScannerFailure) -> Unit = { onMessage(it.messageFa()) },
+    /** Called when the user backs out: not an error, but the host must reset. */
+    onCancelled: () -> Unit = {}
 ): MlKitScanHandle {
     val context = LocalContext.current
     val handle = remember { MlKitScanHandle() }
     val pagesCb = rememberUpdatedState(onPages)
     val messageCb = rememberUpdatedState(onMessage)
     val failureCb = rememberUpdatedState(onFailure)
+    val cancelledCb = rememberUpdatedState(onCancelled)
     val scope = rememberCoroutineScope()
 
     fun fail(t: Throwable?) {
@@ -214,17 +284,41 @@ fun rememberMlKitScanner(
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        handle.running = false
         val intent = result.data
+        val launchedAt = handle.launchedAt
+        val elapsed = if (launchedAt > 0) System.currentTimeMillis() - launchedAt else -1L
+        handle.launchedAt = 0L
+        handle.running = false
+
         if (result.resultCode != Activity.RESULT_OK) {
-            // Backing out of the scanner is a decision, not a fault.  Google's
-            // own «Something went wrong» screen comes back as RESULT_CANCELED
-            // with no data, which is the one case where "cancel" hides a real
-            // fault, so the distinction is made on the presence of data.
-            if (intent == null) {
-                fail(IllegalStateException("scanner cancelled or aborted (code ${result.resultCode})"))
+            // 1.15.0 threw an IllegalStateException for *every* non-OK result and
+            // then classified it as UNKNOWN, which is how a device report ended up
+            // saying only "scanner cancelled or aborted (code 0)" — a sentence the
+            // app wrote about itself, pointing at nothing.
+            //
+            // RESULT_CANCELED (0) means two opposite things here:
+            //   * the user pressed back, after the scanner had drawn something;
+            //   * Play Services closed the activity before it drew anything.
+            // The clock is what separates them.  A human needs more than a second
+            // to read a page and back out; an abort that fast cannot be a choice.
+            if (elapsed in 0 until ABORT_WINDOW_MS) {
+                fail(
+                    ScannerAbortException(
+                        resultCode = result.resultCode,
+                        elapsedMs = elapsed,
+                        resumed = handle.launchedWhileResumed,
+                        detail = "data=${if (intent == null) "none" else "present"} " +
+                            "gms=${gmsVersion(context) ?: "?"}"
+                    )
+                )
             } else {
-                AppLog.add("اسکنر ML Kit: لغو شد (کد ${result.resultCode})")
+                // A decision.  Nothing is reported as an error, and the host is
+                // told so it can clear its own "busy" state.
+                AppLog.add(
+                    "اسکنر ML Kit: لغو شد توسط کاربر (کد ${result.resultCode}، " +
+                        "${if (elapsed >= 0) "${elapsed}ms" else "زمان نامشخص"})"
+                )
+                cancelledCb.value()
             }
             return@rememberLauncherForActivityResult
         }
@@ -252,11 +346,46 @@ fun rememberMlKitScanner(
     }
 
     fun start(maxPages: Int) {
+        // Re-entrancy guard.  In 1.15.0 two taps in the same second queued two
+        // launches; the second one arrives as an immediate RESULT_CANCELED and
+        // was then reported as a fault, which is exactly the "repeatedly within
+        // seconds" pattern in the device log.
+        if (handle.running) {
+            AppLog.add("اسکنر ML Kit: درخواست تکراری نادیده گرفته شد (اسکنر در حال اجراست)")
+            return
+        }
         val activity = context.findActivity()
         if (activity == null) {
             fail(IllegalStateException("no Activity behind the Compose context"))
             return
         }
+        if (activity.isFinishing || activity.isDestroyed) {
+            fail(IllegalStateException("host activity is finishing/destroyed"))
+            return
+        }
+        // Launching an IntentSender from a backgrounded activity is answered with
+        // RESULT_CANCELED before anything is drawn — the same shape as a scanner
+        // abort, and one of the two causes this app can actually fix.  Refusing
+        // to launch in that state (with a message that says "a moment") is better
+        // than a phantom failure the user cannot act on.
+        val lifecycle = activity.lifecycle
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            handle.launchedWhileResumed = false
+            handle.running = false
+            AppLog.add(
+                "اسکنر ML Kit: فعالیت در وضعیت ${lifecycle.currentState} است؛ پرتاب اسکنر انجام نشد"
+            )
+            fail(
+                ScannerAbortException(
+                    resultCode = Int.MIN_VALUE,
+                    elapsedMs = 0,
+                    resumed = false,
+                    detail = "activityState=${lifecycle.currentState}"
+                )
+            )
+            return
+        }
+        handle.launchedWhileResumed = true
         // ---- preflight ------------------------------------------------------
         // Everything that can be checked before handing control to Play
         // Services is checked here, and the numbers are logged, because the
@@ -269,7 +398,8 @@ fun rememberMlKitScanner(
             return
         }
         AppLog.add(
-            "اسکنر ML Kit: پیش‌بررسی Play Services کد=$status · ${gmsVersion(activity) ?: "نسخه نامشخص"}"
+            "اسکنر ML Kit: پیش‌بررسی Play Services کد=$status · ${gmsVersion(activity) ?: "نسخه نامشخص"} · " +
+                "وضعیت=${activity.lifecycle.currentState}"
         )
         if (status != ConnectionResult.SUCCESS) {
             // ApiException in this Play Services version can only be built from a
@@ -298,6 +428,7 @@ fun rememberMlKitScanner(
             .build()
         val scanner = GmsDocumentScanning.getClient(options)
         handle.running = true
+        handle.launchedAt = System.currentTimeMillis()
         scanner.getStartScanIntent(activity)
             .addOnSuccessListener { sender ->
                 runCatching {

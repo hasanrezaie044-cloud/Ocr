@@ -128,6 +128,8 @@ fun TrainingCenterScreen(
     onNewSample: () -> Unit,
     onModels: () -> Unit,
     onLayoutEditor: () -> Unit = {},
+    onCellWorkspace: () -> Unit = {},
+    onFreeRegions: () -> Unit = {},
     onHome: () -> Unit = onBack,
     onScans: () -> Unit = onBack,
     onSettings: () -> Unit = onBack
@@ -197,6 +199,12 @@ fun TrainingCenterScreen(
             ) {
                 item {
                     MessageCard(message ?: lastExport, onDismiss = { vm.dismissMessage(); lastExport = null })
+                }
+                item {
+                    WorkspaceCard(
+                        onCells = onCellWorkspace,
+                        onFree = onFreeRegions
+                    )
                 }
                 item { CountsCard(counts) }
                 item { TrainingStages(dataset != null, counts) }
@@ -872,6 +880,43 @@ private fun RegionPicker(
  * of this button, which is why the button does not say «وارد کردن».
  */
 @Composable
+/**
+ * The entry to the visual workspace.
+ *
+ * The two buttons are the two modes, and the free-region one carries the exact
+ * label the request asked for — «سه ناحیه آزاد از تصویر (بدون جدول‌بندی)» — because
+ * that sentence is the promise: no template, no row/column counts, three regions.
+ */
+@Composable
+private fun WorkspaceCard(onCells: () -> Unit, onFree: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.size(8.dp))
+                Text("کارگاه تصویری", style = MaterialTheme.typography.titleSmall)
+            }
+            Text(
+                "یک تصویر دلخواه باز کنید؛ جدول خودکار پیدا می‌شود و روی هر خانه که بزنید همان " +
+                    "خانه با موتور OCR همین برنامه خوانده می‌شود. غلط را اصلاح کنید تا نمونهٔ " +
+                    "آموزش ساخته شود.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(
+                onClick = onCells,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) { Text("خانه‌های جدول (تشخیص خودکار)", maxLines = 1) }
+            OutlinedButton(
+                onClick = onFree,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) { Text("سه ناحیه آزاد از تصویر (بدون جدول‌بندی)", maxLines = 2) }
+        }
+    }
+}
+
 private fun DatasetImportCard(vm: TrainingViewModel) {
     val report by vm.datasetReport.collectAsStateWithLifecycle()
     val busy by vm.editorBusy.collectAsStateWithLifecycle()
