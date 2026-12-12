@@ -86,6 +86,7 @@ import ir.atieh.formocr.pipeline.Confidence
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.PersianText
 import ir.atieh.formocr.pipeline.ScanMode
+import ir.atieh.formocr.ui.theme.FormOcrRadius
 import ir.atieh.formocr.ui.theme.ReviewColors
 import kotlinx.coroutines.launch
 
@@ -241,7 +242,7 @@ fun ReviewScreen(
                     FilledTonalButton(
                         onClick = { pdfPicker.launch("form_${record?.id ?: 0}.pdf") },
                         modifier = Modifier.weight(1f).height(52.dp),
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(26.dp)
                     ) {
                         Icon(Icons.Default.PictureAsPdf, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
@@ -250,21 +251,21 @@ fun ReviewScreen(
                     FilledTonalButton(
                         onClick = { xlsxPicker.launch("form_${record?.id ?: 0}.xlsx") },
                         modifier = Modifier.weight(1f).height(52.dp),
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(26.dp)
                     ) {
                         Text("اکسل")
                     }
                     FilledTonalButton(
                         onClick = { csvPicker.launch("form_${record?.id ?: 0}.csv") },
                         modifier = Modifier.weight(1f).height(52.dp),
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(26.dp)
                     ) {
                         Text("CSV")
                     }
                     Button(
                         onClick = onSharePdf,
                         modifier = Modifier.weight(1.25f).height(52.dp),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(26.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                     ) {
                         Icon(Icons.Default.Share, contentDescription = null)
@@ -280,7 +281,7 @@ fun ReviewScreen(
             if (columns.any { it.isGeneric }) {
                 Surface(
                     color = MaterialTheme.colorScheme.tertiaryContainer,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(26.dp),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -809,7 +810,7 @@ private fun ConfidenceReport(cells: List<Cell>, record: Record?) {
 
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(FormOcrRadius.chip),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -825,7 +826,7 @@ private fun ConfidenceReport(cells: List<Cell>, record: Record?) {
 
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(FormOcrRadius.chip),
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
@@ -846,7 +847,7 @@ private fun ConfidenceReport(cells: List<Cell>, record: Record?) {
         )
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(FormOcrRadius.chip),
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
@@ -866,7 +867,7 @@ private fun fa(n: Int): String = PersianText.toPersianDigits(n.toString())
 private fun StatPill(label: String, value: Int, color: Color, modifier: Modifier = Modifier) {
     Surface(
         color = color.copy(alpha = 0.14f),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(FormOcrRadius.chip),
         modifier = modifier
     ) {
         Column(Modifier.padding(vertical = 14.dp, horizontal = 12.dp)) {

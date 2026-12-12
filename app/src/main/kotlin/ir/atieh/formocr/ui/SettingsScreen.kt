@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ir.atieh.formocr.FormOcrApp
+import ir.atieh.formocr.ui.theme.FormOcrRadius
 import ir.atieh.formocr.ui.theme.ReviewColors
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,7 +90,7 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
             Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Card(shape = RoundedCornerShape(18.dp)) {
+            Card(shape = RoundedCornerShape(FormOcrRadius.cardSmall), elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Lock, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
@@ -107,7 +108,8 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
             }
 
             Card(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(FormOcrRadius.cardSmall),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
             ) {
                 Column(Modifier.padding(16.dp)) {
@@ -136,7 +138,7 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
             var autoProcess by remember {
                 mutableStateOf(app.prefs.getBoolean(ir.atieh.formocr.FormOcrApp.PREF_AUTO_PROCESS, true))
             }
-            Card(shape = RoundedCornerShape(18.dp)) {
+            Card(shape = RoundedCornerShape(FormOcrRadius.cardSmall), elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)) {
                 Row(
                     Modifier.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -164,7 +166,7 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
                 }
             }
 
-            Card(shape = RoundedCornerShape(18.dp)) {
+            Card(shape = RoundedCornerShape(FormOcrRadius.cardSmall), elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Backup, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
@@ -182,7 +184,7 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
                 }
             }
 
-            Card(shape = RoundedCornerShape(18.dp)) {
+            Card(shape = RoundedCornerShape(FormOcrRadius.cardSmall), elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Memory, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)

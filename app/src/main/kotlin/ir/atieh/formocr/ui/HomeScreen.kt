@@ -39,9 +39,6 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -81,8 +78,10 @@ import ir.atieh.formocr.data.Record
 import ir.atieh.formocr.pipeline.PersianText
 import ir.atieh.formocr.ui.theme.FormOcrColors
 import ir.atieh.formocr.ui.theme.FormOcrRadius
+import ir.atieh.formocr.ui.theme.FormOcrSpacing
 import ir.atieh.formocr.ui.theme.PillButton
 import ir.atieh.formocr.ui.theme.ReviewColors
+import ir.atieh.formocr.ui.theme.StatusChip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -567,9 +566,14 @@ private fun RecordCard(rec: Record, onClick: () -> Unit, onDelete: () -> Unit) {
     val uncertainCount = remember(rec.engineNotes) {
         rec.engineNotes?.let { Regex("نامطمئن:\\s*(\\d+)").find(it)?.groupValues?.get(1)?.toIntOrNull() } ?: 0
     }
-    Card(onClick = onClick, colors = CardDefaults.cardColors()) {
+    Card(
+        onClick = onClick,
+        shape = RoundedCornerShape(FormOcrRadius.card),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
         Row(
-            Modifier.fillMaxWidth().padding(12.dp),
+            Modifier.fillMaxWidth().padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -619,25 +623,11 @@ private fun RecordCard(rec: Record, onClick: () -> Unit, onDelete: () -> Unit) {
                     )
                 }
                 if (uncertainCount > 0) {
-                    Spacer(Modifier.height(6.dp))
-                    AssistChip(
-                        onClick = onClick,
-                        label = {
-                            Text(
-                                "$uncertainCount خانهٔ نامطمئن",
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.Warning, contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = ReviewColors.uncertain
-                            )
-                        },
-                        colors = AssistChipDefaults.assistChipColors(
-                            containerColor = ReviewColors.uncertainBg
-                        )
+                    Spacer(Modifier.height(8.dp))
+                    StatusChip(
+                        text = "$uncertainCount خانهٔ نامطمئن",
+                        container = ReviewColors.uncertainBg,
+                        contentColor = ReviewColors.uncertain
                     )
                 }
             }
@@ -655,7 +645,9 @@ private fun RecordCard(rec: Record, onClick: () -> Unit, onDelete: () -> Unit) {
 private fun ProcessingBanner(p: AppViewModel.Progress) {
     Card(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+        shape = RoundedCornerShape(FormOcrRadius.cardSmall),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -673,7 +665,9 @@ private fun ProcessingBanner(p: AppViewModel.Progress) {
 private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
     Card(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        colors = CardDefaults.cardColors(containerColor = ReviewColors.uncertainBg)
+        shape = RoundedCornerShape(FormOcrRadius.cardSmall),
+        colors = CardDefaults.cardColors(containerColor = ReviewColors.uncertainBg),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(Modifier.padding(14.dp)) {
             Text("پردازش انجام نشد", style = MaterialTheme.typography.titleMedium, color = ReviewColors.uncertain)
@@ -703,53 +697,69 @@ private fun AppBottomBar(
     selected: Int,
     onSelect: (Int) -> Unit
 ) {
-    NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surface,
-        tonalElevation = 8.dp
+    // A floating pill instead of a full-width bar: the record list scrolls
+    // underneath it, so the bar has to read as a separate object.
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 22.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(FormOcrRadius.nav),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 10.dp
     ) {
-        NavigationBarItem(
-            selected = selected == 0,
-            onClick = { onSelect(0) },
-            icon = { Icon(Icons.Default.Home, contentDescription = "خانه") },
-            label = { Text("خانه") },
-            colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                selectedTextColor = MaterialTheme.colorScheme.primary,
-                indicatorColor = MaterialTheme.colorScheme.primaryContainer
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(FormOcrSpacing.navHeight)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            NavPillItem(Icons.Default.Home, "خانه", selected == 0, { onSelect(0) }, Modifier.weight(1f))
+            NavPillItem(Icons.Default.History, "اسکن‌ها", selected == 1, { onSelect(1) }, Modifier.weight(1f))
+            NavPillItem(Icons.Default.Notifications, "اعلان‌ها", selected == 2, { onSelect(2) }, Modifier.weight(1f))
+            NavPillItem(Icons.Default.AccountCircle, "حساب", false, { onSelect(3) }, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun NavPillItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val idle = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            Modifier
+                .width(56.dp)
+                .height(30.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(if (selected) accent else Color.Transparent),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = if (selected) MaterialTheme.colorScheme.onPrimary else idle,
+                modifier = Modifier.size(20.dp)
             )
-        )
-        NavigationBarItem(
-            selected = selected == 1,
-            onClick = { onSelect(1) },
-            icon = { Icon(Icons.Default.History, contentDescription = "آخرین اسکن‌ها") },
-            label = { Text("آخرین اسکن‌ها") },
-            colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                selectedTextColor = MaterialTheme.colorScheme.primary,
-                indicatorColor = MaterialTheme.colorScheme.primaryContainer
-            )
-        )
-        NavigationBarItem(
-            selected = selected == 2,
-            onClick = { onSelect(2) },
-            icon = { Icon(Icons.Default.Notifications, contentDescription = "اعلان‌ها") },
-            label = { Text("اعلان‌ها") },
-            colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                selectedTextColor = MaterialTheme.colorScheme.primary,
-                indicatorColor = MaterialTheme.colorScheme.primaryContainer
-            )
-        )
-        NavigationBarItem(
-            selected = false,
-            onClick = { onSelect(3) },
-            icon = { Icon(Icons.Default.AccountCircle, contentDescription = "حساب کاربری") },
-            label = { Text("حساب کاربری") },
-            colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                selectedTextColor = MaterialTheme.colorScheme.primary,
-                indicatorColor = MaterialTheme.colorScheme.primaryContainer
-            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) accent else idle,
+            maxLines = 1
         )
     }
 }
