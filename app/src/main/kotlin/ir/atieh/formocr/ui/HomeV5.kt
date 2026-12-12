@@ -316,7 +316,11 @@ private fun HeroCard(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "تشخیص لبه، برش و بهبود تصویر با اسکنر گوگل — خواندن متن روی همین گوشی",
+                if (scannerAvailable) {
+                    "تشخیص لبه، برش و بهبود تصویر با اسکنر گوگل — خواندن متن روی همین گوشی"
+                } else {
+                    "دوربین، گالری یا PDF — خواندن متن روی همین گوشی"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = Color(0xFFB6DCCF)
             )
