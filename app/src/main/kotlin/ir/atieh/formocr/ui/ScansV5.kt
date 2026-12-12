@@ -69,6 +69,7 @@ import ir.atieh.formocr.ui.theme.HazeBackground
 import ir.atieh.formocr.ui.theme.StateBlock
 import ir.atieh.formocr.ui.theme.StateKind
 import ir.atieh.formocr.ui.theme.navContentInset
+import ir.atieh.formocr.ui.theme.statusBarInset
 import ir.atieh.formocr.ui.theme.Tag
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -123,7 +124,7 @@ fun ScansV5(
                 Modifier.fillMaxWidth().padding(
                     start = FormOcrSpacing.screen,
                     end = FormOcrSpacing.screen,
-                    top = 12.dp
+                    top = 12.dp + statusBarInset()
                 ),
                 verticalAlignment = Alignment.CenterVertically
             ) {

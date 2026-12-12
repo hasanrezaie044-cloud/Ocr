@@ -73,6 +73,7 @@ import ir.atieh.formocr.ui.theme.StateBlock
 import ir.atieh.formocr.ui.theme.StateKind
 import ir.atieh.formocr.ui.theme.Tag
 import ir.atieh.formocr.ui.theme.navContentInset
+import ir.atieh.formocr.ui.theme.statusBarInset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -115,7 +116,7 @@ fun SettingsV5(
             contentPadding = PaddingValues(
                 start = FormOcrSpacing.screen,
                 end = FormOcrSpacing.screen,
-                top = 12.dp,
+                top = 12.dp + statusBarInset(),
                 bottom = navContentInset()
             ),
             verticalArrangement = Arrangement.spacedBy(FormOcrSpacing.cardGap)
@@ -469,7 +470,7 @@ fun DiagnosticsV5(onBack: () -> Unit) {
                 Modifier.fillMaxWidth().padding(
                     start = FormOcrSpacing.screen,
                     end = FormOcrSpacing.screen,
-                    top = 12.dp,
+                    top = 12.dp + statusBarInset(),
                     bottom = 10.dp
                 ),
                 verticalAlignment = Alignment.CenterVertically

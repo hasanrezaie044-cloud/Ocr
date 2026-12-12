@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -442,6 +443,19 @@ fun AppNavBar(
  * screenshots show the last card sliding under the gesture bar.  One helper, used
  * by every screen, keeps the two from drifting apart again.
  */
+/**
+ * Top padding a screen needs so its header clears the status bar.
+ *
+ * The activity is edge-to-edge (a viewfinder must be), so every *paper* screen
+ * has to inset itself.  Without this the title sat under the clock and the back
+ * button — the 1.13.0 screenshot shows «تنظیمات» behind the status icons.
+ */
+@Composable
+fun statusBarInset(): Dp =
+    androidx.compose.foundation.layout.WindowInsets.statusBars
+        .asPaddingValues()
+        .calculateTopPadding()
+
 @Composable
 fun navContentInset(): Dp {
     val system = androidx.compose.foundation.layout.WindowInsets.navigationBars

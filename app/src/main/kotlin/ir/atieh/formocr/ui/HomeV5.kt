@@ -59,6 +59,7 @@ import ir.atieh.formocr.ui.theme.FormOcrSpacing
 import ir.atieh.formocr.ui.theme.HazeBackground
 import ir.atieh.formocr.ui.theme.PrimaryPill
 import ir.atieh.formocr.ui.theme.navContentInset
+import ir.atieh.formocr.ui.theme.statusBarInset
 import ir.atieh.formocr.ui.theme.SectionRow
 import ir.atieh.formocr.ui.theme.StatStrip
 import ir.atieh.formocr.ui.theme.Tag
@@ -119,7 +120,7 @@ fun HomeV5(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(
                 start = FormOcrSpacing.screen,
                 end = FormOcrSpacing.screen,
-                top = 10.dp,
+                top = 10.dp + statusBarInset(),
                 bottom = navContentInset()
             ),
             verticalArrangement = Arrangement.spacedBy(FormOcrSpacing.cardGap)
