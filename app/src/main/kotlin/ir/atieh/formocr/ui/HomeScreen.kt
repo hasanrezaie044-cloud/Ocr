@@ -79,6 +79,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ir.atieh.formocr.data.Record
 import ir.atieh.formocr.pipeline.PersianText
+import ir.atieh.formocr.ui.theme.FormOcrColors
+import ir.atieh.formocr.ui.theme.FormOcrRadius
+import ir.atieh.formocr.ui.theme.PillButton
 import ir.atieh.formocr.ui.theme.ReviewColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -470,7 +473,7 @@ private fun HeroScanCard(onCamera: () -> Unit, onImport: () -> Unit) {
         // a screen that also carries two import routes and a record list.
         Card(
             onClick = onCamera,
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(30.dp),
             colors = CardDefaults.cardColors(containerColor = Color.Transparent),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             modifier = Modifier.fillMaxWidth()
@@ -479,31 +482,44 @@ private fun HeroScanCard(onCamera: () -> Unit, onImport: () -> Unit) {
                 Modifier
                     .fillMaxWidth()
                     .background(
-                        Brush.linearGradient(listOf(Color(0xFF0B7A85), Color(0xFF00323C)))
+                        Brush.linearGradient(
+                            listOf(FormOcrColors.heroTop, FormOcrColors.heroBottom)
+                        )
                     )
-                    .padding(20.dp),
+                    .padding(horizontal = 20.dp, vertical = 22.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(Modifier.size(58.dp).background(Color(0x33FFFFFF), CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.CameraAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                Box(
+                    Modifier.size(54.dp).background(Color(0x26FFFFFF), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.CameraAlt,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp)
+                    )
                 }
-                Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) {
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("اسکن فرم جدید", style = MaterialTheme.typography.titleLarge, color = Color.White)
                     Text(
                         "دوربین را باز کنید و فرم را اسکن کنید",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFFCFEDEA)
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFCFEDE6)
                     )
                 }
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    Modifier
-                        .background(Color(0x33FFFFFF), CircleShape)
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text("شروع", style = MaterialTheme.typography.labelLarge, color = Color.White)
-                }
+                Spacer(Modifier.width(10.dp))
+                // The lime pill is the one call to action on this screen, and it
+                // is the only place the accent leaves the teal family.
+                PillButton(
+                    text = "شروع",
+                    onClick = onCamera,
+                    container = FormOcrColors.lime,
+                    contentColor = FormOcrColors.limeInk,
+                    icon = Icons.Default.CameraAlt,
+                    height = 44.dp
+                )
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
@@ -516,9 +532,9 @@ private fun HeroScanCard(onCamera: () -> Unit, onImport: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ImportAction(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Card(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(20.dp),
+    Card(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(FormOcrRadius.cardSmall),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)) {
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
             Text(title, style = MaterialTheme.typography.titleMedium)
