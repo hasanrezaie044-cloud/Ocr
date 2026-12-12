@@ -169,7 +169,10 @@ fun classifyScannerFailure(t: Throwable?): ScannerFailure {
         // Play Services state faults, reported with their own codes.
         code == CommonStatusCodes.API_NOT_CONNECTED ||
             code == CommonStatusCodes.SERVICE_DISABLED ||
-            lower.contains("api_not_connected") -> FailureKind.PLAY_SERVICES_DISABLED
+            // The status code is not always available (a plain RuntimeException
+            // carrying only Google's text), so the name in the message counts too.
+            lower.contains("api_not_connected") ||
+            lower.contains("service_disabled") -> FailureKind.PLAY_SERVICES_DISABLED
         code == ConnectionResult.SERVICE_MISSING ||
             lower.contains("service_missing") -> FailureKind.PLAY_SERVICES_MISSING
         code == ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED ||
