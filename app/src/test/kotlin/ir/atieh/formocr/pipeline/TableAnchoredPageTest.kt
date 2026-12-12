@@ -30,11 +30,16 @@ class TableAnchoredPageTest {
     fun `the inferred page contains the table with a margin`() {
         val page = TableAnchoredPage.fromTable(hint(), 720, 1135)!!
         val q = page.quad
+        // TL, TR, BR, BL: the x of the right side is q[2] and q[4], the y of the
+        // bottom side is q[5] and q[7].
         assertTrue("left margin", q[0] < 100f)
         assertTrue("top margin", q[1] < 200f)
-        assertTrue("right margin", q[2] > 600f)
-        assertTrue("bottom margin", q[4] > 900f)
-        assertTrue("and it is still a rectangle", q[0] == q[6] && q[2] == q[4])
+        assertTrue("right margin", q[2] > 600f && q[4] > 600f)
+        assertTrue("bottom margin", q[5] > 900f && q[7] > 900f)
+        assertTrue(
+            "and it is still a rectangle",
+            q[0] == q[6] && q[1] == q[3] && q[2] == q[4] && q[5] == q[7]
+        )
         assertTrue("recorded as an estimate", page.estimated)
         assertEquals("the evidence is quoted", 500f * 700f / (720f * 1135f), page.tableShare, 1e-4f)
     }
@@ -57,12 +62,15 @@ class TableAnchoredPageTest {
     fun `the estimate is clamped to the frame`() {
         val page = TableAnchoredPage.fromTable(hint(top = 3, bottom = 900, left = 3, right = 600), 720, 1135)!!
         assertTrue("no negative coordinates", page.quad.all { it >= 0f })
-        assertTrue("nothing outside the frame", page.quad[2] <= 720f && page.quad[4] <= 1135f)
+        assertTrue("nothing outside the frame", page.quad[2] <= 720f && page.quad[5] <= 1135f)
     }
 
     @Test
     fun `a larger table is stronger evidence`() {
-        val small = TableAnchoredPage.fromTable(hint(top = 300, bottom = 560, left = 200, right = 500), 720, 1135)!!
+        // 23 % of the frame: a real table, well below the 43 % one below.
+        val small = TableAnchoredPage.fromTable(
+            hint(top = 200, bottom = 700, left = 150, right = 520), 720, 1135
+        )!!
         val large = TableAnchoredPage.fromTable(hint(), 720, 1135)!!
         assertTrue(
             "confidence must follow the evidence: ${small.confidence} vs ${large.confidence}",
