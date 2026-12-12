@@ -200,6 +200,46 @@ class DependencyDeltaTest(unittest.TestCase):
         self.assertEqual(dd.classify("1.19.2", "1.20.0"), "minor")
         self.assertEqual(dd.classify("2.6.1", "2.6.2"), "patch")
 
+    def test_a_recorded_decision_is_read_with_its_reason(self):
+        """A decision is a line in the tree, not a conversation nobody can see."""
+        import dependency_delta as dd
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "docs").mkdir()
+            (Path(tmp) / "docs/DEPENDENCY-DECISIONS.md").write_text(
+                "# Decisions\n\n"
+                "- `com.example:thing` 2.4.1 - because it is the only offline implementation\n",
+                encoding="utf-8")
+            recorded = dd.decisions(Path(tmp))
+            self.assertIn("com.example:thing", recorded)
+            self.assertEqual(recorded["com.example:thing"][0], "2.4.1")
+            self.assertEqual(dd.decided("com.example:thing", "2.4.1", recorded),
+                             "because it is the only offline implementation")
+
+    def test_a_new_major_version_asks_again(self):
+        """An accepted coordinate is accepted for that major, not forever."""
+        import dependency_delta as dd
+
+        recorded = {"com.example:thing": ("2.4.1", "accepted in 2.x")}
+        self.assertIsNotNone(dd.decided("com.example:thing", "2.5.0", recorded))
+        self.assertIsNone(dd.decided("com.example:thing", "3.0.0", recorded))
+        self.assertIsNone(dd.decided("com.example:other", "1.0.0", recorded))
+
+    def test_the_shipped_tree_has_no_undecided_additions(self):
+        """The gate is only green because every coordinate in it is accounted for."""
+        import dependency_delta as dd
+
+        recorded = dd.decisions(ROOT)
+        for manifest in dd.MANIFESTS:
+            text = (ROOT / manifest).read_text(encoding="utf-8")
+            for coordinate, version in dd.coordinates(text).items():
+                if dd.trusted(coordinate):
+                    continue
+                self.assertIsNotNone(
+                    dd.decided(coordinate, version, recorded),
+                    f"{coordinate} {version} in {manifest} has no recorded decision",
+                )
+
     def test_no_change_between_a_commit_and_itself(self):
         import dependency_delta as dd
 
