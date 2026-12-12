@@ -242,6 +242,7 @@ fun FormOcrNavHost(
         }
         composable(Routes.REVIEW) {
             ReviewScreen(
+                onRename = { title -> openRecord?.id?.let { vm.rename(it, title) } },
                 record = openRecord,
                 cells = openCells,
                 image = openImage,

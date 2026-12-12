@@ -1,6 +1,23 @@
 package ir.atieh.formocr.ui
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import ir.atieh.formocr.ui.theme.FormOcrColors
+import ir.atieh.formocr.ui.theme.FormOcrRadius
 import ir.atieh.formocr.ui.theme.OverlayColors
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -20,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,7 +53,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Share
@@ -129,7 +151,9 @@ fun ReviewScreen(
      * Hands a corrected cell to the training centre as a verified sample.
      * Null when the collector is not wired (previews, tests).
      */
-    onSaveSample: ((Cell, String) -> Unit)? = null
+    onSaveSample: ((Cell, String) -> Unit)? = null,
+    /** Renames the scan from the details tab; null restores the printed label. */
+    onRename: (String?) -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -170,12 +194,19 @@ fun ReviewScreen(
                 ),
                 title = {
                     Column {
-                        Text(record?.pageLabel ?: "بازبینی فرم", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            record?.title ?: record?.pageLabel ?: "بازبینی فرم",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             "ماه ${PersianText.toPersianDigits(record?.monthKey ?: "—")} • " +
                                 "نامطمئن ${PersianText.toPersianDigits(uncertainCount.toString())} • " +
                                 "اصلاح ${PersianText.toPersianDigits(correctedCount.toString())}",
-                            style = MaterialTheme.typography.labelMedium
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
@@ -297,11 +328,7 @@ fun ReviewScreen(
                     }
                 }
             }
-            SegmentedTabs(
-                selected = tab,
-                onSelect = { tab = it },
-                labels = listOf("جدول داده", "تصویر", "گزارش اطمینان")
-            )
+            ViewerTabBar(selected = tab, onSelect = { tab = it })
 
             when (tab) {
                 0 -> DataTable(
@@ -319,7 +346,12 @@ fun ReviewScreen(
                     image = image, display = display, mode = mode, onMode = onMode,
                     cells = cells, highlightRow = imageRow
                 )
-                else -> ConfidenceReport(cells = cells, record = record)
+                2 -> ConfidenceReport(cells = cells, record = record)
+                else -> RecordDetails(
+                    record = record,
+                    cells = cells,
+                    onRename = onRename
+                )
             }
         }
     }
@@ -528,41 +560,204 @@ private fun LegendDot(label: String, color: Color) {
  * segments, the selected one filled teal.  Replaces the Material TabRow whose
  * underline read as a text link and competed with the content.
  */
+/**
+ * The four tabs of the viewer: data, image, confidence, record.
+ *
+ * They are icons first — four text labels in Persian do not fit 360dp without
+ * shrinking below the legibility floor, which is exactly how «گزارش اطمینان»
+ * used to be clipped to «گزارش اطم». Each tab keeps a visible label underneath
+ * the icon, a 56dp touch target, and a content description for TalkBack, and the
+ * selected tab is the lime pill, so the state is not colour-only.
+ */
 @Composable
-private fun SegmentedTabs(
-    selected: Int,
-    onSelect: (Int) -> Unit,
-    labels: List<String>
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+private fun ViewerTabBar(selected: Int, onSelect: (Int) -> Unit) {
+    val tabs = listOf(
+        Triple("داده", Icons.Default.List as ImageVector, "جدول داده"),
+        Triple("تصویر", Icons.Default.Image as ImageVector, "تصویر صفحه"),
+        Triple("اطمینان", Icons.Default.CheckCircle as ImageVector, "گزارش اطمینان"),
+        Triple("جزئیات", Icons.Default.Info as ImageVector, "جزئیات اسکن")
+    )
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(FormOcrRadius.cardSmall),
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, FormOcrColors.hairline)
     ) {
-        labels.forEachIndexed { index, label ->
-            val isSelected = index == selected
-            Box(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(
-                        if (isSelected) MaterialTheme.colorScheme.primary
-                        else Color.Transparent
-                    )
-                    .clickable { onSelect(index) }
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center
+        Row(
+            Modifier.padding(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            tabs.forEachIndexed { index, (label, icon, description) ->
+                val isSelected = index == selected
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 56.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (isSelected) FormOcrColors.lime else Color.Transparent)
+                        .clickable(onClickLabel = description) { onSelect(index) }
+                        .semantics { contentDescription = description },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = if (isSelected) FormOcrColors.limeInk
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSelected) FormOcrColors.limeInk
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Everything the scan knows about itself: what was read, by which models, and
+ * what the engine warned about. It is the honest half of the result — the table
+ * tab shows the values, this one shows how much to trust them.
+ */
+@Composable
+private fun RecordDetails(
+    record: ir.atieh.formocr.data.Record?,
+    cells: List<ir.atieh.formocr.data.Cell>,
+    onRename: (String?) -> Unit
+) {
+    var editing by remember { mutableStateOf(false) }
+    var name by remember(record?.title) { mutableStateOf(record?.title ?: record?.pageLabel ?: "") }
+    val uncertain = cells.count { it.uncertain }
+    val corrected = cells.count { it.correctedText != null }
+
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Surface(
+                shape = RoundedCornerShape(FormOcrRadius.card),
+                color = MaterialTheme.colorScheme.surface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, FormOcrColors.hairline)
             ) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (isSelected) Color.White
-                    else MaterialTheme.colorScheme.onSurfaceVariant
+                Column(Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("نام اسکن", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        androidx.compose.material3.TextButton(onClick = { editing = true }) { Text("تغییر نام") }
+                    }
+                    Text(
+                        record?.title ?: "بدون نام — از دکمهٔ تغییر نام استفاده کنید",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        if (editing) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(FormOcrRadius.cardSmall),
+                    color = MaterialTheme.colorScheme.surface
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            singleLine = true,
+                            label = { Text("نام جدید") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            androidx.compose.material3.TextButton(onClick = { editing = false }) { Text("انصراف") }
+                            androidx.compose.material3.TextButton(onClick = {
+                                onRename(name.trim().ifBlank { null })
+                                editing = false
+                            }) { Text("ذخیره") }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            DetailCard(
+                title = "خوانده‌شده",
+                rows = listOf(
+                    "ردیف‌ها" to PersianText.toPersianDigits(record?.rowCount?.toString() ?: "—"),
+                    "خانه‌ها" to PersianText.toPersianDigits(cells.size.toString()),
+                    "نامطمئن" to PersianText.toPersianDigits(uncertain.toString()),
+                    "اصلاح‌شده" to PersianText.toPersianDigits(corrected.toString()),
+                    "اطمینان شبکه" to "٪" + PersianText.toPersianDigits(
+                        ((record?.gridConfidence ?: 0f) * 100).toInt().toString()
+                    ),
+                    "ماه" to PersianText.toPersianDigits(record?.monthKey ?: "—"),
+                    "صفحه" to (record?.pageLabel ?: "—")
                 )
+            )
+        }
+        item {
+            DetailCard(
+                title = "مدل‌ها",
+                rows = listOf("برچسب مدل" to (record?.modelTag ?: "—"))
+            )
+        }
+        item {
+            DetailCard(
+                title = "یادداشت موتور",
+                rows = listOf(
+                    "خلاصه" to (record?.engineNotes ?: "یادداشتی ثبت نشده است.")
+                ),
+                wrap = true
+            )
+        }
+        item {
+            Text(
+                "زمان ثبت: " + PersianText.toPersianDigits(
+                    java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.US)
+                        .format(java.util.Date(record?.capturedAt ?: 0L))
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailCard(title: String, rows: List<Pair<String, String>>, wrap: Boolean = false) {
+    Surface(
+        shape = RoundedCornerShape(FormOcrRadius.cardSmall),
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, FormOcrColors.hairline)
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
+            rows.forEach { (k, v) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                    Text(
+                        k,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.width(96.dp)
+                    )
+                    Text(
+                        v,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                        textAlign = TextAlign.End,
+                        maxLines = if (wrap) 8 else 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
