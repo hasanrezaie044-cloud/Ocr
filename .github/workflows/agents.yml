@@ -1,0 +1,67 @@
+# The offline multi-agent workflow.
+#
+# This job is the *fallback that always exists*.  It needs no Copilot
+# subscription, no AI API key and no paid service: it runs the specialised
+# agents in tools/agents against the tree and writes a report.  When CodeQL,
+# Copilot code review or any hosted service is unavailable, this is still the
+# evidence trail for analysis, OCR checks, UI review, security review and build
+# invariants.
+#
+# Ordering follows the project rule: analyse → OCR → UI → test → review → build.
+name: Agent workflow
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agents-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  agents:
+    name: Run specialised agents
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install the test runner the QA agent uses
+        # Deliberately minimal: the agent system itself is standard-library only,
+        # so a failure to install here degrades the QA agent to its static
+        # fallback instead of breaking the job.
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install pytest pillow
+
+      - name: Self-test the agent system
+        run: python3 -m unittest discover -s tools/agents/tests -t . -v
+
+      - name: Run the agent workflow
+        run: python3 tools/agents/orchestrator.py --report-dir agents/reports
+
+      - name: Upload the agent report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-report
+          path: agents/reports/
+          if-no-files-found: warn
+
+      - name: Publish the report as a check summary
+        if: always()
+        run: cat agents/reports/latest.md >> "$GITHUB_STEP_SUMMARY" || true

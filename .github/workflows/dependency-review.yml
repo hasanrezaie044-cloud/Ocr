@@ -1,0 +1,39 @@
+# Dependency review — inspects what a pull request *changes* about dependencies.
+#
+# This is the gate that stops an OCR runtime, a Compose BOM or a build tool from
+# being bumped by accident: it reads the diff of the dependency manifests, shows
+# the licence and vulnerability delta in the PR, and fails on high severity.
+#
+# Free for public repositories.  If the action is unavailable (or the repository
+# is private without the entitlement), the offline `code-analyst` agent still
+# reports version conflicts and new runtime coordinates.
+name: Dependency review
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    name: Review dependency changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Dependency review
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
+          # The app ships two native OCR runtimes and a Compose BOM; allow the
+          # licences they actually use, and refuse anything copyleft that would
+          # change the distribution terms of the whole APK.
+          allow-licenses: >-
+            Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD,
+            MPL-2.0, EPL-2.0, Unlicense, Zlib, BSL-1.0

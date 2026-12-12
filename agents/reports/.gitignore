@@ -1,0 +1,3 @@
+# Machine-readable runs accumulate; the human-readable latest.md is tracked as
+# evidence of the most recent pipeline execution.
+run-*.json
