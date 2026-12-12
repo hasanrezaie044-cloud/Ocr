@@ -94,3 +94,28 @@ The same drawing at any other row count would be handled by the same code path;
   test that reproduces it and now passes. Running the new build on that image
   and reading the `تشخیص جدول` line in the log (it now says whether a boundary
   was recovered) is the one step that closes it.
+
+## The reference image, identified
+
+`samples/form-page-2130x3007.jpg` — the CamScanner scan of this form — reaches
+the pipeline at **1790x2448**, which is the "1788x2448, 38 real rows" image of
+the report. `eval/SCANNER-BENCHMARK.md`, measured by CI on that file:
+
+| stage | rows | columns | date cells segmented 4-2-2 |
+| --- | --- | --- | --- |
+| full pipeline, 1790x2448 | **38** | 11 | **37 of 38** |
+
+So on the repository's copy of that image the *row count* is already correct —
+38 — and what is missing is **one date cell's 4-2-2 segmentation**, i.e. one row
+that appears in the grid while its date is unreadable. That is a different
+defect from the one fixed above, and it is the more likely explanation of "one
+missing" if the count was made on the review screen. It is not fixed here, and
+it is not claimed to be: the numbers are printed in the benchmark so it can be
+worked on next with the same measurement.
+
+The neighbouring measurement is also worth recording: `برداشت چرخیدهٔ ۹۰° —
+خط لولهٔ کامل` yields **39** rows on a 90-degree capture — one row too many.
+That is pre-existing (identical before this change) and is the mirror image of
+the clipped-border bug: on a rotated capture a *false* rule is admitted into the
+ladder. The recovery added here is deliberately capped so it cannot be the cause
+of that.
