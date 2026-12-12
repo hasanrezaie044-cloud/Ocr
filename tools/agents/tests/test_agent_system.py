@@ -114,6 +114,59 @@ class DetectionTest(unittest.TestCase):
             fake.write_text('storePassword = "formocr2026"\n', encoding="utf-8")
             self.assertEqual(security_reviewer._secrets(Path(tmp)), [])
 
+    def _lane_tree(self, tmp: str, *, cleartext: str = "false", hosts=("api.github.com",), kotlin: str = "") -> Path:
+        repo = Path(tmp)
+        (repo / "app/src/main/res/xml").mkdir(parents=True)
+        (repo / "app/src/main/kotlin/x").mkdir(parents=True)
+        # `_invariants` also checks the release identity; give it the three lines
+        # it looks for so a failure here can only be about the network lane.
+        (repo / "app").mkdir(exist_ok=True)
+        (repo / "app/build.gradle.kts").write_text(
+            'applicationId = "ir.atieh.formocr"\nabiFilters += listOf("arm64-v8a")\nisMinifyEnabled = true\n',
+            encoding="utf-8")
+        (repo / agentlib.MANIFEST).write_text(
+            '<manifest><uses-permission android:name="android.permission.INTERNET"/>'
+            '<application android:networkSecurityConfig="@xml/network_security_config"/>'
+            "</manifest>", encoding="utf-8")
+        domain = "".join(f'<domain includeSubdomains="false">{h}</domain>' for h in hosts)
+        (repo / agentlib.SECURITY_CONFIG).write_text(
+            f'<network-security-config><base-config cleartextTrafficPermitted="{cleartext}">'
+            f"</base-config><domain-config>{domain}</domain-config></network-security-config>", encoding="utf-8")
+        if kotlin:
+            (repo / "app/src/main/kotlin/x/Host.kt").write_text(kotlin, encoding="utf-8")
+        return repo
+
+    def test_a_declared_host_lane_is_not_an_error(self):
+        """The invariant is the pinned lane, not the absence of the permission."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._lane_tree(tmp, kotlin='val url = "https://api.github.com/repos"\n')
+            ok, hosts, problems = agentlib.network_lane(repo)
+            self.assertTrue(ok, problems)
+            self.assertEqual(hosts, ["api.github.com"])
+            findings = analyst._invariants(repo)
+            self.assertFalse([f for f in findings if f.severity == "error"], findings)
+
+    def test_a_host_outside_the_lane_is_an_error(self):
+        """A second host is exactly the failure this rule exists to catch."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._lane_tree(tmp, kotlin='val url = "https://vision.googleapis.com/v1"\n')
+            codes = [f.code for f in analyst._invariants(repo)]
+            self.assertIn("ANALYST-NETWORK-HOST", codes)
+
+    def test_cleartext_permitted_is_an_error(self):
+        """Pinning the host is worthless if the connection may be plaintext."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._lane_tree(tmp, cleartext="true")
+            ok, _hosts, problems = agentlib.network_lane(repo)
+            self.assertFalse(ok)
+            self.assertTrue(any("cleartext" in p for p in problems), problems)
+
+    def test_a_cloud_ocr_endpoint_is_still_an_error(self):
+        """The GitHub lane fetches a file; it must never become OCR-as-a-service."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._lane_tree(tmp, kotlin='val ocr = "https://ocr.example-cloud.online/v2"\n')
+            self.assertTrue(ocr_specialist._offline(repo))
+
     def test_internet_permission_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             manifest = Path(tmp) / "app/src/main/AndroidManifest.xml"

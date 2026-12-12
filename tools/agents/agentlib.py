@@ -194,6 +194,86 @@ def strip_strings_and_comments(text: str) -> str:
     return "".join(out)
 
 
+# The app is offline except for one documented lane: the user's own GitHub
+# repository, for downloading a model and for uploading a dataset the user
+# exported.  1.14.0 introduced it deliberately (manifest comment, the release
+# verification asserts it, and CameraScreen never touches the network), so the
+# invariant the agents enforce is not "no sockets" but "exactly these hosts,
+# over TLS, and nothing else".  Keeping that rule in one place is what stops the
+# analyst, the security reviewer and the OCR specialist from disagreeing.
+NETWORK_LANE_HOSTS = frozenset({"api.github.com", "github.com", "githubusercontent.com"})
+
+MANIFEST = "app/src/main/AndroidManifest.xml"
+SECURITY_CONFIG = "app/src/main/res/xml/network_security_config.xml"
+
+_INTERNET = re.compile(r'android:name="android\.permission\.INTERNET"')
+_HOST = re.compile(r"^\s*(?:const\s+val\s+\w+\s*=\s*)?[^\n]*?(https?://([A-Za-z0-9.-]+))", re.MULTILINE)
+
+
+def host_of(line: str) -> str | None:
+    """The host a single source line talks to, if it talks to one."""
+    match = re.search(r"https?://([A-Za-z0-9.-]+)", line)
+    return match.group(1).lower() if match else None
+
+
+def network_lane(repo: Path) -> tuple[bool, list[str], list[str]]:
+    """Read the declared network lane out of the manifest.
+
+    Returns `(ok, hosts, problems)`.  `ok` is False when the tree asks for the
+    INTERNET permission without a config that pins the hosts and refuses
+    cleartext, or when the pinned hosts are not the documented lane.
+    """
+    manifest_path = repo / MANIFEST
+    if not manifest_path.exists():
+        return True, [], []
+    manifest = manifest_path.read_text(encoding="utf-8", errors="replace")
+    if not _INTERNET.search(manifest):
+        return True, [], []          # fully offline: nothing to pin
+
+    problems: list[str] = []
+    if "android:networkSecurityConfig" not in manifest:
+        problems.append("INTERNET is declared with no networkSecurityConfig pinning the hosts")
+    config_path = repo / SECURITY_CONFIG
+    if not config_path.exists():
+        problems.append(f"{SECURITY_CONFIG} is missing")
+        return False, [], problems
+
+    config = config_path.read_text(encoding="utf-8", errors="replace")
+    if not re.search(r'cleartextTrafficPermitted="false"', config):
+        problems.append("the network security config permits cleartext")
+    hosts = sorted({h.lower() for h in re.findall(r"<domain[^>]*>\s*([A-Za-z0-9.-]+)\s*</domain>", config)})
+    outside = [h for h in hosts if h not in NETWORK_LANE_HOSTS]
+    if outside:
+        problems.append("hosts outside the documented lane: " + ", ".join(outside))
+    if not hosts:
+        problems.append("the network security config pins no host")
+    return not problems, hosts, problems
+
+
+def network_uses(repo: Path) -> list[tuple[Path, int, str, str]]:
+    """Every URL literal in the app's sources, as (file, line, url, host)."""
+    out: list[tuple[Path, int, str, str]] = []
+    roots = [repo / "app/src/main/kotlin", repo / "app/src/main/res/xml"]
+    for root in roots:
+        if not root.exists():
+            continue
+        for path in sorted(root.rglob("*")):
+            if path.suffix not in {".kt", ".xml"} or not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for number, line in enumerate(text.splitlines(), start=1):
+                if line.lstrip().startswith("<!--") or "schemas.android.com" in line or "schemas.openxmlformats.org" in line:
+                    continue
+                host = host_of(line)
+
+                if host:
+                    out.append((path, number, re.search(r"https?://[^\s\"')]+", line).group(0), host))
+    return out
+
+
 class Stage:
     """A named agent stage.
 
