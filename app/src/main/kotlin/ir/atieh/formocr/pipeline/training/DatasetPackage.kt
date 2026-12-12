@@ -167,12 +167,15 @@ object DatasetPackage {
                     val text = zip.getInputStream(zip.getEntry(jsonlName)).use {
                         it.readBytes().toString(Charsets.UTF_8)
                     }
-                    rows = text.lineSequence()
-                        .filter { it.isNotBlank() }
-                        .mapNotNull { line ->
-                            runCatching { Json.parse(line) as? Map<String, Any?> }.getOrNull()
-                        }
-                        .toList()
+                    // Not line-splitting: see Json.parseMany.  An export from
+                    // 1.13.1 has one object spread over many lines, an export
+                    // from 1.15.0 has one per line, and both must load.
+                    rows = runCatching {
+                        Json.parseMany(text).mapNotNull { it as? Map<String, Any?> }
+                    }.getOrElse { t ->
+                        problems += "samples.jsonl خوانده نشد: ${t.message ?: "ساختار نامعتبر"}"
+                        emptyList()
+                    }
                     if (rows.isEmpty()) problems += "samples.jsonl خالی است."
                 }
                 // Only the images the rows actually reference are read: a zip can

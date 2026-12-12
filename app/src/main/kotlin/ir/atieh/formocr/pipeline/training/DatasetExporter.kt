@@ -103,14 +103,14 @@ object DatasetExporter {
                 val bytes = bytesOf(s.sample)
                 if (bytes == null) {
                     missing++
-                    lines += Json.write(entry(s, file = null))
+                    lines += Json.writeCompact(entry(s, file = null))
                     continue
                 }
                 val name = "samples/${s.split.key}/${s.sample.id}.png"
                 zip.putNextEntry(ZipEntry(name))
                 zip.write(bytes)
                 zip.closeEntry()
-                lines += Json.write(entry(s, file = name))
+                lines += Json.writeCompact(entry(s, file = name))
                 written++
             }
 

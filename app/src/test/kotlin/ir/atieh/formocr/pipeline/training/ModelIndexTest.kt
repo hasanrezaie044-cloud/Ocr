@@ -55,7 +55,12 @@ class ModelIndexTest {
     @Test
     fun `a good catalogue parses with its numbers`() {
         val catalogue = ModelIndex.parse(index())
-        assertTrue(catalogue.problems.toString(), catalogue.problems.isEmpty())
+        val entry0 = catalogue.forCategory(ModelCategory.TEXT)
+        assertEquals(
+            "problems=${catalogue.problems} entry=$entry0",
+            emptyList<String>(),
+            catalogue.problems
+        )
         val entry = catalogue.forCategory(ModelCategory.TEXT)
         assertNotNull(entry)
         assertEquals("2026.12.12-1015", entry!!.version)

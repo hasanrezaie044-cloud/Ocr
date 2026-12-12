@@ -88,7 +88,7 @@ class DatasetPackageTest {
             )
             zip.closeEntry()
             val lines = rows.joinToString("\n") { r ->
-                Json.write(
+                Json.writeCompact(
                     Json.obj(
                         "id" to r.id,
                         "file" to (r.fileOverride ?: "samples/${r.split}/${r.id}.png"),
@@ -192,6 +192,55 @@ class DatasetPackageTest {
         assertFalse(report.trainable)
         assertTrue(report.problems.any { it.contains("دادهٔ آموزش کافی نیست") })
         assertTrue(report.problems.any { it.contains("اعتبارسنجی") })
+    }
+
+    /**
+     * The 1.13.1 exporter wrote pretty-printed JSON into `samples.jsonl`, so one
+     * sample spanned fifteen lines.  Those files exist on users' phones; they
+     * must still load, and the counts must be the same as for a compact file.
+     */
+    @Test
+    fun `a pretty printed jsonl from 1_13_1 still loads`() {
+        val rows = goodRows()
+        val file = folder.newFile("pretty.zip")
+        ZipOutputStream(file.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("manifest.json"))
+            zip.write(Json.write(Json.obj("schema" to 1, "target" to "text")).toByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("samples.jsonl"))
+            val pretty = rows.joinToString("\n") { r ->
+                Json.write( // the old, multi-line writer, on purpose
+                    Json.obj(
+                        "id" to r.id,
+                        "file" to "samples/${r.split}/${r.id}.png",
+                        "text" to textFor(r),
+                        "category" to r.category,
+                        "group" to r.group,
+                        "split" to r.split
+                    )
+                )
+            }
+            zip.write((pretty + "\n").toByteArray())
+            zip.closeEntry()
+            for (r in rows) {
+                zip.putNextEntry(ZipEntry("samples/${r.split}/${r.id}.png"))
+                zip.write(png + r.id.toString().toByteArray())
+                zip.closeEntry()
+            }
+        }
+        val report = DatasetPackage.read(file)
+        assertEquals(report.problems.toString(), 40, report.counts.train)
+        assertEquals(6, report.counts.validation)
+        assertTrue("a pretty-printed file must not be read as empty", report.imagesPresent > 0)
+    }
+
+    @Test
+    fun `the compact writer puts one sample on one line`() {
+        val line = Json.writeCompact(
+            Json.obj("id" to 7, "text" to "اصفهان ۷", "split" to "train", "nested" to listOf(1, 2))
+        )
+        assertFalse(line, line.contains("\n"))
+        assertEquals(line, Json.parse(line) as Map<*, *>, Json.parse(line))
     }
 
     @Test

@@ -22,6 +22,28 @@ object Json {
 
     // ------------------------------------------------------------- writing
 
+    /**
+     * One line, no whitespace.
+     *
+     * `samples.jsonl` is a line format: a pretty-printed object spans fifteen
+     * lines, so a reader that splits on newlines sees fifteen broken fragments.
+     * That is exactly what 1.13.1's exporter wrote, and it is why the reader
+     * below accepts both shapes.
+     */
+    fun writeCompact(value: Any?): String = when (value) {
+        null -> "null"
+        is String -> quote(value)
+        is Boolean -> value.toString()
+        is Int, is Long -> value.toString()
+        is Float -> trimFloat(value.toDouble())
+        is Double -> trimFloat(value)
+        is Map<*, *> -> value.entries.joinToString(",", "{", "}") { e ->
+            quote(e.key.toString()) + ":" + writeCompact(e.value)
+        }
+        is Iterable<*> -> value.joinToString(",", "[", "]") { writeCompact(it) }
+        else -> quote(value.toString())
+    }
+
     fun write(value: Any?, indent: Int = 0): String {
         val pad = "  ".repeat(indent)
         val inner = "  ".repeat(indent + 1)
@@ -94,6 +116,25 @@ object Json {
         p.skipWs()
         require(p.i == text.length) { "trailing data at ${p.i}" }
         return v
+    }
+
+    /**
+     * Parses every JSON value in [text], ignoring whitespace between them.
+     *
+     * This is the reader for `samples.jsonl`, and it accepts both the compact
+     * one-object-per-line shape the exporter writes now and the pretty-printed
+     * shape 1.13.1 wrote (one object across many lines). Files produced by an
+     * older install must keep working: a dataset is the user's work.
+     */
+    fun parseMany(text: String): List<Any?> {
+        val p = P(text)
+        val out = ArrayList<Any?>()
+        while (true) {
+            p.skipWs()
+            if (p.i >= text.length) break
+            out += p.value()
+        }
+        return out
     }
 
     /** Parses and returns the top-level object, or an empty map on failure. */
