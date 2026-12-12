@@ -83,7 +83,7 @@ jobs:
             echo "::error::the dataset's SHA-256 ($REAL_SHA) does not match what the app declared ($DECLARED)"
             exit 1
           fi
-          echo "dataset=$DATASET" >> "$GITHUB_OUTPUT"
+          echo "dataset=$(realpath "$DATASET")" >> "$GITHUB_OUTPUT"
           echo "sha256=$REAL_SHA" >> "$GITHUB_OUTPUT"
 
           # The target comes from the manifest unless the caller overrides it.
@@ -155,7 +155,7 @@ jobs:
           fi
           mkdir -p runs
           python tools/training/train_text.py \
-            --dataset "$DATASET" --target "$TARGET" \
+            --dataset "$(realpath "$DATASET")" --target "$TARGET" \
             --out "runs/${TARGET}" --epochs "${EPOCHS:-12}" ${BASELINE:+"$BASELINE"} \
             | tee "$RUNNER_TEMP/train.log"
           # A refused run (not enough data) writes REFUSED.txt and exits 2.

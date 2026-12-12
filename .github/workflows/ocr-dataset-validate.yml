@@ -62,7 +62,9 @@ jobs:
             echo "::error::no dataset zip found (tried '$PATH_ARG')"
             exit 1
           fi
-          echo "dataset=$PATH_ARG" >> "$GITHUB_OUTPUT"
+          # Absolute, because the next step runs from tools/training: a relative
+          # path would resolve there and the file would be "missing".
+          echo "dataset=$(realpath "$PATH_ARG")" >> "$GITHUB_OUTPUT"
           echo "Dataset: $PATH_ARG ($(stat -c %s "$PATH_ARG") bytes)"
 
       - name: Inspect the dataset (the trainer's own reader)
