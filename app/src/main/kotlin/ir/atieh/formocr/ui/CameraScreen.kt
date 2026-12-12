@@ -1,5 +1,6 @@
 package ir.atieh.formocr.ui
 
+import ir.atieh.formocr.ui.theme.OverlayColors
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -494,8 +495,8 @@ fun CameraScreen(
             val ready = level.isLevel
             val nearing = level.isNearlyLevel
             val frameColor = when {
-                ready -> Color(0xFF34C759)                 // green: take the photo
-                nearing -> Color(0xFFFFD60A)               // amber: nearly there
+                ready -> OverlayColors.ready                 // green: take the photo
+                nearing -> OverlayColors.caution               // amber: nearly there
                 else -> Color(0x99FFFFFF)                  // white: keep adjusting
             }
 
@@ -527,14 +528,14 @@ fun CameraScreen(
                 }
                 drawPath(
                     path = path,
-                    color = Color(0xFF34C759),
+                    color = OverlayColors.ready,
                     style = Stroke(width = 4f)
                 )
                 // Corner ticks: a bare quad reads as a rectangle someone drew;
                 // marked corners read as a measurement.
                 for (i in 0 until 4) {
                     drawCircle(
-                        color = Color(0xFF34C759),
+                        color = OverlayColors.ready,
                         radius = 7f,
                         center = Offset(quad[i * 2], quad[i * 2 + 1])
                     )
@@ -556,7 +557,7 @@ fun CameraScreen(
                 }
                 drawPath(
                     path = path,
-                    color = Color(0xFF30D5C8),
+                    color = OverlayColors.detecting,
                     style = Stroke(width = 3f)
                 )
             }
@@ -564,7 +565,7 @@ fun CameraScreen(
             // ---- tap-to-focus ring ----------------------------------------
             focusPoint?.let { p ->
                 drawCircle(
-                    color = Color(0xFF34C759),
+                    color = OverlayColors.ready,
                     radius = 30f,
                     center = p,
                     style = Stroke(width = 3f)
@@ -610,8 +611,8 @@ fun CameraScreen(
             ScanStage.READY -> "برگه آماده ثبت است"
         }
         val statusColor = when (overlay.stage) {
-            ScanStage.READY -> Color(0xFF34C759)
-            ScanStage.TABLE_FOUND, ScanStage.DOCUMENT_FOUND -> Color(0xFF30D5C8)
+            ScanStage.READY -> OverlayColors.ready
+            ScanStage.TABLE_FOUND, ScanStage.DOCUMENT_FOUND -> OverlayColors.detecting
             else -> Color.White
         }
         Text(
@@ -635,7 +636,7 @@ fun CameraScreen(
             }
             Text(
                 counts,
-                color = Color(0xFF30D5C8),
+                color = OverlayColors.detecting,
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 78.dp)
@@ -646,7 +647,7 @@ fun CameraScreen(
         // crooked inside a perfectly detected sheet.
         Text(
             level.hintFa,
-            color = if (level.isLevel) Color(0xFF34C759) else Color(0xCCFFFFFF),
+            color = if (level.isLevel) OverlayColors.ready else Color(0xCCFFFFFF),
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 100.dp, start = 24.dp, end = 24.dp)
@@ -672,7 +673,7 @@ fun CameraScreen(
         if (qualityHint != null) {
             Text(
                 qualityHint,
-                color = Color(0xFFFFC785),
+                color = OverlayColors.caution,
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier
@@ -709,7 +710,7 @@ fun CameraScreen(
                     }
                     Text(
                         shutterHint,
-                        color = Color(0xFF30D5C8),
+                        color = OverlayColors.detecting,
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -727,7 +728,7 @@ fun CameraScreen(
                         slowCapture = false
                     }
                 ) {
-                    Text("لغو انتظار", color = Color(0xFFFFC785))
+                    Text("لغو انتظار", color = OverlayColors.caution)
                 }
             }
             // A camera that failed to bind stays failed until the process is
@@ -741,7 +742,7 @@ fun CameraScreen(
                         rebindTick++
                     }
                 ) {
-                    Text("راه‌اندازی دوبارهٔ دوربین", color = Color(0xFF30D5C8))
+                    Text("راه‌اندازی دوبارهٔ دوربین", color = OverlayColors.detecting)
                 }
             }
         }
@@ -768,8 +769,8 @@ fun CameraScreen(
             // good one.
             val readiness = overlay.quality?.readiness ?: 0f
             val readyColor = when {
-                readiness >= 0.55f && overlay.motion <= ScanQuality.MOTION_MEAN -> Color(0xFF34C759)
-                readiness >= 0.25f -> Color(0xFFFFD60A)
+                readiness >= 0.55f && overlay.motion <= ScanQuality.MOTION_MEAN -> OverlayColors.ready
+                readiness >= 0.25f -> OverlayColors.caution
                 else -> Color(0x33FFFFFF)
             }
             Box(
@@ -973,7 +974,7 @@ fun CameraScreen(
             Icon(
                 if (torchOn) Icons.Default.FlashOn else Icons.Default.FlashOff,
                 contentDescription = "چراغ",
-                tint = if (torchOn) Color(0xFF00E0B8) else Color.White
+                tint = if (torchOn) OverlayColors.detecting else Color.White
             )
         }
     }

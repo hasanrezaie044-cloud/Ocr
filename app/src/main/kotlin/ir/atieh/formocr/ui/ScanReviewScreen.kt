@@ -1,5 +1,6 @@
 package ir.atieh.formocr.ui
 
+import ir.atieh.formocr.ui.theme.OverlayColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -107,7 +108,7 @@ fun ScanReviewScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    CircularProgressIndicator(color = Color(0xFF00E0B8))
+                    CircularProgressIndicator(color = OverlayColors.detecting)
                     Spacer(Modifier.height(16.dp))
                     Text(scanning, color = Color.White, textAlign = TextAlign.Center)
                     if (onCancelScan != null) {
@@ -152,7 +153,7 @@ fun ScanReviewScreen(
                                 Icon(
                                     Icons.Default.PictureAsPdf,
                                     contentDescription = "PDF صفحه‌ها",
-                                    tint = Color(0xFF00E0B8)
+                                    tint = OverlayColors.detecting
                                 )
                             }
                         } else {
@@ -176,7 +177,7 @@ fun ScanReviewScreen(
                             )
                         } else {
                             CircularProgressIndicator(
-                                color = Color(0xFF00E0B8),
+                                color = OverlayColors.detecting,
                                 modifier = Modifier.align(Alignment.Center)
                             )
                         }
@@ -202,10 +203,10 @@ fun ScanReviewScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 4.dp)
-                                .background(Color(0x33FF5252), RoundedCornerShape(12.dp))
+                                .background(Color(0x33FF5252), RoundedCornerShape(18.dp))
                                 .padding(10.dp)
                         ) {
-                            Text(error, color = Color(0xFFFFB4B4), style = MaterialTheme.typography.bodySmall)
+                            Text(error, color = OverlayColors.danger, style = MaterialTheme.typography.bodySmall)
                             Text(
                                 "می‌توانید گوشه‌ها را تنظیم کنید و دوباره پردازش را بزنید، یا صفحه را دوباره بگیرید.",
                                 color = Color(0x99FFB4B4),
@@ -239,13 +240,13 @@ fun ScanReviewScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 4.dp)
-                                .background(Color(0x33FFB300), RoundedCornerShape(12.dp))
+                                .background(Color(0x33FFB300), RoundedCornerShape(18.dp))
                                 .padding(10.dp)
                         ) {
                             for (w in warnings) {
                                 Text(
                                     "• $w",
-                                    color = Color(0xFFFFD08A),
+                                    color = OverlayColors.caution,
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
@@ -266,7 +267,7 @@ fun ScanReviewScreen(
                                 Modifier
                                     .clip(RoundedCornerShape(18.dp))
                                     .background(
-                                        if (selected) Color(0xFF00E0B8) else Color(0x22FFFFFF)
+                                        if (selected) OverlayColors.detecting else Color(0x22FFFFFF)
                                     )
                                     .clickable(enabled = !confirming) { onMode(m) }
                                     .padding(horizontal = 14.dp, vertical = 8.dp)
@@ -324,7 +325,7 @@ fun ScanReviewScreen(
                                 enabled = !confirming,
                                 modifier = Modifier.height(54.dp),
                                 shape = RoundedCornerShape(27.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E0B8))
+                                colors = ButtonDefaults.buttonColors(containerColor = OverlayColors.detecting)
                             ) {
                                 if (confirming) {
                                     CircularProgressIndicator(
@@ -362,12 +363,12 @@ private fun ToolButton(
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, Color(0x5500E0B8)),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
         modifier = Modifier.height(48.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = Color(0xFF00E0B8), modifier = Modifier.size(18.dp))
+        Icon(icon, contentDescription = null, tint = OverlayColors.detecting, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text(label, style = MaterialTheme.typography.labelMedium)
     }

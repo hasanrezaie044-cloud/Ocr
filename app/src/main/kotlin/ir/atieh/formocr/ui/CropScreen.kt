@@ -1,5 +1,6 @@
 package ir.atieh.formocr.ui
 
+import ir.atieh.formocr.ui.theme.OverlayColors
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -221,7 +222,7 @@ fun CropScreen(
             }
             drawPath(outside, color = Color(0x99000000))
             // teal outline
-            drawPath(path = path, color = Color(0xFF00E0B8), style = Stroke(width = 4f))
+            drawPath(path = path, color = OverlayColors.detecting, style = Stroke(width = 4f))
             // Corner handles: a white ring with a teal core when the corner is
             // measured, amber when the detector only *guessed* it.  The user is
             // pointed at the guessed ones instead of being told to check all
@@ -231,7 +232,7 @@ fun CropScreen(
                 val weak = confidence.getOrElse(i) { 1f } < WEAK_CORNER
                 drawCircle(color = Color.White, radius = 18f, center = q)
                 drawCircle(
-                    color = if (weak) Color(0xFFFFB74D) else Color(0xFF00E0B8),
+                    color = if (weak) OverlayColors.caution else OverlayColors.detecting,
                     radius = 11f,
                     center = q
                 )
@@ -280,7 +281,7 @@ fun CropScreen(
                         dstSize = IntSize((2 * rView).toInt(), (2 * rView).toInt())
                     )
                 }
-                drawCircle(color = Color(0xFF00E0B8), radius = rView, center = centreView, style = Stroke(width = 3f))
+                drawCircle(color = OverlayColors.detecting, radius = rView, center = centreView, style = Stroke(width = 3f))
                 // Cross-hair on the loupe centre so the edge can be aligned.
                 drawLine(
                     color = Color(0xCC00E0B8),
@@ -313,7 +314,7 @@ fun CropScreen(
                     Icon(
                         Icons.Default.Refresh,
                         contentDescription = "بازگرداندن کادر خودکار",
-                        tint = Color(0xFF00E0B8)
+                        tint = OverlayColors.detecting
                     )
                 }
             } else {
@@ -346,7 +347,7 @@ fun CropScreen(
         ) {
             if (confirming) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Color(0xFF00E0B8))
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = OverlayColors.detecting)
                     Box(Modifier.size(12.dp))
                     Text("در حال تشخیص جدول و خواندن ارقام…", color = Color.White)
                 }
@@ -361,7 +362,7 @@ fun CropScreen(
                     weakest != null -> "گوشهٔ ${CORNER_NAMES[weakest]} مطمئن نیست؛ همان را کمی بکشید"
                     else -> "کادر درست به نظر می‌رسد؛ اگر جایی ناهم‌آهنگ است گوشه‌اش را بکشید"
                 },
-                color = if (invalidCrop) Color(0xFFFFC785) else Color(0xCCFFFFFF),
+                color = if (invalidCrop) OverlayColors.caution else Color(0xCCFFFFFF),
                 style = MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center
             )
@@ -378,10 +379,10 @@ fun CropScreen(
                         enabled = !confirming,
                         modifier = Modifier.height(56.dp),
                         shape = RoundedCornerShape(28.dp),
-                        border = BorderStroke(2.dp, Color(0xFF00E0B8)),
+                        border = BorderStroke(2.dp, OverlayColors.detecting),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                     ) {
-                        Icon(Icons.Default.PhotoCamera, contentDescription = null, tint = Color(0xFF00E0B8))
+                        Icon(Icons.Default.PhotoCamera, contentDescription = null, tint = OverlayColors.detecting)
                         Box(Modifier.size(8.dp))
                         Text("عکس مجدد", color = Color.White)
                     }
@@ -403,7 +404,7 @@ fun CropScreen(
                             .weight(1f)
                             .height(56.dp),
                         shape = RoundedCornerShape(28.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E0B8)),
+                        colors = ButtonDefaults.buttonColors(containerColor = OverlayColors.detecting),
                         enabled = corners != null && !confirming
                     ) {
                         Text("تایید پریش", style = MaterialTheme.typography.titleMedium, color = Color(0xFF0B0E0D))

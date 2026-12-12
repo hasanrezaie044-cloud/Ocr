@@ -68,7 +68,7 @@ private val FormOcrTypography = Typography(
 private val FormOcrShapes = Shapes(
     extraSmall = RoundedCornerShape(12.dp),
     small = RoundedCornerShape(18.dp),
-    medium = RoundedCornerShape(22.dp),
+    medium = RoundedCornerShape(FormOcrRadius.card),
     large = RoundedCornerShape(FormOcrRadius.card),
     extraLarge = RoundedCornerShape(36.dp)
 )

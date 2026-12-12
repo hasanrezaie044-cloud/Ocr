@@ -41,6 +41,20 @@ object FormOcrColors {
 }
 
 /**
+ * Accents that are drawn on top of a live camera preview.
+ *
+ * The preview is a dark, moving image, so these are brighter and more saturated
+ * than the on-paper palette; they are the v3 teal/green lifted two steps.
+ */
+object OverlayColors {
+    val ready = Color(0xFF4ED08A)
+    val detecting = Color(0xFF3FC3A8)
+    val caution = Color(0xFFE3BE55)
+    val danger = Color(0xFFF0806F)
+    val scrim = Color(0xB30E1412)
+}
+
+/**
  * Colours the reviewer needs to read at a glance.  A cell is either trusted,
  * uncertain, corrected by hand or empty, and each of those needs its own
  * foreground/background pair that keeps AA contrast on both themes.

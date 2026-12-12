@@ -1,5 +1,7 @@
 package ir.atieh.formocr.ui
 
+import ir.atieh.formocr.ui.theme.OutlinePillButton
+import ir.atieh.formocr.ui.theme.PillButton
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,6 +30,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -173,6 +176,9 @@ fun ImportScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
                 title = { Text("ورود تصویر یا PDF") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -189,23 +195,33 @@ fun ImportScreen(
             ) {
                 Box(
                     Modifier
-                        .size(108.dp)
-                        .background(MaterialTheme.colorScheme.primaryContainer, androidx.compose.foundation.shape.CircleShape),
+                        .size(104.dp)
+                        .background(
+                            MaterialTheme.colorScheme.primaryContainer,
+                            androidx.compose.foundation.shape.RoundedCornerShape(34.dp)
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Default.PhotoLibrary,
                         contentDescription = null,
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(44.dp),
                         tint = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(22.dp))
+                Text(
+                    "فرم را وارد کنید",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Spacer(Modifier.height(8.dp))
                 Text(
                     "تصویری از فرم را انتخاب کنید. تصویر باید کامل و خوانا باشد؛ " +
                         "تصاویر کج یا ناقص باعث می‌شوند جدول درست تشخیص داده نشود.",
                     textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodyLarge
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(24.dp))
                 if (loading) {
@@ -215,7 +231,8 @@ fun ImportScreen(
                         Text("در حال خواندن تصویر…")
                     }
                 } else {
-                    Button(
+                    PillButton(
+                        text = "انتخاب فایل تصویری یا PDF",
                         onClick = {
                             // "image/*" plus PDF: a scanned form is very often a PDF,
                             // and the picker must not hide that case.
@@ -224,15 +241,16 @@ fun ImportScreen(
                                 arrayOf("image/*", "application/pdf")
                             )
                         },
-                        modifier = Modifier.height(52.dp),
-                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
-                    ) {
-                        Text("انتخاب فایل تصویری یا PDF", style = MaterialTheme.typography.titleMedium)
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(onClick = { imagePicker.launch("image/*") }) {
-                        Text("فقط از گالری تصاویر")
-                    }
+                        icon = Icons.Default.PictureAsPdf,
+                        height = 56.dp
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinePillButton(
+                        text = "فقط از گالری تصاویر",
+                        onClick = { imagePicker.launch("image/*") },
+                        icon = Icons.Default.PhotoLibrary,
+                        height = 48.dp
+                    )
                 }
                 if (pdfPages > 1) {
                     Spacer(Modifier.height(12.dp))

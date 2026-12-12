@@ -1,5 +1,6 @@
 package ir.atieh.formocr.ui
 
+import ir.atieh.formocr.ui.theme.OverlayColors
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,6 +60,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -162,6 +164,9 @@ fun ReviewScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
                 title = {
                     Column {
                         Text(record?.pageLabel ?: "بازبینی فرم", style = MaterialTheme.typography.titleMedium)
@@ -530,7 +535,7 @@ private fun SegmentedTabs(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -724,7 +729,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCellOverlay(
     val r = cell.cellRight ?: return
     val b = cell.cellBottom ?: return
     drawRect(
-        color = Color(0xFFFFC400),
+        color = OverlayColors.caution,
         topLeft = Offset(ox + l * sc, oy + t * sc),
         size = Size((r - l) * sc, (b - t) * sc),
         style = Stroke(width = 4f)
@@ -756,7 +761,7 @@ private fun ConfidenceReport(cells: List<Cell>, record: Record?) {
         // came from does not.
         Surface(
             color = MaterialTheme.colorScheme.primaryContainer,
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(22.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(Modifier.padding(18.dp)) {

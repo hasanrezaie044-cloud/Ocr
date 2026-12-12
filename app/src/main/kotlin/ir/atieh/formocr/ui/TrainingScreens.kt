@@ -5,6 +5,7 @@
 
 package ir.atieh.formocr.ui
 
+import ir.atieh.formocr.ui.theme.OverlayColors
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -60,6 +61,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -138,6 +140,9 @@ fun TrainingCenterScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
                 title = {
                     Column {
                         Text("مرکز آموزش OCR", style = MaterialTheme.typography.titleMedium)
@@ -247,7 +252,7 @@ private fun MessageCard(message: String?, onDismiss: () -> Unit) {
     if (message == null) return
     Surface(
         color = MaterialTheme.colorScheme.primaryContainer,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(18.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -301,7 +306,7 @@ private fun CountsCard(counts: TrainingViewModel.Counts) {
 
 @Composable
 private fun StatBox(label: String, value: Int, color: Color, modifier: Modifier = Modifier) {
-    Surface(color = color.copy(alpha = 0.14f), shape = RoundedCornerShape(14.dp), modifier = modifier) {
+    Surface(color = color.copy(alpha = 0.14f), shape = RoundedCornerShape(18.dp), modifier = modifier) {
         Column(Modifier.padding(12.dp)) {
             Text(fa(value), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = color)
             Text(label, style = MaterialTheme.typography.labelSmall, color = color)
@@ -322,7 +327,7 @@ private fun ActionGrid(
         Button(
             onClick = onNewSample,
             modifier = Modifier.fillMaxWidth().height(50.dp),
-            shape = RoundedCornerShape(14.dp)
+            shape = RoundedCornerShape(18.dp)
         ) {
             Icon(Icons.Default.PhotoLibrary, contentDescription = null)
             Spacer(Modifier.width(8.dp))
@@ -332,7 +337,7 @@ private fun ActionGrid(
             OutlinedButton(
                 onClick = onBuild,
                 modifier = Modifier.weight(1f).height(46.dp),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(18.dp)
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -342,7 +347,7 @@ private fun ActionGrid(
                 onClick = onExport,
                 enabled = canExport,
                 modifier = Modifier.weight(1f).height(46.dp),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(18.dp)
             ) {
                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -352,7 +357,7 @@ private fun ActionGrid(
         OutlinedButton(
             onClick = onLayoutEditor,
             modifier = Modifier.fillMaxWidth().height(46.dp),
-            shape = RoundedCornerShape(14.dp)
+            shape = RoundedCornerShape(18.dp)
         ) {
             Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
@@ -361,7 +366,7 @@ private fun ActionGrid(
         OutlinedButton(
             onClick = onModels,
             modifier = Modifier.fillMaxWidth().height(46.dp),
-            shape = RoundedCornerShape(14.dp)
+            shape = RoundedCornerShape(18.dp)
         ) {
             Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
@@ -424,7 +429,7 @@ private fun DatasetCard(d: DatasetBuilder.Result) {
 
 @Composable
 private fun SplitBox(label: String, value: Int, modifier: Modifier = Modifier) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(12.dp), modifier = modifier) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(18.dp), modifier = modifier) {
         Column(Modifier.padding(10.dp)) {
             Text(fa(value), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(label, style = MaterialTheme.typography.labelSmall)
@@ -535,6 +540,9 @@ fun SampleEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
                 title = { Text("نمونهٔ تازه", style = MaterialTheme.typography.titleMedium) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -559,7 +567,7 @@ fun SampleEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                 Button(
                     onClick = { picker.launch("image/*") },
                     modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(18.dp)
                 ) {
                     Icon(Icons.Default.PhotoLibrary, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -580,13 +588,13 @@ fun SampleEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                     OutlinedButton(
                         onClick = { picker.launch("image/*") },
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(18.dp)
                     ) { Text("تصویر دیگر", fontSize = 12.sp) }
                     Button(
                         onClick = { vm.recognizeSelection() },
                         enabled = rect != null && !busy,
                         modifier = Modifier.weight(1.4f),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(18.dp)
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -637,7 +645,7 @@ fun SampleEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                     onClick = { vm.saveSelection(verified = true) },
                     enabled = rect != null && text.isNotBlank() && !busy,
                     modifier = Modifier.fillMaxWidth().height(50.dp),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(18.dp)
                 ) {
                     Icon(Icons.Default.Check, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -683,7 +691,7 @@ private fun RegionPicker(
         Modifier
             .fillMaxWidth()
             .aspectRatio(image.w.toFloat() / image.h.toFloat())
-            .background(Color(0xFF101615), RoundedCornerShape(12.dp))
+            .background(Color(0xFF101615), RoundedCornerShape(18.dp))
             .onSizeChanged { box = it }
             .pointerInput(image) {
                 detectDragGestures(
@@ -724,7 +732,7 @@ private fun RegionPicker(
             val b = endPoint
             if (a != null && b != null) {
                 drawRect(
-                    color = Color(0xFF30D5C8),
+                    color = OverlayColors.detecting,
                     topLeft = Offset(minOf(a.x, b.x), minOf(a.y, b.y)),
                     size = Size(kotlin.math.abs(b.x - a.x), kotlin.math.abs(b.y - a.y)),
                     style = Stroke(width = 3f)
@@ -732,7 +740,7 @@ private fun RegionPicker(
             }
             committed?.let { r ->
                 drawRect(
-                    color = Color(0xFFFFD60A),
+                    color = OverlayColors.caution,
                     topLeft = Offset(offX + r[0] * scale, offY + r[1] * scale),
                     size = Size((r[2] - r[0]) * scale, (r[3] - r[1]) * scale),
                     style = Stroke(width = 3f)
@@ -772,6 +780,9 @@ fun ModelManagerScreen(vm: TrainingViewModel, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
                 title = { Text("مدیریت مدل‌ها", style = MaterialTheme.typography.titleMedium) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -800,7 +811,7 @@ fun ModelManagerScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 onClick = { importer.launch("application/zip") },
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(18.dp)
                             ) {
                                 Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -808,7 +819,7 @@ fun ModelManagerScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                             }
                             OutlinedButton(
                                 onClick = { confirmRollback = true },
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(18.dp)
                             ) {
                                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -923,7 +934,7 @@ private fun ModelCardView(
                 Button(
                     onClick = onPromote,
                     enabled = gate?.promote == true,
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(18.dp)
                 ) {
                     Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))

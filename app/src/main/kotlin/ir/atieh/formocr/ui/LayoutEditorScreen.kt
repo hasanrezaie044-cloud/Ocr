@@ -2,6 +2,7 @@
 
 package ir.atieh.formocr.ui
 
+import ir.atieh.formocr.ui.theme.OverlayColors
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -38,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -132,6 +134,9 @@ fun LayoutEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
                 title = { Text("ساختار جدول") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -279,7 +284,7 @@ fun LayoutEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                         for (i in a.rows.indices) {
                             val y = a.rows[i] * h
                             drawLine(
-                                color = if (i == dragRow) Color(0xFF00E5FF) else Color(0xFFFF5252),
+                                color = if (i == dragRow) OverlayColors.detecting else OverlayColors.danger,
                                 start = Offset(0f, y),
                                 end = Offset(w, y),
                                 strokeWidth = if (i == dragRow) 3f else 1.5f
@@ -288,7 +293,7 @@ fun LayoutEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                         for (i in a.cols.indices) {
                             val x = a.cols[i] * w
                             drawLine(
-                                color = if (i == dragCol) Color(0xFF00E5FF) else Color(0xFFFF5252),
+                                color = if (i == dragCol) OverlayColors.detecting else OverlayColors.danger,
                                 start = Offset(x, 0f),
                                 end = Offset(x, h),
                                 strokeWidth = if (i == dragCol) 3f else 1.5f
@@ -299,10 +304,10 @@ fun LayoutEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                             val right = a.cols[cell.col1] * w
                             val top = a.rows[cell.row0] * h
                             val bottom = a.rows[cell.row1] * h
-                            drawLine(Color(0xFFFFD54F), Offset(left, top), Offset(right, top), strokeWidth = 4f)
-                            drawLine(Color(0xFFFFD54F), Offset(right, top), Offset(right, bottom), strokeWidth = 4f)
-                            drawLine(Color(0xFFFFD54F), Offset(right, bottom), Offset(left, bottom), strokeWidth = 4f)
-                            drawLine(Color(0xFFFFD54F), Offset(left, bottom), Offset(left, top), strokeWidth = 4f)
+                            drawLine(OverlayColors.caution, Offset(left, top), Offset(right, top), strokeWidth = 4f)
+                            drawLine(OverlayColors.caution, Offset(right, top), Offset(right, bottom), strokeWidth = 4f)
+                            drawLine(OverlayColors.caution, Offset(right, bottom), Offset(left, bottom), strokeWidth = 4f)
+                            drawLine(OverlayColors.caution, Offset(left, bottom), Offset(left, top), strokeWidth = 4f)
                         }
                     }
                 }
