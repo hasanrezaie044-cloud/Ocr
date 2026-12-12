@@ -109,7 +109,15 @@ class LiveSceneTest {
     fun `the live scene is measured on both detection paths`() {
         val frames = listOf("live-scene-05s.ppm", "live-scene-10s.ppm", "live-scene-14s.ppm")
             .mapNotNull { loadPpm(it) }
-        assumeTrue("bench fixtures not prepared", frames.isNotEmpty())
+        // Loud, not silent: a skipped measurement is indistinguishable from a
+        // passing one in a green build, and this test exists only to measure.
+        // If `tools/bench/prepare_images.py` did not produce the colour frames,
+        // that is a broken pipeline, not a reason to say nothing.
+        assertTrue(
+            "live-scene fixtures missing: run tools/bench/prepare_images.py " +
+                "(expected live-scene-{05,10,14}s.ppm in the test resources)",
+            frames.size == 3
+        )
 
         val rows = ArrayList<String>()
         for (f in frames) {
