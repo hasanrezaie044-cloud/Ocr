@@ -51,8 +51,12 @@ python3 -m venv /tmp/uivenv && /tmp/uivenv/bin/pip install pillow arabic-reshape
 
 فونت‌ها از `app/src/main/res/font/shabnam_*.ttf` خوانده می‌شوند.
 
-## ۵. هنوز پیاده نشده
+## ۵. وضعیت پیاده‌سازی
 
-تا تأیید صریح شما هیچ‌کدام از این نماها در برنامه پیاده نمی‌شود.
-فهرست ایرادهای فعلی برنامه با شاهد در کد در `../redesign-v4/AUDIT.md` آمده و
-همچنان معتبر است.
+تأیید شد و پیاده شد: نسخهٔ ۱.۱۳.۰ (versionCode 19). توکن‌ها در
+`ui/theme/Tokens.kt`، `ui/theme/Theme.kt` و `ui/theme/V5.kt`؛ صفحه‌ها در
+`ui/HomeV5.kt`، `ui/ScansV5.kt`، `ui/SettingsV5.kt` (شامل گزارش فنی)، تب‌های
+چهارگانهٔ `ui/ReviewScreen.kt` و مراحل چهارگانهٔ `ui/TrainingScreens.kt`.
+فهرست کامل تغییرها، ۱۸ سنجهٔ پایانی و محدودیت‌های باقی‌مانده در
+`../../docs/PHASE6-IMPLEMENTATION.md` است. تصویرهای این پوشه رندر طراحی‌اند،
+نه اسکرین‌شات دستگاه.
