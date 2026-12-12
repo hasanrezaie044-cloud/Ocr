@@ -49,12 +49,16 @@ jobs:
     name: Dependency graph review (best effort)
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    continue-on-error: true
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Dependency review
+        id: graph
+        # Step-level, not job-level: a job that fails is reported as a red check
+        # even when the workflow as a whole succeeds, and a missing entitlement
+        # must not look like a defect in the change.
+        continue-on-error: true
         uses: actions/dependency-review-action@v4
         with:
           fail-on-severity: high
@@ -67,7 +71,7 @@ jobs:
             MPL-2.0, EPL-2.0, Unlicense, Zlib, BSL-1.0
 
       - name: Explain a skip
-        if: failure()
+        if: steps.graph.outcome == 'failure'
         run: |
           {
             echo "::warning::dependency-review-action needs the repository's dependency graph."
