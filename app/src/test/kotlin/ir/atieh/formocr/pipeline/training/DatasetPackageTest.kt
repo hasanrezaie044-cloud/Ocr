@@ -39,10 +39,32 @@ class DatasetPackageTest {
         val fileOverride: String? = null
     )
 
+    private val faDigits = "۰۱۲۳۴۵۶۷۸۹"
+
+    private fun fa(n: Int): String = n.toString().map { ch ->
+        if (ch in '0'..'9') faDigits[ch - '0'] else ch
+    }.joinToString("")
+
+    /**
+     * A transcript that is unique per row.
+     *
+     * The reader drops two samples with the same category, group and normalised
+     * text — the same cell labelled twice — so a fixture that repeats one string
+     * would be counted once and every count below would be wrong for the wrong
+     * reason.  The row number is therefore inside the text, in Persian digits,
+     * exactly as the app writes them.
+     */
+    private fun textFor(row: Row): String = when (row.category) {
+        "date" -> "۱۴۰۵/۰۲/" + fa(row.id).padStart(2, '۰')
+        "amount", "code", "digits" -> fa(100_000 + row.id * 7)
+        else -> "اصفهان " + fa(row.id)
+    }
+
     private fun datasetZip(
         rows: List<Row>,
         target: String = "text",
-        extra: Map<String, ByteArray> = emptyMap()
+        extra: Map<String, ByteArray> = emptyMap(),
+        declaredTrain: Int? = null
     ): File {
         val file = folder.newFile("dataset-${System.nanoTime()}.zip")
         ZipOutputStream(file.outputStream()).use { zip ->
@@ -55,7 +77,7 @@ class DatasetPackageTest {
                         "targets" to mapOf("text" to rows.count { it.category == "text" }),
                         "app_version" to "1.14.0",
                         "counts" to Json.obj(
-                            "train" to rows.count { it.split == "train" },
+                            "train" to (declaredTrain ?: rows.count { it.split == "train" }),
                             "validation" to rows.count { it.split == "validation" },
                             "test" to rows.count { it.split == "test" },
                             "rejected" to 0,
@@ -70,7 +92,7 @@ class DatasetPackageTest {
                     Json.obj(
                         "id" to r.id,
                         "file" to (r.fileOverride ?: "samples/${r.split}/${r.id}.png"),
-                        "text" to r.text,
+                        "text" to textFor(r),
                         "category" to r.category,
                         "group" to r.group,
                         "split" to r.split
@@ -198,39 +220,11 @@ class DatasetPackageTest {
 
     @Test
     fun `manifest counters that disagree with the zip are reported`() {
-        val rows = goodRows()
-        val report = DatasetPackage.read(datasetZip(rows))
-        assertTrue(report.trainable)
-        // The fixture declares the true numbers; drop the declaration and check
-        // that a lie is caught instead.
-        val lying = folder.newFile("lying.zip")
-        datasetZip(rows).inputStream().use { input ->
-            java.util.zip.ZipInputStream(input).use { zip ->
-                ZipOutputStream(lying.outputStream()).use { out ->
-                    var entry = zip.nextEntry
-                    while (entry != null) {
-                        out.putNextEntry(ZipEntry(entry.name))
-                        if (entry.name == "manifest.json") {
-                            out.write(
-                                Json.write(
-                                    Json.obj(
-                                        "schema" to 1,
-                                        "target" to "text",
-                                        "counts" to Json.obj("train" to 99)
-                                    )
-                                ).toByteArray()
-                            )
-                        } else {
-                            zip.copyTo(out)
-                        }
-                        out.closeEntry()
-                        zip.closeEntry()
-                        entry = zip.nextEntry
-                    }
-                }
-            }
-        }
-        val lyingReport = DatasetPackage.read(lying)
-        assertTrue(lyingReport.warnings.any { it.contains("manifest می‌گوید") })
+        // The manifest says 99 training rows; the zip holds 40.  A dataset that
+        // lies about its size is usually a half-finished export, and the number
+        // the user is shown must come from the zip, not from the claim.
+        val report = DatasetPackage.read(datasetZip(goodRows(), declaredTrain = 99))
+        assertEquals(40, report.counts.train)
+        assertTrue(report.warnings.toString(), report.warnings.any { it.contains("manifest می‌گوید") })
     }
 }

@@ -127,6 +127,19 @@ android {
             excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES")
         }
     }
+    // A failing test in CI must say *what* failed.  Without this, the log shows
+    // only "AssertionError at File.kt:58" and the message — the numbers, the
+    // Persian explanation — is lost with the HTML report.
+    testOptions {
+        unitTests.all {
+            it.testLogging {
+                events("failed", "skipped")
+                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                showStandardStreams = true
+            }
+        }
+    }
+
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
