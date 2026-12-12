@@ -855,7 +855,9 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
     fun checkModelUpdate(silent: Boolean = false) {
         viewModelScope.launch {
             if (!silent) _update.value = UpdateState.Checking("در حال خواندن فهرست مدل‌ها…")
-            val result = withContext(Dispatchers.IO) { runCatching { updater.check() } }
+            // updater.check() is already a Result; wrapping it again would make the
+            // success branch a Result and silently lose every field below.
+            val result: Result<ModelUpdater.Check> = withContext(Dispatchers.IO) { updater.check() }
             result.fold(
                 onSuccess = { check ->
                     _update.value = if (check.updateAvailable && check.latest != null) {
