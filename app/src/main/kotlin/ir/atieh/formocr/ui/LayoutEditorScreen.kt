@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -158,6 +159,10 @@ fun LayoutEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
             Modifier
                 .padding(pad)
                 .fillMaxSize()
+                // The last buttons («ثبت ساختار») must clear the system bar: the
+                // 1.13.0 screenshot shows them cut in half by the three-button
+                // navigation bar.
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
