@@ -296,10 +296,10 @@ def main():
     # the case the grey cascade is weakest at; the colour path needs chroma, so
     # these are written as PPM rather than PGM.
     # The rectified page the app itself produced from a camera capture, taken
-    from the review screen: the sheet's outline was not found and the *table's*
-    printed border was used as the page (PageLocator.Source.LATTICE). Its export
-    carried 37 rows and 11 columns with every date empty, so this file measures
-    what the lattice crop costs downstream.
+    # from the review screen: the sheet's outline was not found and the *table's*
+    # printed border was used as the page (PageLocator.Source.LATTICE). Its
+    # export carried 37 rows and 11 columns with every date empty, so this file
+    # measures what the lattice crop costs downstream.
     for path in sorted(glob.glob(os.path.join(SAMPLES, "live-capture-*.jpg"))):
         slug = os.path.splitext(os.path.basename(path))[0]
         save(path, 0, os.path.join(OUT, f"{slug}.pgm"))
