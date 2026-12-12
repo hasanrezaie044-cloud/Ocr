@@ -59,8 +59,15 @@ jobs:
             PATH_ARG=$(ls -1 training/inbox/*.zip 2>/dev/null | head -n 1 || true)
           fi
           if [ -z "$PATH_ARG" ] || [ ! -f "$PATH_ARG" ]; then
-            echo "::error::no dataset zip found (tried '$PATH_ARG')"
-            exit 1
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              echo "::error::no dataset zip found (tried '$PATH_ARG')"
+              exit 1
+            fi
+            # A push that only *removes* a dataset must not fail: there is
+            # nothing to validate, and a red run would be a lie about the code.
+            echo "::notice::no dataset zip in training/inbox for this push; nothing to validate"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           # Absolute, because the next step runs from tools/training: a relative
           # path would resolve there and the file would be "missing".
@@ -68,6 +75,7 @@ jobs:
           echo "Dataset: $PATH_ARG ($(stat -c %s "$PATH_ARG") bytes)"
 
       - name: Inspect the dataset (the trainer's own reader)
+        if: steps.find.outputs.skip != 'true'
         env:
           DATASET: ${{ steps.find.outputs.dataset }}
         run: |
@@ -76,6 +84,7 @@ jobs:
           python dataset.py "$DATASET" --json "$RUNNER_TEMP/dataset-report.json" | tee "$RUNNER_TEMP/dataset-report.txt"
 
       - name: Refuse a dataset that cannot be trained on
+        if: steps.find.outputs.skip != 'true'
         env:
           DATASET: ${{ steps.find.outputs.dataset }}
         run: |
