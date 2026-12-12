@@ -66,6 +66,40 @@ class MlKitScannerTest {
     }
 
     @Test
+    fun `an abort while the activity was resumed is the Play Services fault`() {
+        val failure = classifyScannerFailure(
+            ScannerAbortException(resultCode = 0, elapsedMs = 1200, resumed = true, detail = "no page returned")
+        )
+        assertEquals(FailureKind.SCANNER_ABORTED, failure.kind)
+        assertEquals("RESULT_CANCELED", failure.statusName)
+        assertEquals(0, failure.statusCode ?: -1)
+        assertTrue(failure.messageFa().contains("Google Play"))
+        // The numbers a device report needs must survive into the log line.
+        assertTrue(failure.logLine().contains("elapsed=1200ms"))
+    }
+
+    @Test
+    fun `an abort while the activity was not resumed is a launch problem`() {
+        val failure = classifyScannerFailure(
+            ScannerAbortException(resultCode = 0, elapsedMs = 40, resumed = false, detail = "never started")
+        )
+        assertEquals(
+            "not resumed means wait and retry, not 'Google is broken'",
+            FailureKind.SCANNER_NOT_READY, failure.kind
+        )
+        assertTrue(failure.messageFa().contains("دوباره"))
+    }
+
+    @Test
+    fun `a non-zero abort code is carried through, not flattened to zero`() {
+        val failure = classifyScannerFailure(
+            ScannerAbortException(resultCode = 16, elapsedMs = 900, resumed = true, detail = "code 16")
+        )
+        assertEquals(16, failure.statusCode ?: -1)
+        assertTrue(failure.logLine().contains("16"))
+    }
+
+    @Test
     fun `logging a failure never throws, whatever the exception looks like`() {
         // A classifier that crashes while reporting a crash is worse than the
         // crash: this is the path that runs inside the failure callback.

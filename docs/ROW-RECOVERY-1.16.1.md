@@ -1,0 +1,88 @@
+# The missing 38th row — root cause and fix (1.16.1)
+
+## The report
+
+A scanned form, **38 real data rows**, produced **37** rows and one cell of the
+last row was absent — with no error in the log and no other wrong row. Exactly
+one missing row, everything else correct, is a very specific shape of bug: it is
+not a threshold that is too strict everywhere (that loses rows at random), and
+it is not a column/template problem (that shifts or drops cells, not whole rows).
+
+## Where the row was lost
+
+`FormGridDetector.detect` (`app/src/main/kotlin/ir/atieh/formocr/pipeline/FormGridDetector.kt`):
+
+1. `openHorizontal` + `rowCoverage` + `findRuleRows` produce the horizontal rule
+   candidates (`hRows`).
+2. `longestEvenBlock` keeps the longest *evenly spaced* run of them.
+3. `mergedTops` = that run, `rows = mergedTops.size - 1`, `yBottom = mergedTops.last()`.
+
+Step 3 is the defect. The table's extent was **defined solely by the horizontal
+rules**. A table's bottom border is the rule most likely to be damaged: it sits
+on the page edge geometrically (the scanner's crop cuts it), it is the line the
+pen and the phone's shadow touch, and on a photographed page it is the line the
+perspective correction compresses most. When it does not clear
+`minRowCoverage = 0.25`, `findRuleRows` drops it, `longestEvenBlock` happily
+returns a perfectly even ladder that ends one pitch early, and the last data row
+ceases to exist. Nothing downstream could notice: a short ladder is
+indistinguishable from a short table, and the `rows < 5` / `rows > 200` guards
+only catch absurdities.
+
+The vertical rules were already being found (`openVertical` + `columnCoverage` +
+`findRuleColumns`), but *after* the row count had been fixed, and only used for
+columns — their vertical extent, which is a direct measurement of the table's
+height, was never consulted.
+
+## The fix
+
+After the vertical rules are found, `verticalRuleExtent()` measures the rows on
+which **at least 60 % of those rules carry ink** (a majority vote, so one
+signature, stamp box or page edge cannot stretch the table). If that extent
+continues at least half a row pitch past the last measured horizontal rule, the
+missing boundary is added **at the measured extent**, and the row count, pitch
+and table bounds are recomputed. Recovery is capped at three pitches: a longer
+continuation is not a clipped border, it is an artefact, and adding a boundary
+there would invent rows — the opposite of the bug.
+
+The recovery is recorded on the grid (`Grid.recoveredTop` / `Grid.recoveredBottom`)
+and logged with the measured numbers, so a recovered row can never be mistaken
+for a printed one:
+
+```
+تشخیص جدول: مرز پایین از امتداد خطوط عمودی بازیابی شد (جدول y=[…]، ۳۸ ردیف، pitch=…)
+```
+
+No row count is assumed anywhere: the number comes from the image. A table whose
+real bottom border is present takes the old path exactly (`recoveredBottom =
+false`), which is what the control test asserts.
+
+## Golden tests
+
+`app/src/test/kotlin/ir/atieh/formocr/pipeline/GoldenTableRecoveryTest.kt` draws
+a ruled table with **38** rows at a 34 px pitch and six column rules, and asserts:
+
+| test | assertion |
+| --- | --- |
+| fully printed table | 38 rows, `recoveredBottom == false`, `tableBottom` on the drawn border |
+| faint bottom border (ink 205 vs paper 255) | 38 rows, recovery recorded, recovered boundary within half a pitch of the truth |
+| broken bottom border (90 px gap) | 38 rows |
+| stray stroke 3 pitches past the table | 38 rows — no invented row |
+| neighbour separation | `rowTops` = 39, every gap in `[pitch/2, 1.5·pitch]`, 6 ordered column bounds |
+
+The same drawing at any other row count would be handled by the same code path;
+38 is only the number the report named.
+
+## What is verified and what is not
+
+* **Verified in CI** by unit tests: the geometry above, plus the whole existing
+  suite (`RealCaptureBenchmarkTest` still measures the four real reference
+  scans and writes `eval/SCANNER-BENCHMARK.md`; a regression there fails the
+  build).
+* **Not verified:** the user's original 1788×2448 image was **not present in the
+  workspace** — the uploads are 1080×2340 phone screenshots and the
+  CamScanner-cropped pages, and no file of that size exists. So the claim
+  "this exact image now yields 38 rows" is **not** proven here. What is proven
+  is the mechanism that produces exactly one missing row on a real scan, and a
+  test that reproduces it and now passes. Running the new build on that image
+  and reading the `تشخیص جدول` line in the log (it now says whether a boundary
+  was recovered) is the one step that closes it.
