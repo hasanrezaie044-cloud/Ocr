@@ -890,10 +890,15 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _update.value = UpdateState.Working(emptyList())
             val outcome = withContext(Dispatchers.IO) {
-                updater.install(available.entry) { step ->
-                    val current = (_update.value as? UpdateState.Working)?.steps.orEmpty()
-                    _update.value = UpdateState.Working(current + step)
-                }
+                // Named argument: install()'s last parameter is the retry policy,
+                // so a bare trailing lambda would be taken as a Retry.
+                updater.install(
+                    available.entry,
+                    onStep = { step ->
+                        val current = (_update.value as? UpdateState.Working)?.steps.orEmpty()
+                        _update.value = UpdateState.Working(current + step)
+                    }
+                )
             }
             when (outcome) {
                 is ModelUpdater.Outcome.Installed -> {
