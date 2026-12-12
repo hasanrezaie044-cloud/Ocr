@@ -135,7 +135,7 @@ fun CropScreen(
     val img = image
     if (img == null) {
         Box(
-            Modifier.fillMaxSize().background(Color(0xFF0B0E0D)),
+            Modifier.fillMaxSize().background(OverlayColors.base),
             contentAlignment = Alignment.Center
         ) {
             Text("عکسی برای برش نیست", color = Color.White)
@@ -144,7 +144,7 @@ fun CropScreen(
     }
     val preview = remember(img) { img.previewBitmap(1600) }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF0B0E0D))) {
+    Box(Modifier.fillMaxSize().background(OverlayColors.base)) {
         Canvas(
             Modifier
                 .fillMaxSize()
@@ -284,13 +284,13 @@ fun CropScreen(
                 drawCircle(color = OverlayColors.detecting, radius = rView, center = centreView, style = Stroke(width = 3f))
                 // Cross-hair on the loupe centre so the edge can be aligned.
                 drawLine(
-                    color = Color(0xCC00E0B8),
+                    color = OverlayColors.detecting,
                     start = Offset(centreView.x - rView * 0.5f, centreView.y),
                     end = Offset(centreView.x + rView * 0.5f, centreView.y),
                     strokeWidth = 1.5f
                 )
                 drawLine(
-                    color = Color(0xCC00E0B8),
+                    color = OverlayColors.detecting,
                     start = Offset(centreView.x, centreView.y - rView * 0.5f),
                     end = Offset(centreView.x, centreView.y + rView * 0.5f),
                     strokeWidth = 1.5f
@@ -407,9 +407,9 @@ fun CropScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = OverlayColors.detecting),
                         enabled = corners != null && !confirming
                     ) {
-                        Text("تایید پریش", style = MaterialTheme.typography.titleMedium, color = Color(0xFF0B0E0D))
+                        Text("تایید پریش", style = MaterialTheme.typography.titleMedium, color = OverlayColors.base)
                         Box(Modifier.size(8.dp))
-                        Icon(Icons.Default.Check, contentDescription = null, tint = Color(0xFF0B0E0D))
+                        Icon(Icons.Default.Check, contentDescription = null, tint = OverlayColors.base)
                     }
                 }
             }

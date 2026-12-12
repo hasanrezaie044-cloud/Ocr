@@ -47,6 +47,8 @@ object FormOcrColors {
  * than the on-paper palette; they are the v3 teal/green lifted two steps.
  */
 object OverlayColors {
+    /** Deep surface behind camera, crop and viewer screens. */
+    val base = Color(0xFF0B0E0D)
     val ready = Color(0xFF4ED08A)
     val detecting = Color(0xFF3FC3A8)
     val caution = Color(0xFFE3BE55)

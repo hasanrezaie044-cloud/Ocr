@@ -570,7 +570,7 @@ fun CameraScreen(
                     center = p,
                     style = Stroke(width = 3f)
                 )
-                drawCircle(color = Color(0x8834C759), radius = 4f, center = p)
+                drawCircle(color = OverlayColors.ready.copy(alpha = 0.53f), radius = 4f, center = p)
             }
 
             // A horizon line that actually reflects the roll, so the correction

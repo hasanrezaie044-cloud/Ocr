@@ -1,5 +1,6 @@
 package ir.atieh.formocr.ui
 
+import ir.atieh.formocr.ui.theme.FormOcrColors
 import ir.atieh.formocr.ui.theme.OverlayColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -100,7 +101,7 @@ fun ScanReviewScreen(
      */
     onCancelScan: (() -> Unit)? = null
 ) {
-    Box(Modifier.fillMaxSize().background(Color(0xFF0B0E0D))) {
+    Box(Modifier.fillMaxSize().background(OverlayColors.base)) {
         when {
             scanning != null -> {
                 Column(
@@ -114,7 +115,7 @@ fun ScanReviewScreen(
                     if (onCancelScan != null) {
                         Spacer(Modifier.height(20.dp))
                         TextButton(onClick = onCancelScan) {
-                            Text("لغو و بازگشت", color = Color(0xFF7CE7D2))
+                            Text("لغو و بازگشت", color = OverlayColors.detecting)
                         }
                     }
                 }
@@ -203,13 +204,13 @@ fun ScanReviewScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 4.dp)
-                                .background(Color(0x33FF5252), RoundedCornerShape(18.dp))
+                                .background(OverlayColors.danger.copy(alpha = 0.20f), RoundedCornerShape(18.dp))
                                 .padding(10.dp)
                         ) {
                             Text(error, color = OverlayColors.danger, style = MaterialTheme.typography.bodySmall)
                             Text(
                                 "می‌توانید گوشه‌ها را تنظیم کنید و دوباره پردازش را بزنید، یا صفحه را دوباره بگیرید.",
-                                color = Color(0x99FFB4B4),
+                                color = OverlayColors.danger,
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
@@ -240,7 +241,7 @@ fun ScanReviewScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 4.dp)
-                                .background(Color(0x33FFB300), RoundedCornerShape(18.dp))
+                                .background(OverlayColors.caution.copy(alpha = 0.20f), RoundedCornerShape(18.dp))
                                 .padding(10.dp)
                         ) {
                             for (w in warnings) {
@@ -274,7 +275,7 @@ fun ScanReviewScreen(
                             ) {
                                 Text(
                                     m.labelFa,
-                                    color = if (selected) Color(0xFF0B0E0D) else Color.White,
+                                    color = if (selected) OverlayColors.base else Color.White,
                                     style = MaterialTheme.typography.labelLarge
                                 )
                             }
@@ -323,26 +324,31 @@ fun ScanReviewScreen(
                             Button(
                                 onClick = onConfirm,
                                 enabled = !confirming,
-                                modifier = Modifier.height(54.dp),
-                                shape = RoundedCornerShape(27.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = OverlayColors.detecting)
+                                modifier = Modifier.height(FormOcrSpacing.rowMinHeight),
+                                shape = RoundedCornerShape(50),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = FormOcrColors.lime,
+                                    contentColor = FormOcrColors.limeInk,
+                                    disabledContainerColor = FormOcrColors.lime.copy(alpha = 0.45f),
+                                    disabledContentColor = FormOcrColors.limeInk.copy(alpha = 0.7f)
+                                )
                             ) {
                                 if (confirming) {
                                     CircularProgressIndicator(
                                         Modifier.size(18.dp),
                                         strokeWidth = 2.dp,
-                                        color = Color(0xFF0B0E0D)
+                                        color = FormOcrColors.limeInk
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Text("در حال خواندن…", color = Color(0xFF0B0E0D))
+                                    Text("در حال خواندن…", color = FormOcrColors.limeInk)
                                 } else {
                                     Text(
                                         "تأیید و پردازش",
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = Color(0xFF0B0E0D)
+                                        color = FormOcrColors.limeInk
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = Color(0xFF0B0E0D))
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = FormOcrColors.limeInk)
                                 }
                             }
                         }
@@ -363,8 +369,8 @@ private fun ToolButton(
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, Color(0x5500E0B8)),
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, OverlayColors.detecting.copy(alpha = 0.34f)),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
         modifier = Modifier.height(48.dp)
     ) {

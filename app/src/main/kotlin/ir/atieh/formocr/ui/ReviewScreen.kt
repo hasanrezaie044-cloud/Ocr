@@ -1,5 +1,6 @@
 package ir.atieh.formocr.ui
 
+import ir.atieh.formocr.ui.theme.FormOcrColors
 import ir.atieh.formocr.ui.theme.OverlayColors
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -378,7 +379,7 @@ private fun DataTable(
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     LegendDot("مطمئن", ReviewColors.confident)
-                    LegendDot("احتمالی", Color(0xFF6B8E00))
+                    LegendDot("احتمالی", ReviewColors.uncertain)
                     LegendDot("نامطمئن", ReviewColors.uncertain)
                     LegendDot("اصلاح", ReviewColors.corrected)
                 }
@@ -477,7 +478,7 @@ private fun CellBox(cell: Cell?, width: androidx.compose.ui.unit.Dp, onClick: ()
         cell.uncertain -> ReviewColors.uncertain to ReviewColors.uncertainBg
         cell.effectiveText.isBlank() -> ReviewColors.blank to ReviewColors.blankBg
         cell.confidence >= Confidence.HIGH.threshold -> ReviewColors.confident to ReviewColors.confidentBg
-        cell.confidence >= Confidence.MEDIUM.threshold -> Color(0xFF3F5F00) to Color(0xFFEDF4D8)
+        cell.confidence >= Confidence.MEDIUM.threshold -> ReviewColors.uncertain to ReviewColors.uncertainBg
         else -> ReviewColors.uncertain to ReviewColors.uncertainBg
     }
     Box(
@@ -604,7 +605,7 @@ private fun ImageCompare(
     val shown = display ?: image
     val shownBitmap = remember(shown) { shown.previewBitmap(1600) }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF0E1514))) {
+    Box(Modifier.fillMaxSize().background(OverlayColors.base)) {
         Canvas(Modifier.fillMaxSize()) {
             // The page fills the pane (contain).  One image, edge to edge of
             // what fits, instead of a postage stamp on a matte.
@@ -634,7 +635,7 @@ private fun ImageCompare(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
-                    .background(Color(0xB30E1514))
+                    .background(OverlayColors.scrim)
             ) {
                 items(VISIBLE_MODES) { m ->
                     val selected = m == mode
@@ -650,8 +651,8 @@ private fun ImageCompare(
                         },
                         shape = RoundedCornerShape(50),
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Color(0xFF00B39A),
-                            selectedLabelColor = Color(0xFF00382F),
+                            selectedContainerColor = OverlayColors.detecting,
+                            selectedLabelColor = FormOcrColors.limeInk,
                             containerColor = Color(0x2EFFFFFF),
                             labelColor = Color(0xFFE9F4F0)
                         )
@@ -674,7 +675,7 @@ private fun ImageCompare(
                 color = Color(0xA6FFFFFF),
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier
-                    .background(Color(0xB30E1514))
+                    .background(OverlayColors.scrim)
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 6.dp)
             )
@@ -684,7 +685,7 @@ private fun ImageCompare(
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.background(Color(0xB30E1514))
+                    modifier = Modifier.background(OverlayColors.scrim)
                 ) {
                     items(flagged) { c ->
                         AssistChip(
