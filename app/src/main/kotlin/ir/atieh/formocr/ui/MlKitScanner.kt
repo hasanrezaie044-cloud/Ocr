@@ -92,8 +92,12 @@ fun rememberMlKitScanner(
                 messageCb.value("نتیجهٔ اسکنر خوانده نشد: ${t.message ?: t.javaClass.simpleName}")
                 return@rememberLauncherForActivityResult
             }
-        val pages = parsed.pages.mapNotNull { it.imageUri }
-        val pdf = parsed.pdf?.uri
+        // Both accessors are declared nullable in the shipped artifact (a result
+        // with neither pages nor PDF is representable), and the compiler refuses
+        // to pretend otherwise: read them defensively and let the empty-page
+        // branch below say what happened.
+        val pages = parsed?.pages.orEmpty().mapNotNull { it?.imageUri }
+        val pdf = parsed?.pdf?.uri
         AppLog.add("اسکنر ML Kit: ${pages.size} صفحه برگشت${if (pdf != null) " + PDF" else ""}")
         if (pages.isEmpty()) {
             messageCb.value("اسکنر هیچ صفحه‌ای برنگرداند.")
