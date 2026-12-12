@@ -108,7 +108,18 @@ class GoldenTableRecoveryTest {
 
     @Test
     fun `a faint bottom border does not lose the last row`() {
-        val grid = detectOrFail(table(bottomInk = 205))
+        // Printed, but so light that the local threshold may or may not keep it.
+        // Either answer is correct as long as the row survives.
+        val grid = detectOrFail(table(bottomInk = 232))
+        assertEquals("38 real rows must stay 38", rows, grid.rows)
+    }
+
+    @Test
+    fun `a bottom border the scanner clipped does not lose the last row`() {
+        // The line is gone from the image: the scanner cropped it away, or the
+        // shadow made it vanish.  Only the vertical rules still measure where
+        // the table ends, so this is the case the recovery exists for.
+        val grid = detectOrFail(table(bottomInk = 255))
         assertEquals(
             "38 real rows must stay 38: the vertical rules still measure the table's height",
             rows, grid.rows

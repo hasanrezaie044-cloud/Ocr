@@ -125,44 +125,58 @@ class FormGridDetector(
     }
 
     /**
-     * The rows in which the table's vertical rules are inked: `[first, last]`.
+     * The table's vertical extent, measured from the vertical rules themselves:
+     * `[firstRow, lastRow]` as the *median* of each rule's own ink span.
      *
-     * Every rule contributes one vote per row; a row counts when at least 60 %
-     * of the rules have ink within ±2 px of their x.  Requiring a majority keeps
-     * a single long stroke — a signature, a stamped box, the page edge caught by
-     * `findRuleColumns` — from stretching the measured table.
+     * The median, not the outermost row, is what makes this safe on a real
+     * scan.  A photographed page is never perfectly level: the rules are ruled
+     * with a residual tilt, so the leftmost rule ends a pitch below the
+     * midline and the rightmost a pitch above it.  Taking "the last row on
+     * which most rules are inked" would therefore report a table bottom up to a
+     * pitch too low on every tilted capture and invent a row -- measured on the
+     * repository's reference scans, that is exactly what a majority vote did
+     * (39 rows instead of 38, and the extra row pushed the column template off
+     * by 3 % so eleven columns came out as fifteen).  The median of per-rule
+     * spans is the tilted line's value at the page's centre, which is where
+     * [Grid.tableBottom] is defined too.
      *
-     * @return null when no row has that support, i.e. the rules are not ruled
-     *         lines at all.
+     * A rule crossed by the pen may end early; the median ignores that as well.
+     *
+     * @return null when fewer than two rules carry any ink.
      */
     private fun verticalRuleExtent(ink: Gray, rules: List<Int>): IntArray? {
-        if (rules.size < 2) return null
-        val need = max(2, (rules.size * 3 + 4) / 5)
-        var first = -1
-        var last = -1
-        for (y in 0 until ink.h) {
-            var hit = 0
-            for (x in rules) {
-                var inked = false
-                val from = max(0, x - 2)
-                val to = min(ink.w - 1, x + 2)
+        val starts = ArrayList<Int>(rules.size)
+        val ends = ArrayList<Int>(rules.size)
+        for (x in rules) {
+            val from = max(0, x - 2)
+            val to = min(ink.w - 1, x + 2)
+            var first = -1
+            var last = -1
+            var inked = 0
+            for (y in 0 until ink.h) {
+                var hit = false
                 for (xx in from..to) {
                     if (ink.data[y * ink.w + xx].toInt() != 0) {
-                        inked = true
+                        hit = true
                         break
                     }
                 }
-                if (inked) {
-                    hit++
-                    if (hit >= need) break
+                if (hit) {
+                    if (first < 0) first = y
+                    last = y
+                inked++
                 }
             }
-            if (hit >= need) {
-                if (first < 0) first = y
-                last = y
+            // A rule that is only a few pixels long is text or noise, not a rule.
+            if (first >= 0 && inked >= 8) {
+                starts += first
+                ends += last
             }
         }
-        return if (first < 0) null else intArrayOf(first, last)
+        if (starts.size < 2) return null
+        starts.sort()
+        ends.sort()
+        return intArrayOf(starts[starts.size / 2], ends[ends.size / 2])
     }
 
     private data class HLine(val yAtMid: Double, val slope: Double, val support: Double)
@@ -334,18 +348,18 @@ class FormGridDetector(
         val extent = verticalRuleExtent(ink, vRules)
         if (extent != null && pitch > 1.0) {
             val bottom = extent[1]
-            // A recovery is a *small* continuation: more than three pitches
+            // A recovery is a *small* continuation: more than 1.6 pitches
             // below the last rule is not a clipped border but a page edge or a
             // text column mistaken for a rule, and adding a boundary there
             // would invent rows -- the opposite of the bug being fixed.
-            if (bottom > yBottom + 0.5 * pitch && bottom <= yBottom + 3 * pitch &&
+            if (bottom > yBottom + 0.5 * pitch && bottom <= yBottom + 1.6 * pitch &&
                 bottom <= gray.h - 2
             ) {
                 mergedTops = mergedTops + bottom
                 recoveredBottom = true
             }
             val top = extent[0]
-            if (top < yTop - 0.5 * pitch && top >= yTop - 3 * pitch && top >= 1) {
+            if (top < yTop - 0.5 * pitch && top >= yTop - 1.6 * pitch && top >= 1) {
                 mergedTops = listOf(top) + mergedTops
                 recoveredTop = true
             }

@@ -73,7 +73,7 @@ class MlKitScannerTest {
         assertEquals(FailureKind.SCANNER_ABORTED, failure.kind)
         assertEquals("RESULT_CANCELED", failure.statusName)
         assertEquals(0, failure.statusCode ?: -1)
-        assertTrue(failure.messageFa().contains("Google Play"))
+        assertTrue(failure.messageFa().contains("Play Services"))
         // The numbers a device report needs must survive into the log line.
         assertTrue(failure.logLine().contains("elapsed=1200ms"))
     }

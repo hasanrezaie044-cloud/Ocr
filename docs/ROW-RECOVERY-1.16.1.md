@@ -35,14 +35,21 @@ height, was never consulted.
 
 ## The fix
 
-After the vertical rules are found, `verticalRuleExtent()` measures the rows on
-which **at least 60 % of those rules carry ink** (a majority vote, so one
-signature, stamp box or page edge cannot stretch the table). If that extent
-continues at least half a row pitch past the last measured horizontal rule, the
-missing boundary is added **at the measured extent**, and the row count, pitch
-and table bounds are recomputed. Recovery is capped at three pitches: a longer
-continuation is not a clipped border, it is an artefact, and adding a boundary
-there would invent rows — the opposite of the bug.
+After the vertical rules are found, `verticalRuleExtent()` measures each rule's
+own ink span and takes the **median** of the starts and of the ends. If that
+extent continues at least half a row pitch past the last measured horizontal
+rule, the missing boundary is added **at the measured extent**, and the row
+count, pitch and table bounds are recomputed. Recovery is capped at 1.6 pitches:
+a longer continuation is not a clipped border, it is an artefact, and adding a
+boundary there would invent rows — the opposite of the bug.
+
+The median is not decoration. The first version of this fix used a majority vote
+("a row counts when 60 % of the rules are inked there"), which on a *tilted*
+capture reports the table bottom up to a pitch too low — the reference scans in
+`RealCaptureBenchmarkTest` immediately came out with 39 rows and, because the
+recovered pitch feeds the column template's scale, eleven columns became fifteen.
+The median is the tilted line's value at the page centre, which is exactly where
+`Grid.tableBottom` is defined, and the reference scans are unchanged by it.
 
 The recovery is recorded on the grid (`Grid.recoveredTop` / `Grid.recoveredBottom`)
 and logged with the measured numbers, so a recovered row can never be mistaken
@@ -64,7 +71,8 @@ a ruled table with **38** rows at a 34 px pitch and six column rules, and assert
 | test | assertion |
 | --- | --- |
 | fully printed table | 38 rows, `recoveredBottom == false`, `tableBottom` on the drawn border |
-| faint bottom border (ink 205 vs paper 255) | 38 rows, recovery recorded, recovered boundary within half a pitch of the truth |
+| faint bottom border (ink 232 vs paper 255) | 38 rows, whichever way the threshold votes |
+| clipped bottom border (not in the image at all) | 38 rows, recovery recorded, recovered boundary within half a pitch of the truth |
 | broken bottom border (90 px gap) | 38 rows |
 | stray stroke 3 pitches past the table | 38 rows — no invented row |
 | neighbour separation | `rowTops` = 39, every gap in `[pitch/2, 1.5·pitch]`, 6 ordered column bounds |
