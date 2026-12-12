@@ -418,14 +418,18 @@ private fun ActionGrid(
     canExport: Boolean
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // The first button is the flow the user actually asked for: scan a form,
+        // have the table proposed for you, then tap cells and write the correct
+        // text.  The free-region editor still exists for a crop that has no
+        // table in it, but it is no longer the way in.
         Button(
-            onClick = onNewSample,
+            onClick = onLayoutEditor,
             modifier = Modifier.fillMaxWidth().height(50.dp),
             shape = RoundedCornerShape(18.dp)
         ) {
-            Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+            Icon(Icons.Default.Edit, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text("نمونهٔ تازه از تصویر")
+            Text("۱ برگه را اسکن کن، خانه‌ها را برچسب بزن")
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(
@@ -449,13 +453,13 @@ private fun ActionGrid(
             }
         }
         OutlinedButton(
-            onClick = onLayoutEditor,
+            onClick = onNewSample,
             modifier = Modifier.fillMaxWidth().height(46.dp),
             shape = RoundedCornerShape(18.dp)
         ) {
-            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("ساختار جدول: برچسب‌گذاری یک برگه", fontSize = 13.sp)
+            Text("۳ ناحیهٔ آزاد از تصویر (بدون جدول‌بندی)", fontSize = 13.sp)
         }
         OutlinedButton(
             onClick = onModels,

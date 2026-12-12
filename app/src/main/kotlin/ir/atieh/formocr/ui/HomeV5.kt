@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Image
@@ -99,6 +100,10 @@ fun HomeV5(
     onCamera: () -> Unit,
     onGallery: () -> Unit,
     onPdf: () -> Unit,
+    /** Opens the Google ML Kit Document Scanner (capture only). */
+    onScanner: () -> Unit = {},
+    /** False when Google Play Services — and so the scanner — is not on this phone. */
+    scannerAvailable: Boolean = true,
     onScans: () -> Unit,
     onTraining: () -> Unit,
     onSettings: () -> Unit,
@@ -132,6 +137,8 @@ fun HomeV5(
                     onCamera = onCamera,
                     onGallery = onGallery,
                     onPdf = onPdf,
+                    onScanner = onScanner,
+                    scannerAvailable = scannerAvailable,
                     onToggleAutoProcess = onToggleAutoProcess
                 )
             }
@@ -270,6 +277,8 @@ private fun HeroCard(
     onCamera: () -> Unit,
     onGallery: () -> Unit,
     onPdf: () -> Unit,
+    onScanner: () -> Unit,
+    scannerAvailable: Boolean,
     onToggleAutoProcess: () -> Unit
 ) {
     val shape = RoundedCornerShape(FormOcrRadius.hero)
@@ -307,45 +316,73 @@ private fun HeroCard(
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "دوربین، گالری یا PDF — مستقیم، بدون صفحهٔ واسط",
+                "تشخیص لبه، برش و بهبود تصویر با اسکنر گوگل — خواندن متن روی همین گوشی",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color(0xFFB6DCCF)
             )
             Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassAction("گالری", Icons.Default.Image, onGallery, Modifier.weight(1f))
-                GlassAction("PDF", Icons.Default.PictureAsPdf, onPdf, Modifier.weight(1f))
+            if (scannerAvailable) {
+                // The scanner is the primary capture path: it does the geometry
+                // (edge detection, crop, perspective, enhancement) far better
+                // than a bare camera frame, and the OCR pipeline then starts from
+                // a straight, evenly lit page.  It performs no recognition.
+                PrimaryPill(
+                    text = "اسکن سند — اسکنر گوگل",
+                    onClick = onScanner,
+                    icon = Icons.Default.DocumentScanner,
+                    height = 54.dp
+                )
+                Spacer(Modifier.height(10.dp))
             }
-            Spacer(Modifier.height(10.dp))
-            PrimaryPill(
-                text = "دوربین — همین حالا",
-                onClick = onCamera,
-                icon = Icons.Default.CameraAlt,
-                height = 54.dp
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassActionColumn("دوربین", Icons.Default.CameraAlt, onCamera, Modifier.weight(1f))
+                GlassActionColumn("گالری", Icons.Default.Image, onGallery, Modifier.weight(1f))
+                GlassActionColumn("PDF", Icons.Default.PictureAsPdf, onPdf, Modifier.weight(1f))
+            }
+            if (!scannerAvailable) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "اسکنر گوگل روی این گوشی در دسترس نیست (سرویس‌های Google Play). " +
+                        "دوربین خود برنامه همان کار را انجام می‌دهد.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFB6DCCF)
+                )
+            }
         }
     }
 }
 
+/**
+ * Icon above label, not beside it: three glass actions in one 360 dp row leaves
+ * about 100 dp each, and «دوربین» next to a 20 dp icon does not fit that — it
+ * ellipsised to «دور…» in the 1.13 screenshot.  Stacked, the label has the whole
+ * tile width and stays whole.
+ */
 @Composable
-private fun GlassAction(label: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun GlassActionColumn(label: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier
-            .height(56.dp)
+            .height(64.dp)
             .clip(RoundedCornerShape(20.dp))
             .clickable(onClickLabel = label, onClick = onClick),
         shape = RoundedCornerShape(20.dp),
         color = Color(0x2BFFFFFF),
         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x33FFFFFF))
     ) {
-        Row(
-            Modifier.fillMaxSize().padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 8.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(icon, contentDescription = null, tint = Color(0xFFEAF6F2), modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(label, style = MaterialTheme.typography.titleSmall, color = Color(0xFFEAF6F2), maxLines = 1)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFFEAF6F2),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

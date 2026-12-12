@@ -537,109 +537,172 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // button from looking like a frozen app.
         if (!scanBusy.compareAndSet(false, true)) {
             ir.atieh.formocr.pipeline.AppLog.add("پردازش: یک پردازش در جریان است؛ درخواست تکراری نادیده گرفته شد")
+            // The caller always gets an answer: a chained multi-page import that
+            // silently stopped waiting would look like a frozen screen.
+            onDone(null)
             return
         }
         viewModelScope.launch {
-            _progress.value = Progress(stage = "آماده‌سازی موتور OCR")
-            ir.atieh.formocr.pipeline.AppLog.add("شروع پردازش ($sourceLabel), فریم=${gray.w}x${gray.h}")
+            var id: Long? = null
             try {
-                // A geometry the user confirmed in the Table Structure screen
-                // for this document is looked up by page fingerprint and handed
-                // to the engine verbatim.  Without this the two workflows each
-                // detected their own lattice -- the reported 40x13 preview against
-                // a 38x11 OCR -- and a value from row 1 was highlighted on row 2.
-                val confirmed = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val sig = ir.atieh.formocr.pipeline.TableGeometry.signature(gray)
-                        TableGeometryStore.findConfirmed(appCtx.filesDir, sig)?.let { st ->
-                            ir.atieh.formocr.pipeline.AppLog.add(
-                                "هندسهٔ تأییدشده برای این برگه پیدا شد: " + st.geometry.summaryFa()
-                            )
-                            st.geometry
-                        }
-                    }.getOrNull()
-                }
-                val outcome = withContext(Dispatchers.Default) {
-                    appCtx.engine().process(
-                        gray,
-                        alreadyRectified = alreadyRectified,
-                        confirmed = confirmed
-                    )
-                }
-                if (outcome == null) {
-                    // Before telling the user what to do about their photo,
-                    // check that the *engines* work at all.  "Grid not found" and
-                    // "Tesseract never loaded" look identical from the outside
-                    // (empty document) but only one of them is the user's fault,
-                    // and asking someone to re-shoot a perfectly good form
-                    // because a library is missing is the worst possible answer.
-                    val engineOk = withContext(Dispatchers.Default) {
-                        runCatching {
-                            ir.atieh.formocr.pipeline.SelfTest.run(appCtx.engine())
-                        }.getOrElse { t ->
-                            ir.atieh.formocr.pipeline.AppLog.add("آزمون خودکار موتور ناموفق", t)
-                            ir.atieh.formocr.pipeline.CrashLog.record("آزمون خودکار موتور ناموفق", t)
-                            emptyList()
-                        }
-                    }
-                    val broken = engineOk.filter { !it.ok }
-                    val engineBlock = if (broken.isEmpty()) "" else
-                        "\n\n⚠ موتور OCR روی این گوشی کار نمی‌کند:\n" +
-                            broken.joinToString("\n") { "• ${it.name}: ${it.detail}" }
-                    engineOk.forEach {
-                        ir.atieh.formocr.pipeline.AppLog.add(
-                            "آزمون موتور: ${it.name}=${if (it.ok) "سالم" else "خراب"} (${it.detail})"
-                        )
-                    }
-                    _progress.value = Progress(
-                        stage = "تشخیص جدول", finished = true,
-                        error = ("جدول فرم در تصویر پیدا نشد.\n" +
-                            "• صفحه را صاف و موازی دوربین بگیرید (کجی بیش از ۲ درجه جدول را خراب می‌کند)\n" +
-                            "• کل جدول، با حاشیه، داخل کادر باشد\n" +
-                            "• نور یکنواخت باشد و سایه روی جدول نیفتد" + engineBlock)
-                    )
-                    onDone(null)
-                    return@launch
-                }
-                _progress.value = Progress(stage = "ذخیرهٔ نتیجه", finished = false)
-
-                val doc = outcome.document
-                // Store the rectified page as the record photograph: the cell
-                // rectangles in the database are in this frame, so the review
-                // overlay and the PDF embed line up with what the detector saw.
-                val imageFile = withContext(Dispatchers.IO) {
-                    ImageLoader.saveJpeg(appCtx, outcome.page, "page_${System.currentTimeMillis()}.jpg")
-                }
-                val cells = doc.toCells()
-                val uncertain = cells.count { it.uncertain }
-                val record = Record(
-                    capturedAt = System.currentTimeMillis(),
-                    monthKey = doc.monthKeyOrNull(),
-                    pageLabel = sourceLabel,
-                    account = doc.header.account,
-                    rowCount = doc.rows.size,
-                    imagePath = imageFile.name,
-                    gridConfidence = doc.meta.gridConfidence,
-                    engineNotes = buildNotes(doc, outcome.diagnostics, uncertain),
-                    modelTag = "${doc.meta.digitModel} / ${doc.meta.textModel}"
-                )
-                val id = withContext(Dispatchers.IO) { dao.save(record, cells) }
-                _progress.value = _progress.value?.copy(finished = true)
-                onDone(id)
-            } catch (t: Throwable) {
-                // Any failure lands here instead of killing the process, and the
-                // full stack lands in crash-log.txt so the report names the frame.
-                ir.atieh.formocr.pipeline.CrashLog.record("پردازش ناموفق ($sourceLabel)", t)
-                _progress.value = Progress(
-                    stage = "خطا", finished = true,
-                    error = "${t.javaClass.simpleName}: ${t.message ?: t.javaClass.simpleName}\n" +
-                        "(پشتهٔ کامل در گزارش تشخیص ثبت شد)"
-                )
-                onDone(null)
+                id = recognizeAndStore(gray, sourceLabel, alreadyRectified)
             } finally {
+                // The gate is released *before* the callback runs, so a caller
+                // that chains another page from inside `onDone` (the ML Kit
+                // multi-page import does exactly that) is not refused as a
+                // "duplicate request".
                 scanBusy.set(false)
             }
+            onDone(id)
         }
+    }
+
+    /**
+     * The body of [process], without the gate or the callback.
+     *
+     * Split out so that a multi-page scanner result can be recognised page by
+     * page under one gate instead of racing the single-flight check.
+     */
+    private suspend fun recognizeAndStore(
+        gray: Gray,
+        sourceLabel: String,
+        alreadyRectified: Boolean
+    ): Long? {
+        _progress.value = Progress(stage = "آماده‌سازی موتور OCR")
+        ir.atieh.formocr.pipeline.AppLog.add("شروع پردازش ($sourceLabel), فریم=${gray.w}x${gray.h}")
+        try {
+            // A geometry the user confirmed in the Table Structure screen
+            // for this document is looked up by page fingerprint and handed
+            // to the engine verbatim.  Without this the two workflows each
+            // detected their own lattice -- the reported 40x13 preview against
+            // a 38x11 OCR -- and a value from row 1 was highlighted on row 2.
+            val confirmed = withContext(Dispatchers.IO) {
+                runCatching {
+                    val sig = ir.atieh.formocr.pipeline.TableGeometry.signature(gray)
+                    TableGeometryStore.findConfirmed(appCtx.filesDir, sig)?.let { st ->
+                        ir.atieh.formocr.pipeline.AppLog.add(
+                            "هندسهٔ تأییدشده برای این برگه پیدا شد: " + st.geometry.summaryFa()
+                        )
+                        st.geometry
+                    }
+                }.getOrNull()
+            }
+            val outcome = withContext(Dispatchers.Default) {
+                appCtx.engine().process(
+                    gray,
+                    alreadyRectified = alreadyRectified,
+                    confirmed = confirmed
+                )
+            }
+            if (outcome == null) {
+                // Before telling the user what to do about their photo,
+                // check that the *engines* work at all.  "Grid not found" and
+                // "Tesseract never loaded" look identical from the outside
+                // (empty document) but only one of them is the user's fault,
+                // and asking someone to re-shoot a perfectly good form
+                // because a library is missing is the worst possible answer.
+                val engineOk = withContext(Dispatchers.Default) {
+                    runCatching {
+                        ir.atieh.formocr.pipeline.SelfTest.run(appCtx.engine())
+                    }.getOrElse { t ->
+                        ir.atieh.formocr.pipeline.AppLog.add("آزمون خودکار موتور ناموفق", t)
+                        ir.atieh.formocr.pipeline.CrashLog.record("آزمون خودکار موتور ناموفق", t)
+                        emptyList()
+                    }
+                }
+                val broken = engineOk.filter { !it.ok }
+                val engineBlock = if (broken.isEmpty()) "" else
+                    "\n\n⚠ موتور OCR روی این گوشی کار نمی‌کند:\n" +
+                        broken.joinToString("\n") { "• ${it.name}: ${it.detail}" }
+                engineOk.forEach {
+                    ir.atieh.formocr.pipeline.AppLog.add(
+                        "آزمون موتور: ${it.name}=${if (it.ok) "سالم" else "خراب"} (${it.detail})"
+                    )
+                }
+                _progress.value = Progress(
+                    stage = "تشخیص جدول", finished = true,
+                    error = ("جدول فرم در تصویر پیدا نشد.\n" +
+                        "• صفحه را صاف و موازی دوربین بگیرید (کجی بیش از ۲ درجه جدول را خراب می‌کند)\n" +
+                        "• کل جدول، با حاشیه، داخل کادر باشد\n" +
+                        "• نور یکنواخت باشد و سایه روی جدول نیفتد" + engineBlock)
+                )
+                return null
+            }
+            _progress.value = Progress(stage = "ذخیرهٔ نتیجه", finished = false)
+
+            val doc = outcome.document
+            // Store the rectified page as the record photograph: the cell
+            // rectangles in the database are in this frame, so the review
+            // overlay and the PDF embed line up with what the detector saw.
+            val imageFile = withContext(Dispatchers.IO) {
+                ImageLoader.saveJpeg(appCtx, outcome.page, "page_${System.currentTimeMillis()}.jpg")
+            }
+            val cells = doc.toCells()
+            val uncertain = cells.count { it.uncertain }
+            val record = Record(
+                capturedAt = System.currentTimeMillis(),
+                monthKey = doc.monthKeyOrNull(),
+                pageLabel = sourceLabel,
+                account = doc.header.account,
+                rowCount = doc.rows.size,
+                imagePath = imageFile.name,
+                gridConfidence = doc.meta.gridConfidence,
+                engineNotes = buildNotes(doc, outcome.diagnostics, uncertain),
+                modelTag = "${doc.meta.digitModel} / ${doc.meta.textModel}"
+            )
+            val id = withContext(Dispatchers.IO) { dao.save(record, cells) }
+            _progress.value = _progress.value?.copy(finished = true)
+            return id
+        } catch (t: Throwable) {
+            // Any failure lands here instead of killing the process, and the
+            // full stack lands in crash-log.txt so the report names the frame.
+            ir.atieh.formocr.pipeline.CrashLog.record("پردازش ناموفق ($sourceLabel)", t)
+            _progress.value = Progress(
+                stage = "خطا", finished = true,
+                error = "${t.javaClass.simpleName}: ${t.message ?: t.javaClass.simpleName}\n" +
+                    "(پشتهٔ کامل در گزارش تشخیص ثبت شد)"
+            )
+            return null
+        }
+    }
+
+    /**
+     * A multi-page result from the ML Kit Document Scanner.
+     *
+     * The scanner has already found every sheet, cut it out, straightened the
+     * perspective and applied its own enhancement, so the pages go in with
+     * `alreadyRectified = true`: the app does not try to detect a sheet again
+     * (there is no desk in the picture any more) and goes straight to measuring
+     * the table inside the page.  Recognition is untouched — the same engine
+     * stack, the same confidence, the same review screen as a photo.
+     *
+     * Pages are recognised one at a time and the caller's `Gray` images can be
+     * dropped between steps, so a ten-page scan never holds ten pages in the
+     * heap.  A page that fails does not stop the rest; the summary says how many
+     * were stored.
+     */
+    fun processScannerPages(pages: List<Gray>, label: String, onDone: (List<Long>) -> Unit) {
+        val ids = mutableListOf<Long>()
+        var failures = 0
+        fun step(i: Int) {
+            if (i >= pages.size) {
+                ir.atieh.formocr.pipeline.AppLog.add(
+                    "اسکنر ML Kit: " + (if (failures == 0) {
+                        "هر ${pages.size} صفحه ذخیره شد"
+                    } else {
+                        "${ids.size} از ${pages.size} صفحه ذخیره شد؛ $failures صفحه خوانده نشد"
+                    })
+                )
+                onDone(ids.toList())
+                return
+            }
+            _progress.value = Progress(stage = "صفحهٔ ${i + 1} از ${pages.size} — خواندن جدول")
+            process(pages[i], "$label ${i + 1}/${pages.size}", alreadyRectified = true) { id ->
+                if (id != null) ids += id else failures += 1
+                step(i + 1)
+            }
+        }
+        step(0)
     }
 
     private fun buildNotes(

@@ -3,7 +3,9 @@ package ir.atieh.formocr.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -94,6 +96,81 @@ fun FormOcrNavHost(
         }
     }
 
+    /**
+     * Google ML Kit Document Scanner — the capture stage for «اسکن تازه».
+     *
+     * The scanner hands back enhanced, already-rectified JPEG pages (plus a PDF
+     * copy of the same document).  Each page is decoded here at the pipeline's
+     * working width, immediately recognised, and the decoded pixels are dropped
+     * before the next page is read, so the peak is one page at a time.
+     *
+     * Nothing leaves the phone: the scanner runs inside Google Play Services on
+     * the device, the result is a local file, and the app itself has no network
+     * permission (the library's merged INTERNET node is removed in the manifest).
+     */
+    val scanner = rememberMlKitScanner(
+        onMessage = { message -> vm.reportError(message) },
+        onPages = { pages, pdf ->
+            scope.launch {
+                if (pdf != null) {
+                    // The scanner's own PDF of the very same pages is kept next to
+                    // the images: it is what the user gets if a page fails to read.
+                    val kept = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val dir = java.io.File(context.filesDir, "scanner").apply { mkdirs() }
+                            val out = java.io.File(dir, "scan_${System.currentTimeMillis()}.pdf")
+                            context.contentResolver.openInputStream(pdf)?.use { input ->
+                                out.outputStream().use { input.copyTo(it, 64 * 1024) }
+                            } ?: error("cannot open scanner PDF")
+                            out
+                        }.getOrElse { t ->
+                            ir.atieh.formocr.pipeline.AppLog.add("اسکنر ML Kit: PDF ذخیره نشد", t)
+                            null
+                        }
+                    }
+                    if (kept != null) {
+                        ir.atieh.formocr.pipeline.AppLog.add(
+                            "اسکنر ML Kit: PDF در ${kept.absolutePath} نگه داشته شد (${kept.length()} بایت)"
+                        )
+                    }
+                }
+                // Decode page by page; only the current page's pixels are alive
+                // when its recognition starts.
+                val images = mutableListOf<ir.atieh.formocr.pipeline.Gray>()
+                var unreadable = 0
+                for (uri in pages) {
+                    val loaded = withContext(Dispatchers.IO) {
+                        ir.atieh.formocr.pipeline.ImageLoader.fromUriDetailed(context, uri)
+                    }
+                    loaded.onSuccess { images += it.gray }.onFailure { t ->
+                        unreadable += 1
+                        ir.atieh.formocr.pipeline.AppLog.add("اسکنر ML Kit: صفحه خوانده نشد ($uri)", t)
+                    }
+                }
+                if (images.isEmpty()) {
+                    vm.reportError(
+                        "صفحه‌های اسکنر باز نشدند" +
+                            (if (unreadable > 0) " ($unreadable صفحه)" else "") +
+                            "؛ دوباره اسکن کنید یا از گالری استفاده کنید."
+                    )
+                    return@launch
+                }
+                vm.processScannerPages(images, "اسکن") { ids ->
+                    val first = ids.firstOrNull()
+                    if (first == null) {
+                        vm.reportError(
+                            "صفحه‌های اسکنر گرفته شد، ولی جدول فرم در آن‌ها پیدا نشد. " +
+                                "صفحه را صاف، با نور یکنواخت و با کل جدول داخل کادر اسکن کنید."
+                        )
+                    } else {
+                        vm.open(first)
+                        nav.navigate(Routes.review(first)) { popUpTo(Routes.HOME) }
+                    }
+                }
+            }
+        }
+    )
+
     // One set of system pickers for the whole host.  Home and the camera both
     // open them directly: there is no «ورود تصویر» page in between any more.
     val importer = rememberFormImport(
@@ -128,6 +205,10 @@ fun FormOcrNavHost(
                     nav.navigate(Routes.review(id))
                 },
                 onCamera = { nav.navigate(Routes.CAMERA) },
+                // The Play Services check touches the package manager, so it is
+                // done once per visit to the home screen, not per recomposition.
+                onScanner = { scanner.scan(10) },
+                scannerAvailable = remember { scanner.isAvailable() },
                 onGallery = { importer.pickImage() },
                 onPdf = { importer.pickDocument() },
                 onScans = { nav.navigate(Routes.SCANS) },

@@ -244,7 +244,9 @@ fun LayoutEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                         detectTapGestures { off ->
                             val w = size.width.toFloat().coerceAtLeast(1f)
                             val h = size.height.toFloat().coerceAtLeast(1f)
-                            val cell = a.cellAt(off.x / w, off.y / h)
+                            val fx = off.x / w
+                            val fy = off.y / h
+                            val cell = a.cellAt(fx, fy)
                             if (labelMode) {
                                 // Tap a cell → transcribe it. The rectangle is
                                 // built from the *annotation's* own row/column
@@ -257,13 +259,31 @@ fun LayoutEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                                     val t = (a.rows[cell.row0] * pg.h).toInt()
                                     val b = (a.rows[cell.row1] * pg.h).toInt()
                                     if (r - l >= 6 && b - t >= 6) {
+                                        // The coordinates reported to the user are
+                                        // the ones *tapped*, and the crop is the
+                                        // cell those coordinates fall in.  They are
+                                        // the same thing for a single cell; for a
+                                        // merged one the message also names the
+                                        // span, so «خانهٔ r3» can never describe a
+                                        // crop of rows 2-3 without saying so.
+                                        val rr = a.rowIndexAt(fy) ?: cell.row0
+                                        val cc = a.colIndexAt(fx) ?: cell.col0
                                         selected = cell
                                         frame++
                                         vm.labelCell(
                                             page = pg,
                                             rect = intArrayOf(l, t, r, b),
-                                            row = cell.row0,
-                                            column = cell.col0,
+                                            row = rr,
+                                            column = cc,
+                                            spanNote = if (cell.row0 != rr || cell.col0 != cc ||
+                                                cell.row1 - cell.row0 > 1 || cell.col1 - cell.col0 > 1
+                                            ) {
+                                                "خانهٔ ادغام‌شده: ردیف‌های " +
+                                                    "${TrainingViewModel.fa(cell.row0 + 1)}–" +
+                                                    "${TrainingViewModel.fa(cell.row1)}، ستون‌های " +
+                                                    "${TrainingViewModel.fa(cell.col0 + 1)}–" +
+                                                    TrainingViewModel.fa(cell.col1)
+                                            } else null,
                                             groupHint = "layout-" + seededFrom,
                                             guess = ir.atieh.formocr.pipeline.training.SampleCategory.TABLE
                                         )

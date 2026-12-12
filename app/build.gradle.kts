@@ -13,8 +13,8 @@ android {
         applicationId = "ir.atieh.formocr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.13.1"
+        versionCode = 21
+        versionName = "1.14.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -166,6 +166,20 @@ dependencies {
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
+
+    // Document scanning (Google ML Kit Document Scanner).
+    //
+    // This is the *camera* stage only: edge detection, cropping, perspective
+    // correction and the scanner's own enhancement, returned as JPEG (and PDF)
+    // pages.  Recognition stays with the app's own engines — PaddleOCR for
+    // Persian text, the CRNN for digits, Tesseract as the fallback — because the
+    // whole point of this app is that the forms never leave the phone and the
+    // reading is measurable.  ML Kit text recognition is deliberately NOT used.
+    //
+    // The scanner UI lives in Google Play Services, so it can be missing on a
+    // device without up-to-date GMS; the launcher checks and says so instead of
+    // crashing.  See ui/MlKitScanner.kt.
+    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
 
     // Document file access + export
     implementation("androidx.documentfile:documentfile:1.0.1")

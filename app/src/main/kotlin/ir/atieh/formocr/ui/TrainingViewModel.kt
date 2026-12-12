@@ -363,7 +363,8 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
         row: Int,
         column: Int,
         groupHint: String?,
-        guess: SampleCategory
+        guess: SampleCategory,
+        spanNote: String? = null
     ) {
         _editorImage.value = page
         _editorRect.value = intArrayOf(
@@ -379,10 +380,13 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
             editorGroup = groupHint ?: ("layout-" + System.currentTimeMillis())
         }
         _message.value = "خانهٔ ردیف ${PersianText.toPersianDigits((row + 1).toString())}، " +
-            "ستون ${PersianText.toPersianDigits((column + 1).toString())} — متن صحیح را بنویسید."
+            "ستون ${PersianText.toPersianDigits((column + 1).toString())}" +
+            (spanNote?.let { " — $it" } ?: "") + " — متن صحیح را بنویسید."
         AppLog.add(
             "آزمایشگاه: خانهٔ r${row + 1}c${column + 1} برای برچسب‌گذاری باز شد " +
-                "(برش ${rect[2] - rect[0]}×${rect[3] - rect[1]})"
+                "(برش ${rect[2] - rect[0]}×${rect[3] - rect[1]}، " +
+                "کادر x=${rect[0]}..${rect[2]} y=${rect[1]}..${rect[3]} از ${page.w}×${page.h}" +
+                (spanNote?.let { "؛ $it" } ?: "") + ")"
         )
     }
 

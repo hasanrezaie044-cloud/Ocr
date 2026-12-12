@@ -7,6 +7,15 @@
          private forms even by accident. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+
+    <!-- The ML Kit Document Scanner library declares network permissions for its
+         module download.  The app itself must stay unable to reach the network
+         (that is the promise on the first screen and an assertion in CI), and the
+         scanner UI runs inside Google Play Services, which has its own network
+         access.  Removing the merged nodes keeps the APK offline while the
+         scanner still works. -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
