@@ -1,6 +1,7 @@
 package ir.atieh.formocr.ui
 
 import ir.atieh.formocr.ui.theme.FormOcrColors
+import ir.atieh.formocr.ui.theme.FormOcrSpacing
 import ir.atieh.formocr.ui.theme.OverlayColors
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background

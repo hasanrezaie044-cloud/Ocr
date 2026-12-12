@@ -1,5 +1,6 @@
 package ir.atieh.formocr.ui
 
+import androidx.compose.material.icons.filled.PictureAsPdf
 import ir.atieh.formocr.ui.theme.OutlinePillButton
 import ir.atieh.formocr.ui.theme.PillButton
 import android.content.Intent
