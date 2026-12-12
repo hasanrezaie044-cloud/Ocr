@@ -75,26 +75,39 @@ class CellOverlayMathTest {
     }
 
     /**
-     * The regression itself, written down: ignoring the decode factor puts the
-     * first row's box several rows lower on the page.  If this ever stops being
-     * true, the failure above is no longer meaningful and the two must be
-     * re-derived together.
+     * The regression itself, written down.
+     *
+     * Projecting with `pageToDecoded = 1` while the pane is showing a *shrunk*
+     * page puts the box at the wrong place: converting that canvas position back
+     * into page space lands several rows below the band it came from.  Asserting
+     * the direction (not a magic number) is what keeps this a real test of the
+     * mapping rather than a test of one device's arithmetic.
      */
     @Test
-    fun `ignoring the decode factor is what moved row 1 onto row 3`() {
+    fun `ignoring the decode factor moves a box down the page`() {
         val decodedWidth = 1600
+        val decodedH = (pageH.toDouble() * decodedWidth / pageW).toInt()
         val pageToDecoded = CellOverlayMath.pageToDecodedScale(pageW, decodedWidth)
+        val (containScale, _, oy) = CellOverlayMath.contain(decodedWidth, decodedH, 1080f, 1560f)
+
+        val intended = CellOverlayMath.project(
+            CellOverlayMath.Rect(300f, bandTop(1), 2100f, bandBottom(1)),
+            pageToDecoded, containScale, 0f, oy
+        )
         val naive = CellOverlayMath.project(
             CellOverlayMath.Rect(300f, bandTop(1), 2100f, bandBottom(1)),
-            pageToDecoded = 1f,
-            decodedToCanvas = 1f,
-            originX = 0f,
-            originY = 0f
+            pageToDecoded = 1f, decodedToCanvas = containScale, originX = 0f, originY = oy
         )
-        val rowAtNaiveTop = ((naive.top - tableTop) / rowPitch) + 1
+        // Where does the naive box actually point, in page rows?
+        val pageY = (naive.top - oy) / (containScale * pageToDecoded)
+        val naiveRow = ((pageY - tableTop) / rowPitch) + 1
+
+        assertTrue("naive projection should drift (row $naiveRow)", naiveRow > 1.5f)
         assertTrue(
-            "the unscaled box should land around row 3, not row 1 (was $rowAtNaiveTop)",
-            rowAtNaiveTop in 2.4..3.6
+            "the correct projection stays on row 1",
+            kotlin.math.abs(
+                (((intended.top - oy) / (containScale * pageToDecoded)) - tableTop) / rowPitch + 1 - 1f
+            ) < 0.01f
         )
     }
 
