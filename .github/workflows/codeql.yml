@@ -12,7 +12,7 @@ name: CodeQL
 
 on:
   push:
-    branches: ["**"]   # temporarily widened to verify the workflow on this branch
+    branches: [main]
   pull_request:
     branches: [main]
   schedule:
