@@ -352,12 +352,21 @@ repository configured, the app never touches the network at all.
 
 ### 9.6 Verified, and not
 
-Executed in CI on 2026-12-12: `ocr-dataset-validate` (run 48986323865, green on a
-real 40-line export), the end-to-end zip → train → ONNX → verify → bundle step,
-`verify_onnx.py` against the shipped `digits_crnn.onnx` (11 classes, 2 ms), and
+Executed in CI on 2026-12-12: `ocr-dataset-validate` (runs 48986323865 and
+48986384215, green on a real 40-line export and on a deletion), the end-to-end
+zip → train → ONNX → verify → bundle step inside the training job, `verify_onnx.py`
+against the shipped `digits_crnn.onnx` (11 classes, 2 ms per inference), and
 `package_model.py` producing a catalogue that the app's parser accepts.
+
+**`ocr-train.yml` and `ocr-model-publish.yml` have not been executed.** They pass
+the workflow JSON schema and `action-validator`, but a GitHub habit makes them
+unreachable from a side branch: `workflow_dispatch` resolves a *file name* against
+the **default branch**, so `POST /actions/workflows/ocr-train.yml/dispatches`
+answers 404 until these files are on `main`. Merge the branch and the button (and
+the app) work; until then the training chain is untested as a whole, and this
+document does not pretend otherwise.
 
 **Not verified:** a real upload from a phone to a real repository, and a real
 model download onto a device. Both need a device and a GitHub account with a
-token; the code paths are covered by unit tests and by the workflow runs above,
-but "it works on my phone" has not been written here because it has not happened.
+token; the code paths are covered by unit tests and by the runs above, but "it
+works on my phone" has not been written here because it has not happened.

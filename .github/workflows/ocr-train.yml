@@ -231,7 +231,10 @@ jobs:
   publish:
     name: 4. Publish model
     needs: [validate, evaluate]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Placeholder while the reusable workflow is diagnosed
-        run: echo "publish step"
+    uses: ./.github/workflows/ocr-model-publish.yml
+    with:
+      target: ${{ needs.validate.outputs.target }}
+      version: ${{ github.run_id }}
+      release_tag: models-latest
+    permissions:
+      contents: write
