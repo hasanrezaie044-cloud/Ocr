@@ -20,6 +20,7 @@ import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
+import com.google.android.gms.common.api.Status
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
@@ -169,7 +170,7 @@ fun classifyScannerFailure(t: Throwable?): ScannerFailure {
         code == CommonStatusCodes.API_NOT_CONNECTED ||
             code == CommonStatusCodes.SERVICE_DISABLED ||
             lower.contains("api_not_connected") -> FailureKind.PLAY_SERVICES_DISABLED
-        code == CommonStatusCodes.SERVICE_MISSING ||
+        code == ConnectionResult.SERVICE_MISSING ||
             lower.contains("service_missing") -> FailureKind.PLAY_SERVICES_MISSING
         code == ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED ||
             lower.contains("service_version_update_required") -> FailureKind.PLAY_SERVICES_OUTDATED
@@ -268,12 +269,16 @@ fun rememberMlKitScanner(
             "اسکنر ML Kit: پیش‌بررسی Play Services کد=$status · ${gmsVersion(activity) ?: "نسخه نامشخص"}"
         )
         if (status != ConnectionResult.SUCCESS) {
+            // ApiException in this Play Services version can only be built from a
+            // Status, which is fine: that is exactly what the preflight produced.
             fail(
                 ApiException(
-                    status,
-                    "Play Services preflight failed: " +
-                        runCatching { GoogleApiAvailability.getInstance().getErrorString(status) }
-                            .getOrElse { "code $status" }
+                    Status(
+                        status,
+                        "Play Services preflight failed: " +
+                            runCatching { GoogleApiAvailability.getInstance().getErrorString(status) }
+                                .getOrElse { "code $status" }
+                    )
                 )
             )
             return

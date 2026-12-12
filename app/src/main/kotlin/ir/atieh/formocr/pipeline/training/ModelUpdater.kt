@@ -2,6 +2,7 @@ package ir.atieh.formocr.pipeline.training
 
 import android.content.Context
 import ir.atieh.formocr.FormOcrApp
+import ir.atieh.formocr.pipeline.AppLog
 import ir.atieh.formocr.net.AccountStore
 import ir.atieh.formocr.net.GitHubApi
 import ir.atieh.formocr.net.Http

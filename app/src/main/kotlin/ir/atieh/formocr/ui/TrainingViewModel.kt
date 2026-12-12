@@ -711,7 +711,7 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
     fun inspectDataset(uri: Uri) {
         viewModelScope.launch {
             _editorBusy.value = true
-            val outcome = withContext(Dispatchers.IO) {
+            val outcome: Result<DatasetPackage.Report> = withContext(Dispatchers.IO) {
                 val name = queryName(uri) ?: "dataset.zip"
                 val tmp = File(appCtx.cacheDir, "inspect-${System.currentTimeMillis()}.zip")
                 runCatching {
@@ -720,24 +720,24 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
                     } ?: error("فایل باز نشد")
                     val kind = DatasetPackage.sniff(tmp)
                     when (kind) {
+                        // The `when` yields the report itself, or throws with a
+                        // message that says which lane the file belongs to — the
+                        // enclosing runCatching turns that into a failure, so
+                        // there is exactly one Result and no double wrapping.
                         DatasetPackage.Kind.DATASET -> {
                             val report = DatasetPackage.read(tmp)
                             AppLog.add("مجموعه: ${report.summaryFa()}")
                             report.problems.forEach { AppLog.add("مجموعه: ایراد — $it") }
-                            Result.success(report)
+                            report
                         }
-                        DatasetPackage.Kind.MODEL -> Result.failure(
-                            IllegalStateException(
-                                "این بسته یک «مدل» است، نه مجموعهٔ آموزش. برای نصب آن از " +
-                                    "«نصب مدل ONNX» استفاده کنید."
-                            )
+                        DatasetPackage.Kind.MODEL -> throw IllegalStateException(
+                            "این بسته یک «مدل» است، نه مجموعهٔ آموزش. برای نصب آن از " +
+                                "«نصب مدل ONNX» استفاده کنید."
                         )
-                        DatasetPackage.Kind.UNKNOWN -> Result.failure(
-                            IllegalStateException(
-                                "این بسته نه مجموعهٔ آموزش است و نه مدل: نه manifest.json و " +
-                                    "samples.jsonl دارد، نه فایل .onnx. محتوای آن: " +
-                                    DatasetPackage.entryNames(tmp).joinToString("، ").ifBlank { "(خالی)" }
-                            )
+                        DatasetPackage.Kind.UNKNOWN -> throw IllegalStateException(
+                            "این بسته نه مجموعهٔ آموزش است و نه مدل: نه manifest.json و " +
+                                "samples.jsonl دارد، نه فایل .onnx. محتوای آن: " +
+                                DatasetPackage.entryNames(tmp).joinToString("، ").ifBlank { "(خالی)" }
                         )
                     }
                 }.also { runCatching { tmp.delete() } }
