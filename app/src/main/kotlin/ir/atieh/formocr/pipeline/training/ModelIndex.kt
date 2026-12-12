@@ -53,7 +53,10 @@ object ModelIndex {
             if (sha256.length != 64 || sha256.any { it !in "0123456789abcdefABCDEF" }) {
                 add("اثر انگشت SHA-256 مدل در فهرست ناقص است؛ بدون آن دانلود تأیید نمی‌شود.")
             }
-            if (size <= 0) add("اندازهٔ فایل مدل در فهرست نامعتبر است.")
+            // `size` here would be the size of the list being built — the implicit
+            // receiver inside buildList wins — so this every-catalogue problem was
+            // reported for every single entry. Qualify it.
+            if (this@Entry.size <= 0) add("اندازهٔ فایل مدل در فهرست نامعتبر است.")
         }
 
         fun summaryFa(): String = buildString {

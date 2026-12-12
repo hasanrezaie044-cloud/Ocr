@@ -55,7 +55,9 @@ class DatasetPackageTest {
      * exactly as the app writes them.
      */
     private fun textFor(row: Row): String = when (row.category) {
-        "date" -> "۱۴۰۵/۰۲/" + fa(row.id).padStart(2, '۰')
+        // A valid Jalali day: the normaliser rejects ۱۴۰۵/۰۲/۵۲, and a rejected
+        // row is not a duplicate, it is a missing sample.
+        "date" -> "۱۴۰۵/۰۲/" + fa((row.id % 28) + 1).padStart(2, '۰')
         "amount", "code", "digits" -> fa(100_000 + row.id * 7)
         else -> "اصفهان " + fa(row.id)
     }
@@ -123,7 +125,10 @@ class DatasetPackageTest {
     private fun goodRows(train: Int = 40, validation: Int = 6, test: Int = 6): List<Row> {
         var id = 1
         val rows = ArrayList<Row>()
-        repeat(train) { rows += Row(id++, "train", group = "doc-${(id % 5)}") }
+        // One document per row: the reader drops rows that repeat (group,
+        // category, text), so a shared group would collapse distinct samples and
+        // every expected count below would be wrong.
+        repeat(train) { rows += Row(id++, "train", group = "doc-$id") }
         repeat(validation) { rows += Row(id++, "validation", group = "doc-v$it") }
         repeat(test) { rows += Row(id++, "test", group = "doc-t$it") }
         return rows
@@ -175,7 +180,7 @@ class DatasetPackageTest {
         val rows = goodRows().map { if (it.id == 1) it.copy(image = false) else it }
         val report = DatasetPackage.read(datasetZip(rows))
         assertFalse(report.trainable)
-        assertTrue(report.problems.any { it.contains("تصویری که در بسته نیست") })
+        assertTrue(report.problems.toString(), report.problems.any { it.contains("به تصویری اشاره می‌کند که در بسته نیست") })
     }
 
     @Test
