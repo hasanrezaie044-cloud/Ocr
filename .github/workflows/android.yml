@@ -141,6 +141,28 @@ jobs:
           set -o pipefail
           ./gradlew --no-daemon --stacktrace testDebugUnitTest testReleaseUnitTest 2>&1 | tee build-test.log
 
+      - name: Surface compiler errors as annotations
+        # The job log is not retrievable from outside the runner for this
+        # repository (the logs blob download ends in an EOF), so a red build used
+        # to say only "exit code 1".  Turn the first Kotlin/Java errors and the
+        # failed test names into check-run annotations, which are readable
+        # through the API and name the exact file, line and message.
+        if: failure()
+        run: |
+          set +e
+          LOG=build-test.log
+          [ -f "$LOG" ] || exit 0
+          echo "--- kotlin/java errors ---"
+          grep -nE "^e: |error: |^.*\.kt:[0-9]+:[0-9]+ " "$LOG"             | grep -v "^.*warning:" | head -n 12             | while IFS= read -r line; do
+                printf '%s\n' "$line" | head -c 900
+                echo
+                echo "::error::$(printf '%s' "$line" | tr '\n' ' ' | head -c 900)"
+              done
+          echo "--- failed tests ---"
+          grep -nE "FAILED|AssertionError|Caused by" "$LOG" | head -n 8             | while IFS= read -r line; do
+                echo "::error::$(printf '%s' "$line" | tr '\n' ' ' | head -c 900)"
+              done
+
       - name: Upload unit test report
         if: always()
         uses: actions/upload-artifact@v4
