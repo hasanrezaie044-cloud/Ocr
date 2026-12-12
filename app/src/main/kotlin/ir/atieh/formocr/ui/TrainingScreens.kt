@@ -916,6 +916,14 @@ private fun WorkspaceCard(onCells: () -> Unit, onFree: () -> Unit) {
     }
 }
 
+/**
+ * A dataset zip arriving from another phone, a backup or a colleague, checked
+ * here: manifest, images, labels, categories, splits, per-model counts, and
+ * whether anything would leak from training into the test set. Nothing is
+ * installed and nothing is copied; the report is the whole product of this
+ * button, which is why the button does not say «وارد کردن».
+ */
+@Composable
 private fun DatasetImportCard(vm: TrainingViewModel) {
     val report by vm.datasetReport.collectAsStateWithLifecycle()
     val busy by vm.editorBusy.collectAsStateWithLifecycle()
