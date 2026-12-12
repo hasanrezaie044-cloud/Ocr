@@ -186,3 +186,120 @@ tap two cells to merge, split, undo) stay available in «اصلاح مرزها»
 * Zoom and whole-cell dragging in the structure editor.
 * A model whose input is RGB (`[1,3,H,W]`, e.g. a PaddleOCR export) is refused by
   the contract check with that reason; there is no channel adapter yet.
+
+---
+
+# Round 3 — Phase 8: Google ML Kit Document Scanner (1.14.0 / 21)
+
+## What the scanner is, and what it is not
+
+`com.google.android.gms:play-services-mlkit-document-scanner:16.0.0` replaces the
+in-app camera as the **capture** stage for «اسکن تازه»: edge detection, crop,
+perspective correction and the scanner's own enhancement, returned as JPEG pages
+(up to ten) plus a PDF of the same document. It performs **no recognition**.
+
+The division is deliberate and stays that way:
+
+| stage | what runs |
+|---|---|
+| capture / geometry / enhancement | Google ML Kit Document Scanner (Play Services) |
+| Persian text | PaddleOCR v5 + Tesseract `fas` (unchanged) |
+| digits, dates, amounts | digit CRNN (ONNX) + `DateSkeleton` (unchanged) |
+| table structure, confidence, review, exports | the app's own pipeline (unchanged) |
+
+ML Kit *text recognition* is not used and never will be: the readings have to stay
+measurable against the reference page and the forms have to stay on the phone.
+
+## Offline promise
+
+The scanner library declares `INTERNET` and `ACCESS_NETWORK_STATE` for its module
+download. Both are removed from the merged manifest:
+
+```xml
+<uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+```
+
+The scanner UI runs inside Google Play Services, which has its own network access;
+the app's process still cannot open a socket, and CI keeps asserting that with
+`aapt2 dump permissions`.
+
+APK size: `formocr-21c2d1e.apk` — 38,580,168 B (+181 KB over 1.13.1). The scanner
+module itself lives in Play Services, not in the APK.
+
+## Flow
+
+1. Home → «اسکن سند — اسکنر گوگل» (`rememberMlKitScanner`).
+2. Availability is checked with `GoogleApiAvailability`; on a phone without Play
+   Services the pill is not shown at all and a line says why, with camera/gallery/
+   PDF as the fallback row. Cancelling the scanner is not an error.
+3. Pages come back as URIs and are handed to `AppState.processScannerUris`, which
+   **decodes one page, recognises it, and drops it** before the next: a ten-page
+   scan peaks at one page of pixels.
+4. Each page enters `OcrEngine.process(alreadyRectified = true)` — the sheet is
+   already cut out, so no second detection pass — and lands in the normal review
+   screen. The first page is opened; the others are stored as their own records
+   with the same pipeline output.
+5. The scanner's PDF is copied to `filesDir/scanner/scan_<ts>.pdf` and the path is
+   logged; the app's own PDF export keeps building from the pages.
+6. `AppState.process` was split into a gate plus `recognizeAndStore`, and the gate
+   is released **before** the callback, so chaining pages cannot be misread as a
+   duplicate request.
+
+## Defect 1 — a tap on r3c10 opened row 2
+
+`LayoutAnnotator.cellAt` returned `cells.firstOrNull { it.contains(r, c) }`. A
+proposal can contain overlapping spans (a merged cell plus its children, two rows
+sharing a border pixel), so the answer depended on list order, not on the finger —
+which is exactly the reported behaviour of the same tap alternating between two
+rows. It now returns the **smallest-area span containing the tapped row/column**.
+The labelling dialog also reports the coordinates that were *tapped*, and names the
+span when the cell is merged («خانهٔ ادغامشده: ردیفهای ۲–۳ …»), so the message can
+no longer describe a crop it does not show.
+
+## Defect 2 — the date engine invented ۱۴۰۶/۰۷/۲۸
+
+Two different failures were visible in the same log:
+
+* the crop handed to the reader belonged to another row (defect 1) — the value was
+  a correct read of the wrong cell, and the digit CRNN "reading and saving fine"
+  was the same wrong cell read by a second engine;
+* on the remaining cells (`161×36`, `143×35`, i.e. the 36 px regime) the reader
+  answered «» or a **plausible, wrong** date. Every classification in
+  `slotsOf` is a ratio of the cell, and at 36 px a dot-zero is two pixels across:
+  one pixel of threshold noise lifts it over `DOT_FRAC`, it is handed to the
+  engines as a full glyph, and «۱۴۰۵/۰۷/۰۵» becomes «۱۴۰۶/۰۷/۲۸».
+
+`DateSkeleton.decode` now refuses to trust a single preparation on a cell shorter
+than `SMALL_HEIGHT` (45 px): the primary preparation is only used when an
+independent one agrees with its **slot outline** (which components are dots,
+which are separators, which are glyphs). When two preparations agree on a
+different layout, that layout is decoded and the field is flagged for review; when
+nothing agrees, the cell is still returned but flagged. A blank field the reviewer
+fills is worth more than an invented date.
+
+Refused cells now log every slot outline (`DateSkeleton.diagnose`): the next report
+names the crop, the component count and the per-preparation layout instead of just
+saying «تشخیص نشد».
+
+## Training by tapping the table (continued from round 2)
+
+* The training centre's primary button is now «۱ برگه را اسکن کن، خانهها را
+  برچسب بزن» and opens the auto-tabulated labelling editor directly; the
+  free-region editor is the secondary path («۳ ناحیهٔ آزاد از تصویر»).
+* A cell whose transcript is unmistakably `YYYY/MM/DD` is filed as a **DATE**
+  sample even when the TABLE chip is selected — previously every grid cell landed
+  in the text bucket and trained the wrong model.
+* The chain is unchanged and complete: tap cell → crop + transcript stored →
+  «۲ ساخت مجموعه» → «۴ برونبری زیپ» → train in `tools/` → «نصب و مدیریت مدل»
+  (the importer runs the model before reporting it ready).
+
+## Still open
+
+* Not exercised on a device in this session: compile, unit tests, packaging and the
+  permission assertion only. The scanner needs a phone with Google Play Services;
+  the date guard needs a device report to confirm the 36 px cells now read or
+  abstain instead of inventing.
+* The scanner's own PDF is kept on disk and logged, but has no share button yet.
+* A ten-page scan produces ten records, one per page; a single multi-page record
+  is a schema change, not a label change.
