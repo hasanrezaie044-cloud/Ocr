@@ -532,7 +532,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                     Icon(
                         if (line.ok) Icons.Default.CheckCircle else Icons.Default.Warning,
                         contentDescription = null,
-                        tint = if (line.ok) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error
+                        tint = if (line.ok) ReviewColors.confident else MaterialTheme.colorScheme.error
                     )
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {

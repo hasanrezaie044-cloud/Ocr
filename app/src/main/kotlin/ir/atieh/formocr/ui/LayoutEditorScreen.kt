@@ -2,6 +2,7 @@
 
 package ir.atieh.formocr.ui
 
+import ir.atieh.formocr.ui.theme.FormOcrRadius
 import ir.atieh.formocr.ui.theme.OverlayColors
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -197,7 +198,7 @@ fun LayoutEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                 Modifier
                     .fillMaxWidth()
                     .aspectRatio(bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat())
-                    .background(Color(0xFF202020), RoundedCornerShape(8.dp))
+                    .background(OverlayColors.panel, RoundedCornerShape(FormOcrRadius.chip))
                     .onSizeChanged { canvasSize = it }
                     .pointerInput(a, frame) {
                         detectTapGestures { off ->

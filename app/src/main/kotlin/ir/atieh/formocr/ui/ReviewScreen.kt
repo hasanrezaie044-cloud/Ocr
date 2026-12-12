@@ -423,16 +423,18 @@ private fun DataTable(
             }
             items(rows, key = { it.key }) { (rowIdx, rowCells) ->
                 val byCol = rowCells.associateBy { it.columnKey }
-                Row(Modifier.fillMaxWidth().height(44.dp)) {
+                Row(Modifier.fillMaxWidth().height(48.dp)) {
                     // design/review.png: eye at the row's right edge opens the
                     // image tab with this row highlighted.
                     Box(
-                        Modifier.width(36.dp).fillMaxHeight(),
+                        Modifier.width(48.dp).fillMaxHeight(),
                         contentAlignment = Alignment.Center
                     ) {
+                        // 48dp, not 32: the row is dense but the eye is a real
+                        // control and a 32dp target is under the Android floor.
                         IconButton(
                             onClick = { onView(rowIdx) },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 Icons.Default.RemoveRedEye,
@@ -654,7 +656,7 @@ private fun ImageCompare(
                             selectedContainerColor = OverlayColors.detecting,
                             selectedLabelColor = FormOcrColors.limeInk,
                             containerColor = Color(0x2EFFFFFF),
-                            labelColor = Color(0xFFE9F4F0)
+                            labelColor = Color.White.copy(alpha = 0.91f)
                         )
                     )
                 }
@@ -810,7 +812,7 @@ private fun ConfidenceReport(cells: List<Cell>, record: Record?) {
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StatPill("مطمئن", high, ReviewColors.confident, Modifier.weight(1f))
-            StatPill("احتمالی", medium, Color(0xFF6B8E00), Modifier.weight(1f))
+            StatPill("احتمالی", medium, ReviewColors.uncertain, Modifier.weight(1f))
             StatPill("نامطمئن", low, ReviewColors.uncertain, Modifier.weight(1f))
         }
 

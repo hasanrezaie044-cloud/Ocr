@@ -5,6 +5,7 @@
 
 package ir.atieh.formocr.ui
 
+import ir.atieh.formocr.ui.theme.FormOcrRadius
 import ir.atieh.formocr.ui.theme.OverlayColors
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -464,10 +465,10 @@ private fun SampleCard(
                 Spacer(Modifier.width(6.dp))
                 Switch(checked = row.verified, onCheckedChange = onToggleVerified)
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Edit, contentDescription = "ویرایش", modifier = Modifier.size(18.dp))
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                 }
             }
@@ -691,7 +692,7 @@ private fun RegionPicker(
         Modifier
             .fillMaxWidth()
             .aspectRatio(image.w.toFloat() / image.h.toFloat())
-            .background(Color(0xFF101615), RoundedCornerShape(18.dp))
+            .background(OverlayColors.panel, RoundedCornerShape(FormOcrRadius.chip))
             .onSizeChanged { box = it }
             .pointerInput(image) {
                 detectDragGestures(

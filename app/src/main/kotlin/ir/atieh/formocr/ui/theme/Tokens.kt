@@ -54,6 +54,8 @@ object OverlayColors {
     val caution = Color(0xFFE3BE55)
     val danger = Color(0xFFF0806F)
     val scrim = Color(0xB30E1412)
+    /** Matte panel behind a dark preview (layout editor, training viewer). */
+    val panel = Color(0xFF1A201F)
 }
 
 /**

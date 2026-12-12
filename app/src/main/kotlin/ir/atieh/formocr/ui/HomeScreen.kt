@@ -542,7 +542,7 @@ private fun HeroScanCard(onCamera: () -> Unit, onImport: () -> Unit) {
                     Text(
                         "دوربین را باز کنید و فرم را اسکن کنید",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFCFEDE6)
+                        color = Color.White.copy(alpha = 0.78f)
                     )
                 }
                 Spacer(Modifier.width(10.dp))

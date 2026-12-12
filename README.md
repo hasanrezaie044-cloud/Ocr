@@ -17,6 +17,24 @@ generic ruled tables (positional columns) also work |
 
 ---
 
+## How the work gets done
+
+Development follows a multi-agent workflow — code analysis, OCR specialisation,
+UI/UX, implementation, QA, independent review and build verification — described
+in [`AGENTS.md`](AGENTS.md) and [`docs/AGENT-SYSTEM.md`](docs/AGENT-SYSTEM.md).
+The agents exist twice: as instructions a model reads (`.github/agents/`,
+`.github/instructions/`, `.github/prompts/`) and as executable checks that need
+nothing but `python3`:
+
+```bash
+python3 tools/agents/orchestrator.py          # analyse, review, report
+python3 -m unittest discover -s tools/agents/tests -t .
+```
+
+`CodeQL`, `Dependabot`, dependency review and the offline agent pipeline run in
+GitHub Actions. Copilot code review is optional: when it is unavailable, the
+independent reviewer agent performs the review, and the report says so.
+
 ## Installing on a phone
 
 Open the [Release page](https://github.com/hasanrezaie044-cloud/Ocr/releases/latest)
