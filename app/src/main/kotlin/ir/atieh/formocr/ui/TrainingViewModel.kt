@@ -26,6 +26,7 @@ import ir.atieh.formocr.pipeline.training.LayoutAnnotator
 import ir.atieh.formocr.pipeline.training.LayoutAnnotationStore
 import ir.atieh.formocr.pipeline.training.ModelCategory
 import ir.atieh.formocr.pipeline.training.ModelStore
+import ir.atieh.formocr.pipeline.training.OnnxInspector
 import ir.atieh.formocr.pipeline.training.PersianNormalizer
 import ir.atieh.formocr.pipeline.training.PromotionGate
 import ir.atieh.formocr.pipeline.training.PromotionOutcome
