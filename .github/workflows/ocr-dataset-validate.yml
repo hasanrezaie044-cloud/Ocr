@@ -45,7 +45,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
-          python -m pip install pillow numpy
+          python -m pip install pillow numpy pytest
 
       - name: Find the dataset to check
         id: find
