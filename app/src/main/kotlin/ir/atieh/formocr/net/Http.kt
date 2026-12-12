@@ -48,7 +48,9 @@ object Http {
         /** GitHub puts the real reason in `message`; never hide it. */
         fun message(): String? = runCatching {
             val root = ir.atieh.formocr.pipeline.training.Json.parseObjectOrEmpty(body)
-            root.str("message") ?: root.str("error_description") ?: root.str("error")
+            (root["message"] as? String)
+                ?: (root["error_description"] as? String)
+                ?: (root["error"] as? String)
         }.getOrNull()
     }
 

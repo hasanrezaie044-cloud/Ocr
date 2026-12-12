@@ -2,10 +2,11 @@ package ir.atieh.formocr.net
 
 import android.util.Base64
 import ir.atieh.formocr.pipeline.training.Json
+import ir.atieh.formocr.pipeline.training.obj
+import ir.atieh.formocr.pipeline.training.str
 import ir.atieh.formocr.pipeline.training.int
 import ir.atieh.formocr.pipeline.training.list
 import ir.atieh.formocr.pipeline.training.long
-import ir.atieh.formocr.pipeline.training.str
 import java.io.File
 
 /**
