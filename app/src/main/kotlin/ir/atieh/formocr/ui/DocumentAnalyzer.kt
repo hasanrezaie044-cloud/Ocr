@@ -6,6 +6,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import ir.atieh.formocr.pipeline.AppLog
 import ir.atieh.formocr.pipeline.DocumentDetector
+import ir.atieh.formocr.pipeline.PageColorMask
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageOps
 import ir.atieh.formocr.pipeline.LiveDocumentGuard
@@ -148,6 +149,13 @@ class DocumentAnalyzer(
     /** Latest quality measurement, kept so the camera can read it on demand. */
     @Volatile
     var lastQuality: ScanQuality.Quality? = null
+    /**
+     * Per-pixel saturation of the frame being analysed, in the *rotated*
+     * coordinates the listener receives.  Kept only for the colour fallback; it
+     * is one byte per pixel, 300 KB at 640x480, and it is reused (not copied)
+     * across frames.
+     */
+    private var saturation: ByteArray? = null
         private set
 
     override fun analyze(image: ImageProxy) {
@@ -172,6 +180,7 @@ class DocumentAnalyzer(
                 )
                 return
             }
+            saturation = toSaturation(image, rotation, gray.w, gray.h)
             analyzeGray(gray, rotation)
         } catch (t: Throwable) {
             // A crash here would take the preview down with it.  The analysis
@@ -196,7 +205,30 @@ class DocumentAnalyzer(
         previousFrame = gray
         // Same cascade the still-image pipeline runs, so what the
         // outline promises and what the capture delivers cannot diverge.
-        val docResult = DocumentDetector.locate(gray)
+        var docResult = DocumentDetector.locate(gray)
+        if (docResult.quad == null) {
+            // The grey cascade found no page.  On a patterned background (a
+            // carpet, a printed cloth) the sheet's luma overlaps the
+            // background's and the outline is simply not in the grey image; the
+            // colour mask throws the saturated background away and the same
+            // cascade is run again on what is left.  Measured on the real
+            // frames in `samples/live-scene-*.jpg`: this removes the carpet but
+            // cannot separate white paper from a white tiled floor, so it is an
+            // extra attempt, never a replacement, and only its geometry is
+            // used -- the accept/reject rules are unchanged.
+            val sat = saturation
+            if (sat != null && sat.size == gray.w * gray.h) {
+                val mask = runCatching { PageColorMask.mask(gray, sat) }.getOrNull()
+                val byColor = mask?.let { runCatching { DocumentDetector.locate(it) }.getOrNull() }
+                if (byColor?.quad != null) {
+                    docResult = byColor
+                    AppLog.add(
+                        "تشخیص زنده: مسیر خاکستری برگه را نیافت؛ ماسک رنگ (اشباع≤" +
+                            "${PageColorMask.MAX_SATURATION}) یک کادر پیدا کرد"
+                    )
+                }
+            }
+        }
         // A bright-region bounding box can touch the analysis-frame edge, or
         // lie outside CameraX's FILL_CENTER preview. Neither is a reliable lock:
         // the user must be able to see all four edges before trusting it.
@@ -455,6 +487,70 @@ class DocumentAnalyzer(
             270 -> rotateGray(gray, false)
             else -> gray
         }
+    }
+
+    /**
+     * Saturation of the analysis frame, in the same rotated orientation as
+     * [toGray]'s result.
+     *
+     * The rotation has to happen here and not at the drawing site: the listener
+     * receives coordinates in the rotated frame, so a mask left at the sensor's
+     * orientation would put the fallback's quad in the wrong place.
+     */
+    private fun toSaturation(image: ImageProxy, rotation: Int, w: Int, h: Int): ByteArray? {
+        return try {
+            if (image.planes.size < 3) return null
+            val u = image.planes[1]
+            val v = image.planes[2]
+            val uBuf = u.buffer
+            val vBuf = v.buffer
+            uBuf.rewind()
+            vBuf.rewind()
+            val uBytes = ByteArray(uBuf.remaining()).also { uBuf.get(it) }
+            val vBytes = ByteArray(vBuf.remaining()).also { vBuf.get(it) }
+            val raw = PageColorMask.saturationFromYuv(
+                image.width, image.height,
+                uBytes, u.rowStride, u.pixelStride,
+                vBytes, v.rowStride, v.pixelStride
+            )
+            val srcW = image.width
+            val srcH = image.height
+            when (rotation) {
+                90 -> rotateBytes(raw, srcW, srcH, clockwise = true, times = 1)
+                180 -> rotateBytes(raw, srcW, srcH, clockwise = true, times = 2)
+                270 -> rotateBytes(raw, srcW, srcH, clockwise = false, times = 1)
+                else -> raw
+            }.takeIf { it.size == w * h }
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    /** Rotate a packed byte plane by 90 or 180 degrees, dimensions following. */
+    private fun rotateBytes(
+        src: ByteArray,
+        w: Int,
+        h: Int,
+        clockwise: Boolean,
+        times: Int
+    ): ByteArray {
+        var cur = src
+        var cw = w
+        var ch = h
+        repeat(times) {
+            val out = ByteArray(cw * ch)
+            for (y in 0 until ch) {
+                for (x in 0 until cw) {
+                    if (clockwise) out[x * ch + (ch - 1 - y)] = cur[y * cw + x]
+                    else out[(cw - 1 - x) * ch + y] = cur[y * cw + x]
+                }
+            }
+            cur = out
+            val t = cw
+            cw = ch
+            ch = t
+        }
+        return cur
     }
 
     private fun rotateGray(src: Gray, clockwise: Boolean): Gray {

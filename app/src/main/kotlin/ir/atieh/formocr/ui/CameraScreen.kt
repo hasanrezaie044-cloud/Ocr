@@ -52,7 +52,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -759,6 +761,24 @@ fun CameraScreen(
             // coordinates arrive already scaled into this Canvas by the
             // analyser's `toWidget` mapping.
             overlay.documentQuad?.let { quad ->
+                // Dim everything that is *not* the sheet.
+                //
+                // On this form the page is white and so is half the room: the
+                // outline alone leaves the user guessing which white thing the
+                // app locked on.  Masking the outside makes the answer visible
+                // as a shape rather than as a line, and it is drawn with the
+                // same four points the detector produced -- nothing is
+                // approximated.
+                val outside = androidx.compose.ui.graphics.Path().apply {
+                    fillType = PathFillType.EvenOdd
+                    addRect(Rect(0f, 0f, size.width, size.height))
+                    moveTo(quad[0], quad[1])
+                    lineTo(quad[2], quad[3])
+                    lineTo(quad[4], quad[5])
+                    lineTo(quad[6], quad[7])
+                    close()
+                }
+                drawPath(path = outside, color = Color(0x59000000))
                 val path = androidx.compose.ui.graphics.Path().apply {
                     moveTo(quad[0], quad[1])
                     lineTo(quad[2], quad[3])

@@ -1,0 +1,51 @@
+# Live detection on the user's own frames — 1.16.4 (code 27)
+
+## What the recording showed
+
+Three stills from `Screen_Recording_…_CamScanner.mp4` (20 s, 720x1560) were
+inspected.  They are in `samples/live-scene-{05,10,14}s.jpg` (the camera area,
+720x1135) and prepared for the JVM tests as PPM by
+`tools/bench/prepare_images.py`, because the colour path needs chroma.
+
+* 00:05 — the sheet in a metal holder, a **fixed cyan rectangle on the preview's
+  own edges** (measured: x≈0 and x≈1078, y≈300 and y≈2002 in the screenshot);
+  the sheet inside it is smaller and tilted.  No quad follows the paper.
+* 00:10 — the phone swings across the carpet, the sheet half out of frame; the
+  same fixed rectangle, still on the frame's edges.
+* 00:14 — the captured photo opened in the gallery, no detection overlay.
+
+So the reference app does **not** track the page before the shutter; it crops
+afterwards.  Our scanner's requirement is the opposite, which is why the
+following was added rather than copied.
+
+## What was added
+
+1. **`pipeline/PageColorMask.kt`** — a paper-likelihood mask from luma, chroma
+   and local variance: bright (60th percentile of the frame, floor 150),
+   unsaturated (≤ 45), and locally uniform (3x3 variance ≤ 90).  It produces a
+   normal `Gray`, so the existing `DocumentDetector` cascade runs on it
+   unchanged — no second detector.
+2. **A colour fallback in `DocumentAnalyzer`** — only when the grey cascade finds
+   no page at all; the same accept/reject rules then apply.
+3. **Masking the area outside the detected sheet** in the live overlay, using the
+   detector's own four points, so "which white thing did it lock on" is visible
+   instead of inferred.  Corner markers and the table/page colour split were
+   already there.
+4. **`LiveSceneTest`** — measures both paths on the three frames and writes
+   `eval/LIVE-SCENE.md`, plus two synthetic tests for the mask (carpet removed,
+   paper kept; neutral chroma is zero saturation).
+
+## Measured limits (honest)
+
+The Python prototype behind the mask separated the **carpet** well (the rug's
+patterns drop out of the mask entirely) but could not separate the **sheet from
+the white tiled floor** in the 00:10/00:14 frames: both are bright and
+unsaturated, and the largest bright component covers page and floor together
+(min-area rectangle ≈ 49-51 % of the frame, spanning nearly the whole image).
+White paper on a white background is the case this cue cannot solve, and the
+test's own report says what each frame produced rather than asserting a
+success it does not have.
+
+The next step that the measurement points to is **anchoring on the printed
+table** — high contrast even when the sheet's edge is invisible — and inferring
+the page around it.  That is not in this release.
