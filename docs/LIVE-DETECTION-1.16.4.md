@@ -35,6 +35,24 @@ following was added rather than copied.
    `eval/LIVE-SCENE.md`, plus two synthetic tests for the mask (carpet removed,
    paper kept; neutral chroma is zero saturation).
 
+## The measurement, on the user's three frames
+
+`eval/LIVE-SCENE.md`, written by CI (`LiveSceneTest`):
+
+| frame | size | grey cascade | colour mask share | colour cascade |
+|---|---|---|---|---|
+| live-scene-05s (sheet in holder) | 720x1135 | **no page found** | 39.0 % | no page found |
+| live-scene-10s (mid-swing) | 720x1135 | **no page found** | 38.9 % | no page found |
+| live-scene-14s (sheet on carpet) | 720x1135 | **no page found** | 35.7 % | full-width box (rejected) |
+
+That is the answer to "does the scanner see the page before the shutter": **on
+this scene it does not**, on either path.  The third frame's colour answer spans
+the whole frame — page and white floor merged into one bright component — and a
+full-frame box is not a page, so the fallback now also requires the quad to cover
+10..90 % of the frame before it is used.  The existing `LiveDocumentGuard` would
+have rejected it for the outline anyway, but a false lock must not reach the
+automatic-capture engine at all.
+
 ## Measured limits (honest)
 
 The Python prototype behind the mask separated the **carpet** well (the rug's

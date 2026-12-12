@@ -220,7 +220,25 @@ class DocumentAnalyzer(
             if (sat != null && sat.size == gray.w * gray.h) {
                 val mask = runCatching { PageColorMask.mask(gray, sat) }.getOrNull()
                 val byColor = mask?.let { runCatching { DocumentDetector.locate(it) }.getOrNull() }
-                if (byColor?.quad != null) {
+                // Measured on the user's frames: on a white tiled floor the mask
+                // joins page and floor and the cascade answers with a box that
+                // spans the whole frame.  A quad that fills the frame is not a
+                // page, and locking onto it would be worse than finding nothing,
+                // so the colour result must also be a *sheet-sized* object.
+                val colorShares = byColor?.quad?.let { q ->
+                    val area = runCatching {
+                        val xs = floatArrayOf(q.x[0], q.x[1], q.x[2], q.x[3])
+                        val ys = floatArrayOf(q.y[0], q.y[1], q.y[2], q.y[3])
+                        var a = 0.0
+                        for (i in 0 until 4) {
+                            val j = (i + 1) % 4
+                            a += xs[i] * ys[j] - xs[j] * ys[i]
+                        }
+                        kotlin.math.abs(a) / 2.0
+                    }.getOrDefault(0.0)
+                    area / (gray.w.toDouble() * gray.h)
+                } ?: 0.0
+                if (byColor?.quad != null && colorShares in 0.10..0.90) {
                     docResult = byColor
                     AppLog.add(
                         "تشخیص زنده: مسیر خاکستری برگه را نیافت؛ ماسک رنگ (اشباع≤" +
