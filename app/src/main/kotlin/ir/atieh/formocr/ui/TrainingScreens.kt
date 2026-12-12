@@ -879,7 +879,6 @@ private fun RegionPicker(
  * installed and nothing is copied into the app; the report is the whole product
  * of this button, which is why the button does not say «وارد کردن».
  */
-@Composable
 /**
  * The entry to the visual workspace.
  *

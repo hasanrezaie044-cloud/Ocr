@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package ir.atieh.formocr.ui
 
 import android.graphics.Bitmap
@@ -305,9 +307,14 @@ fun CellWorkspaceScreen(
                         }
                     }
                 } else {
+                    // Local copies: `page`/`preview` are delegated properties, so the
+                    // compiler cannot smart-cast them and `!!` inside a lambda would
+                    // be a crash waiting for a race.
+                    val shownPage = page ?: return@Column
+                    val shownPreview = preview ?: return@Column
                     PageView(
-                        page = page!!,
-                        preview = preview!!,
+                        page = shownPage,
+                        preview = shownPreview,
                         mode = mode,
                         cells = cells?.boxes.orEmpty(),
                         selected = selected,
@@ -334,7 +341,7 @@ fun CellWorkspaceScreen(
                                     message = "داخل یکی از خانه‌های شبکه بزنید."
                                 }
                             } else {
-                                val hit = regions.indexOfFirst { it.contains(x, y, page) }
+                                val hit = regions.indexOfFirst { it.contains(x, y, shownPage) }
                                 if (hit >= 0) {
                                     activeRegion = hit
                                     prediction = null
@@ -345,7 +352,7 @@ fun CellWorkspaceScreen(
                         },
                         onRegionDrag = { index, dx, dy, handle ->
                             if (index in regions.indices) {
-                                regions[index] = regions[index].moved(dx, dy, handle, page)
+                                regions[index] = regions[index].moved(dx, dy, handle, shownPage)
                             }
                         }
                     )
@@ -409,7 +416,7 @@ fun CellWorkspaceScreen(
                         onRead = {
                             val rect = when (mode) {
                                 Mode.TABLE -> cells?.boxes?.getOrNull(selected)?.rect()
-                                Mode.FREE -> regions.getOrNull(activeRegion)?.pixels(page)
+                                Mode.FREE -> regions.getOrNull(activeRegion)?.pixels(shownPage)
                             }
                             if (rect == null) message = "اول یک خانه یا ناحیه انتخاب کنید." else loadReading(rect)
                         },
@@ -419,7 +426,7 @@ fun CellWorkspaceScreen(
                                     save(b.rect(), "cell", b.json("cell"))
                                 }
                                 Mode.FREE -> regions.getOrNull(activeRegion)?.let { r ->
-                                    save(r.pixels(page), "region", r.json())
+                                    save(r.pixels(shownPage), "region", r.json())
                                 }
                             }
                         },

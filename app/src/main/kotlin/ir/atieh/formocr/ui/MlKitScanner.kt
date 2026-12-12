@@ -368,8 +368,8 @@ fun rememberMlKitScanner(
         // abort, and one of the two causes this app can actually fix.  Refusing
         // to launch in that state (with a message that says "a moment") is better
         // than a phantom failure the user cannot act on.
-        val lifecycle = activity.lifecycle
-        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+        val lifecycle = (activity as? androidx.lifecycle.LifecycleOwner)?.lifecycle
+        if (lifecycle != null && !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
             handle.launchedWhileResumed = false
             handle.running = false
             AppLog.add(
@@ -399,7 +399,7 @@ fun rememberMlKitScanner(
         }
         AppLog.add(
             "اسکنر ML Kit: پیش‌بررسی Play Services کد=$status · ${gmsVersion(activity) ?: "نسخه نامشخص"} · " +
-                "وضعیت=${activity.lifecycle.currentState}"
+                "وضعیت=${(activity as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.currentState ?: "?"}"
         )
         if (status != ConnectionResult.SUCCESS) {
             // ApiException in this Play Services version can only be built from a
