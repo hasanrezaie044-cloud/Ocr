@@ -5,6 +5,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -283,7 +284,7 @@ fun FormOcrNavHost(
             )
         }
         composable(Routes.SETTINGS) {
-            val mode by androidx.compose.runtime.remember {
+            var mode by androidx.compose.runtime.remember {
                 androidx.compose.runtime.mutableStateOf(vm.scanPresentMode())
             }
             SettingsV5(

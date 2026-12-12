@@ -90,7 +90,7 @@ val MainNavItems: List<Pair<String, ImageVector>> = listOf(
 @Composable
 fun HomeV5(
     records: List<Record>,
-    progress: AppState.Progress?,
+    progress: AppViewModel.Progress?,
     autoProcess: Boolean,
     busy: String?,
     onOpen: (Long) -> Unit,
