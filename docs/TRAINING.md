@@ -255,3 +255,109 @@ python promote.py --candidate /tmp/run/model_card.json   # exit 0 promote, 3 blo
 On a phone: **مرکز آموزش OCR** on the home screen → collect samples while
 reviewing → export zip → train on a computer → import `model.onnx` +
 `charset.txt` + `model_card.json` (packed as a zip) → trial → promote.
+
+---
+
+## 9. The two lanes, and why they are separate (1.15.0)
+
+Until 1.14.0 a model reached the phone by hand: export the dataset, carry the zip
+to a computer, train, zip the model, copy it over. That is three manual steps too
+many, and one of them went wrong in production — an exported **dataset** was
+imported into the **ONNX installer** and produced
+`IllegalStateException: No .onnx file found in package`.
+
+The fix is not a better error message. It is two lanes that cannot be confused,
+because each one inspects the file's *content* before it does anything:
+
+| | dataset lane | model lane |
+|---|---|---|
+| a zip that is… | `manifest.json` + `samples.jsonl` (+ `samples/`) | at least one `.onnx` |
+| where it goes | `training/inbox/<sha256[:32]>.zip` in the user's repo | app files, via the model registry |
+| what it changes | nothing on the phone | the active model, after verification |
+| what reads it | `DatasetPackage` (phone), `dataset.py` (trainer) | `OnnxInspector` (phone), `verify_onnx.py` (CI) |
+| what can go wrong | small split, leaked document, missing image | wrong graph, wrong class count, truncated download |
+
+`DatasetPackage.sniff` reads only the zip's central directory, so a 3 MB dataset
+is classified without inflating a single entry, and the model manager refuses a
+dataset **by name** before it unpacks anything.
+
+### 9.1 Dataset lane
+1. The user labels cells and verifies them; samples stay in `filesDir` until the
+   user presses «بارگذاری مجموعه».
+2. `DatasetExporter` writes `manifest.json` (schema 1, `target`, per-model
+   `targets`, counts, categories), `README.txt`, `samples.jsonl`
+   (one compact object per line) and `samples/<split>/<id>.png`.
+3. `DatasetPackage.read` re-reads that zip on the phone and reports what the
+   trainer will see — before anything is uploaded. Problems are shown in Persian
+   and nothing is sent.
+4. `DatasetUploader` hashes the zip, checks `training/inbox/<hash>.zip`, PUTs it
+   through the Contents API (a 422 means "already there", which is the
+   deduplication), then dispatches `ocr-train.yml` with the path and the digest.
+5. The local samples are **never** deleted: not on success, not on failure, not
+   on retry.
+
+### 9.2 Model lane
+1. `ocr-model-publish.yml` uploads `formocr-<target>-<version>.zip` and
+   `model_index.json` to the moving release tag `models-latest`.
+2. The phone polls that catalogue (`ModelUpdater.check`), compares versions, and
+   offers an update. Nothing installs on its own.
+3. Install is an ordered chain and every step can refuse:
+   size → SHA-256 → flat unpack (zip-slip safe) → `OnnxInspector.verify` (graph
+   contract + a real forward pass with ONNX Runtime) → install as *trial* →
+   promotion gate → `reloadTextReader()`.
+4. If the reader cannot load the new model, the previous one is restored and the
+   message says which model is active. A trial model that the gate blocks stays
+   installed-but-inactive, so the production model is untouched.
+
+### 9.3 What the user configures
+Settings → «همگام‌سازی آموزش (اختیاری)»: owner, repository, branch, and a
+fine-grained token with
+
+| scope | why |
+|---|---|
+| Contents: read/write | write the dataset to `training/inbox`, read the release catalogue |
+| Actions: read/write | dispatch the training workflow |
+| Metadata: read | mandatory for any fine-grained token |
+
+The token is encrypted with an AES-256-GCM key held in the Android Keystore
+(alias `formocr-github-token`), never logged, never written in plain text, and
+removable with one button. **No token is ever compiled into the APK.** A public
+repository needs no token to *read* the catalogue, so model updates work before
+any token is entered.
+
+### 9.4 The workflows
+
+| workflow | trigger | does |
+|---|---|---|
+| `ocr-dataset-validate.yml` | push to `training/inbox/**.zip`, or dispatch | reads the zip with the trainer's own reader, runs the fast pipeline tests, keeps the report |
+| `ocr-train.yml` | dispatch (from the app) | validate → train → evaluate (ONNX Runtime + gate) → publish |
+| `ocr-model-publish.yml` | called by `ocr-train`, or dispatch | verifies again, bundles, updates the catalogue, uploads the release assets |
+
+A dataset that cannot be trained on, an export that ONNX Runtime rejects, or a
+run the gate blocks all end red with **no release**: the phones keep the model
+they have, and the job summary says which check refused it.
+
+### 9.5 Network, precisely
+
+| what | when | host |
+|---|---|---|
+| dataset upload | only when the user presses the upload button | `api.github.com` |
+| workflow dispatch | same moment | `api.github.com` |
+| catalogue / model download | manual or periodic check, over the user's connection | `api.github.com`, `github.com`, `*.githubusercontent.com` |
+
+Recognition, scanning, review, exports and the whole OCR pipeline open no socket;
+CI asserts that `pipeline/` contains no network code, that cleartext HTTP is
+refused, and that `network_security_config.xml` names only GitHub. With no
+repository configured, the app never touches the network at all.
+
+### 9.6 Verified, and not
+
+Executed in CI on 2026-12-12: `ocr-dataset-validate` (run 48986323865, green on a
+real 40-line export), the end-to-end zip → train → ONNX → verify → bundle step,
+`verify_onnx.py` against the shipped `digits_crnn.onnx` (11 classes, 2 ms), and
+`package_model.py` producing a catalogue that the app's parser accepts.
+
+**Not verified:** a real upload from a phone to a real repository, and a real
+model download onto a device. Both need a device and a GitHub account with a
+token; the code paths are covered by unit tests and by the workflow runs above,
+but "it works on my phone" has not been written here because it has not happened.
