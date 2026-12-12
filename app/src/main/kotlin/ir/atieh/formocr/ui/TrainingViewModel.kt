@@ -59,6 +59,20 @@ import kotlin.math.roundToInt
  * the resulting ONNX file is imported back and stays in trial mode until the
  * promotion gate accepts it.
  */
+/**
+ * What the model-import pipeline has actually done so far.
+ *
+ * The screen renders these steps as they are appended, so a refused import shows
+ * exactly which check failed instead of a single sentence at the end. It is
+ * deliberately a plain data class: the UI cannot invent a step the view model did
+ * not record.
+ */
+data class ModelImportReport(
+    val steps: List<Pair<String, String>> = emptyList(),
+    val finished: Boolean = false,
+    val ok: Boolean = false
+)
+
 class TrainingViewModel(app: Application) : AndroidViewModel(app) {
 
     private val appCtx get() = getApplication<FormOcrApp>()
@@ -615,6 +629,9 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
 
     // -------------------------------------------------------------- models
 
+    private val _importReport = MutableStateFlow(ModelImportReport())
+    val importReport: StateFlow<ModelImportReport> = _importReport.asStateFlow()
+
     private val _registry = MutableStateFlow(RegistryState())
     val registry: StateFlow<RegistryState> = _registry.asStateFlow()
 
@@ -666,58 +683,193 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Imports a model produced by `tools/training/`.
+     * Import an ONNX model from storage.
      *
-     * A zip with `model.onnx`, `charset.txt` (text models) and `model_card.json`
-     * is what the trainer exports.  The card is installed as **trial**: it is
-     * listed, evaluated and comparable, but the recogniser keeps using the
-     * current model until [promoteModel] accepts it.
+     * Nothing about the APK is required for this to work: the file can come from
+     * a USB stick, a chat download or a trainer run on a laptop. Two shapes are
+     * accepted, both from the SAF picker:
+     *
+     *  * a **zip** with `*.onnx`, optionally `*.txt` (charset), `model_card.json`
+     *    and any vocab/config files the exporter wrote;
+     *  * a **bare `.onnx`**, with the charset picked separately when the model
+     *    needs one.
+     *
+     * The install is gated on [OnnxInspector]: the graph must parse, its input
+     * and output must match the reader's contract, and it must *run* on this
+     * phone producing finite logits of the declared shape. Anything else is
+     * refused with the reason, before a single byte is copied into the registry —
+     * "installed but never ran" was how a previous build reported success for a
+     * model that could not recognise one character.
      */
-    fun importModel(uri: Uri) {
+    fun importModel(uri: Uri, charsetUri: Uri? = null) {
         viewModelScope.launch {
             _editorBusy.value = true
+            _importReport.value = ModelImportReport(steps = listOf("خواندن فایل" to "در جریان…"))
             val report = withContext(Dispatchers.IO) {
+                val steps = ArrayList<Pair<String, String>>(6)
+                fun step(name: String, detail: String) {
+                    steps.add(name to detail)
+                    _importReport.value = ModelImportReport(steps = steps.toList())
+                    AppLog.add("مدل: $name — $detail")
+                }
                 runCatching {
-                    val tmpDir = File(appCtx.cacheDir, "model-import-${System.currentTimeMillis()}")
-                    tmpDir.mkdirs()
-                    appCtx.contentResolver.openInputStream(uri)?.use { input ->
-                        java.util.zip.ZipInputStream(input.buffered()).use { zip ->
-                            var entry = zip.nextEntry
-                            while (entry != null) {
-                                val name = entry.name.substringAfterLast('/')
-                                if (name.isNotBlank() && !entry.isDirectory) {
-                                    val target = File(tmpDir, name)
-                                    target.outputStream().use { zip.copyTo(it) }
+                    val tmpDir = File(appCtx.cacheDir, "model-import-${System.currentTimeMillis()}").apply { mkdirs() }
+                    val name = queryName(uri) ?: "model.onnx"
+                    var onnx: File
+                    var charset: File? = null
+                    var cardFile: File? = null
+                    if (name.endsWith(".zip", ignoreCase = true) || looksZipped(uri)) {
+                        appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                            var entries = 0
+                            java.util.zip.ZipInputStream(input.buffered()).use { zip ->
+                                var entry = zip.nextEntry
+                                while (entry != null) {
+                                    val entryName = entry.name.substringAfterLast('/')
+                                    if (entryName.isNotBlank() && !entry.isDirectory) {
+                                        File(tmpDir, entryName).outputStream().use { out -> zip.copyTo(out) }
+                                        entries++
+                                    }
+                                    zip.closeEntry()
+                                    entry = zip.nextEntry
                                 }
-                                zip.closeEntry()
-                                entry = zip.nextEntry
                             }
+                            step("باز کردن بسته", "$entries فایل استخراج شد")
+                        } ?: error("فایل باز نشد")
+                        val files = tmpDir.listFiles().orEmpty().toList()
+                        onnx = files.filter { it.name.endsWith(".onnx", true) }
+                            .maxByOrNull { it.length() }
+                            ?: error("در بسته هیچ فایل .onnx نبود")
+                        charset = files.filter { it.name.endsWith(".txt", true) }
+                            .firstOrNull { it.name.contains("charset", true) || it.name.contains("vocab", true) }
+                            ?: files.firstOrNull { it.name.endsWith(".txt", true) }
+                        cardFile = files.firstOrNull { it.name.equals("model_card.json", true) }
+                            ?: files.firstOrNull { it.name.endsWith(".json", true) }
+                    } else {
+                        onnx = File(tmpDir, name.substringAfterLast('/').ifBlank { "model.onnx" })
+                        appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                            onnx.outputStream().use { input.copyTo(it) }
+                        } ?: error("فایل باز نشد")
+                        step("خواندن فایل", "${onnx.length() / 1024} کیلوبایت")
+                    }
+                    charsetUri?.let { cs ->
+                        val csName = queryName(cs) ?: "charset.txt"
+                        val target = File(tmpDir, csName.substringAfterLast('/').ifBlank { "charset.txt" })
+                        appCtx.contentResolver.openInputStream(cs)?.use { input ->
+                            target.outputStream().use { input.copyTo(it) }
                         }
-                    } ?: error("فایل باز نشد")
-                    val onnx = tmpDir.listFiles()?.firstOrNull { it.name.endsWith(".onnx") }
-                        ?: error("فایل onnx در بسته نبود")
-                    val charset = tmpDir.listFiles()?.firstOrNull { it.name.endsWith(".txt") }
-                    val cardFile = File(tmpDir, "model_card.json")
+                        charset = target
+                    }
+                    if (onnx.length() < 1024) error("فایل ONNX خیلی کوچک است (${onnx.length()} بایت) — احتمالاً ناقص است")
+
+                    step("بررسی ساختار", "در حال خواندن گراف…")
+                    val graph = OnnxInspector.parse(onnx)
+                    if (graph == null) {
+                        step("بررسی ساختار", "نامعتبر")
+                        error("فایل ONNX خوانده نشد؛ ساختار آن معتبر نیست یا ناقص است.")
+                    }
+                    step(
+                        "بررسی ساختار",
+                        "${graph.inputs.size} ورودی، ${graph.outputs.size} خروجی، ${graph.nodeCount} گره" +
+                            (graph.opset?.let { "، opset $it" } ?: "")
+                    )
+
+                    val charsetLines = charset?.let { f ->
+                        f.readLines().map { it.trimEnd('\r') }.filter { it.isNotEmpty() || it == " " }
+                    }
+                    step(
+                        "قرارداد ورودی/خروجی",
+                        graph.inputs.firstOrNull()?.let { "${it.name} ${it.shapeFa} ${it.typeFa}" } ?: "بدون ورودی"
+                    )
+                    val verified = OnnxInspector.verify(graph, onnx, charsetLines)
+                    if (!verified.ok) {
+                        step("اجرای آزمایشی", "ناموفق")
+                        error(verified.structureErrorFa ?: verified.runErrorFa ?: "مدل قابل استفاده نیست")
+                    }
+                    step(
+                        "اجرای آزمایشی",
+                        "موفق — ${verified.outputFrames} فریم، ${verified.outputClasses} کلاس، ${verified.latencyMs} میلی‌ثانیه"
+                    )
+
                     val parsed = ModelStore.fromCardText(
-                        runCatching { cardFile.readText() }.getOrElse { "" },
+                        runCatching { cardFile?.readText() ?: "" }.getOrElse { "" },
                         fallbackName = onnx.nameWithoutExtension
                     )
+                    val id = parsed.id.ifBlank { "local-" + System.currentTimeMillis() }
                     val card = parsed.copy(
-                        file = "${parsed.id}.onnx",
-                        charsetFile = charset?.let { "${parsed.id}.charset.txt" },
-                        status = ir.atieh.formocr.pipeline.training.ModelStatus.TRIAL
+                        id = id,
+                        file = "$id.onnx",
+                        charsetFile = charset?.let { "$id.charset.txt" },
+                        status = ir.atieh.formocr.pipeline.training.ModelStatus.TRIAL,
+                        notes = buildString {
+                            append("از فایل خارجی نصب شد. ")
+                            verified.notesFa.forEach { append(it).append(" · ") }
+                            append("اجرای آزمایشی ${verified.latencyMs} میلی‌ثانیه.")
+                        }
                     )
+                    step("نصب در حافظهٔ داخلی", "در جریان…")
                     val next = ModelStore.install(modelsDir, _registry.value, card, onnx, charset)
-                    tmpDir.deleteRecursively()
                     _registry.value = next
-                    "مدل آزمایشی «${card.name}» نصب شد (CER ${card.cer ?: "?"})"
+                    tmpDir.deleteRecursively()
+                    step("ثبت در فهرست مدل‌ها", "«${card.name}» به‌صورت آزمایشی")
+                    "مدل «${card.name}» نصب و آزمایش شد؛ برای فعال‌شدن باید از دروازهٔ ارتقا بگذرد."
                 }.getOrElse { t ->
                     AppLog.add("مدل: نصب ناموفق", t)
+                    steps.add("نتیجه" to "ناموفق")
                     "نصب مدل ناموفق: ${t.message ?: t.javaClass.simpleName}"
                 }
             }
             _editorBusy.value = false
+            _importReport.value = ModelImportReport(
+                steps = _importReport.value.steps + ("نتیجه" to report),
+                finished = true
+            )
             _message.value = report
+        }
+    }
+
+    /** A readable file name for a SAF Uri, which does not carry one. */
+    private fun queryName(uri: Uri): String? = runCatching {
+        appCtx.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+            if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+        }
+    }.getOrNull()
+
+    /** True when the stream starts with the zip magic, whatever the name says. */
+    private fun looksZipped(uri: Uri): Boolean = runCatching {
+        appCtx.contentResolver.openInputStream(uri)?.use { input ->
+            val head = ByteArray(4)
+            val read = input.read(head)
+            read == 4 && head[0] == 0x50.toByte() && head[1] == 0x4B.toByte()
+        } ?: false
+    }.getOrDefault(false)
+
+    /**
+     * Removes a trial model and its files.
+     *
+     * A model in production is refused by [RegistryOps.discard] and the user is
+     * told to roll back first: deleting the file the recogniser is currently
+     * using would leave the app reading with a missing graph until restart.
+     */
+    fun deleteModel(id: String) {
+        val state = _registry.value
+        val card = state.models.firstOrNull { it.id == id }
+        val next = RegistryOps.discard(state, id)
+        if (card == null || next == null) {
+            _message.value = if (card?.status == ir.atieh.formocr.pipeline.training.ModelStatus.PRODUCTION)
+                "این مدل در حال استفاده است؛ اول «بازگشت به نسخهٔ قبل» را بزنید."
+            else "این مدل پیدا نشد."
+            return
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                ModelStore.update(modelsDir, next)
+                runCatching { ModelStore.fileOf(modelsDir, card).delete() }
+                runCatching { card.charsetFile?.let { File(modelsDir, it).delete() } }
+            }
+            _registry.value = next
+            AppLog.add("مدل: «${card.name}» حذف شد")
+            _message.value = "مدل «${card.name}» حذف شد."
         }
     }
 

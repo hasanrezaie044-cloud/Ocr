@@ -774,9 +774,31 @@ fun ModelManagerScreen(vm: TrainingViewModel, onBack: () -> Unit) {
     val message by vm.message.collectAsStateWithLifecycle()
     var confirmRollback by remember { mutableStateOf(false) }
 
+    // Two pickers, because a model is two files: the graph, and (for text) the
+    // character table it was trained against. The graph is held until the user
+    // either attaches the charset or explicitly installs without one.
+    var pendingOnnx by remember { mutableStateOf<Uri?>(null) }
+    var pendingName by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember { mutableStateOf<ir.atieh.formocr.pipeline.training.ModelCard?>(null) }
+    val importReport by vm.importReport.collectAsStateWithLifecycle()
     val importer = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri: Uri? -> uri?.let { vm.importModel(it) } }
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            pendingOnnx = uri
+            pendingName = uri.lastPathSegment?.substringAfterLast('/')
+        }
+    }
+    val charsetPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        val onnx = pendingOnnx
+        if (uri != null && onnx != null) {
+            vm.importModel(onnx, charsetUri = uri)
+            pendingOnnx = null
+            pendingName = null
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -804,19 +826,78 @@ fun ModelManagerScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("مدل‌ها", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text(
-                            "مدلی که با tools/training آموزش دیده و ارزیابی شده را از فایل زیپ نصب کنید. " +
-                                "مدل تازه همیشه «آزمایشی» است و تنها با سنجهٔ بهتر و بدون افت در دسته‌های دیگر فعال می‌شود.",
+                            "فایل ONNX را از حافظهٔ گوشی نصب کنید — به همراه فایل نویسه‌ها (charset) یا " +
+                                "در یک بستهٔ zip. پیش از نصب، ساختار گراف خوانده می‌شود، ورودی/خروجی با " +
+                                "قرارداد خواننده سنجیده می‌شود و مدل یک‌بار واقعاً اجرا می‌شود؛ اگر هر کدام " +
+                                "رد شود، نصب انجام نمی‌شود.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (pendingOnnx != null) {
+                            Card(
+                                colors = androidx.compose.material3.CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer
+                                )
+                            ) {
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(
+                                        "فایل انتخاب‌شده: ${pendingName ?: "—"}",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                    Text(
+                                        "برای مدل متن، فایل نویسه‌ها لازم است؛ بدون آن تعداد کلاس‌ها " +
+                                            "قابل بررسی نیست.",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = { charsetPicker.launch(arrayOf("text/plain", "*/*")) },
+                                            shape = RoundedCornerShape(16.dp)
+                                        ) { Text("انتخاب نویسه‌ها و نصب", fontSize = 12.sp) }
+                                        OutlinedButton(
+                                            onClick = {
+                                                vm.importModel(pendingOnnx!!)
+                                                pendingOnnx = null
+                                                pendingName = null
+                                            },
+                                            shape = RoundedCornerShape(16.dp)
+                                        ) { Text("نصب بدون نویسه‌ها", fontSize = 12.sp) }
+                                        OutlinedButton(
+                                            onClick = { pendingOnnx = null; pendingName = null },
+                                            shape = RoundedCornerShape(16.dp)
+                                        ) { Text("انصراف", fontSize = 12.sp) }
+                                    }
+                                }
+                            }
+                        }
+                        if (importReport.steps.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                importReport.steps.forEach { (step, detail) ->
+                                    Row(Modifier.fillMaxWidth()) {
+                                        Text(
+                                            step,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.width(112.dp)
+                                        )
+                                        Text(
+                                            detail,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
-                                onClick = { importer.launch("application/zip") },
+                                onClick = { importer.launch(arrayOf("application/octet-stream", "application/zip", "*/*")) },
                                 shape = RoundedCornerShape(18.dp)
                             ) {
                                 Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("نصب مدل", fontSize = 12.sp)
+                                Text("نصب مدل از حافظه", fontSize = 12.sp)
                             }
                             OutlinedButton(
                                 onClick = { confirmRollback = true },
@@ -854,7 +935,12 @@ fun ModelManagerScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                 }
                 items(cards, key = { it.id }) { card ->
                     val gate = if (card.status == ModelStatus.TRIAL) vm.gateFor(card.id) else null
-                    ModelCardView(card = card, gate = gate, onPromote = { vm.promoteModel(card.id) })
+                    ModelCardView(
+                        card = card,
+                        gate = gate,
+                        onPromote = { vm.promoteModel(card.id) },
+                        onDelete = { confirmDelete = card }
+                    )
                 }
             }
         }
@@ -881,13 +967,34 @@ fun ModelManagerScreen(vm: TrainingViewModel, onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { confirmRollback = false }) { Text("انصراف") } }
         )
     }
+
+    confirmDelete?.let { card ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("حذف مدل «${card.name}»؟") },
+            text = {
+                Text(
+                    "فایل مدل و فایل نویسه‌های آن از حافظهٔ داخلی پاک می‌شوند. " +
+                        "مدلی که در حال استفاده است حذف نمی‌شود؛ اول باید نسخهٔ قبلی را فعال کنید."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deleteModel(card.id)
+                    confirmDelete = null
+                }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("انصراف") } }
+        )
+    }
 }
 
 @Composable
 private fun ModelCardView(
     card: ir.atieh.formocr.pipeline.training.ModelCard,
     gate: ir.atieh.formocr.pipeline.training.PromotionGate.Decision?,
-    onPromote: () -> Unit
+    onPromote: () -> Unit,
+    onDelete: () -> Unit = {}
 ) {
     val statusColor = when (card.status) {
         ModelStatus.PRODUCTION -> ReviewColors.confident
@@ -932,14 +1039,21 @@ private fun ModelCardView(
                 )
             }
             if (card.status == ModelStatus.TRIAL) {
-                Button(
-                    onClick = onPromote,
-                    enabled = gate?.promote == true,
-                    shape = RoundedCornerShape(18.dp)
-                ) {
-                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("فعال‌سازی این نسخه", fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onPromote,
+                        enabled = gate?.promote == true,
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("فعال‌سازی این نسخه", fontSize = 12.sp)
+                    }
+                    OutlinedButton(onClick = onDelete, shape = RoundedCornerShape(18.dp)) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("حذف", fontSize = 12.sp)
+                    }
                 }
             }
         }
