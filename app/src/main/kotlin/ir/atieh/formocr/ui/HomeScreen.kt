@@ -199,19 +199,52 @@ fun HomeScreen(
     confirmDelete?.let { rec ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
-            title = { Text("حذف فرم؟") },
+            shape = RoundedCornerShape(FormOcrRadius.card),
+            // The icon carries the warning so the title can stay short.
+            icon = {
+                Box(
+                    Modifier
+                        .size(56.dp)
+                        .background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(18.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            },
+            title = { Text("حذف فرم؟", style = MaterialTheme.typography.titleLarge) },
             text = {
-                Text("فرم «${rec.pageLabel ?: "بدون شماره"}» و همهٔ مقادیر استخراج‌شده و اصلاحات آن حذف می‌شود. این کار برگشت‌پذیر نیست.")
+                Text(
+                    "فرم «${rec.pageLabel ?: "بدون شماره"}» و همهٔ مقادیر استخراج‌شده و اصلاحات آن حذف می‌شود. این کار برگشت‌پذیر نیست.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    onDelete(rec.id)
-                    confirmDelete = null
-                    results = results?.filterNot { it.id == rec.id }
-                }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+                Button(
+                    onClick = {
+                        onDelete(rec.id)
+                        confirmDelete = null
+                        results = results?.filterNot { it.id == rec.id }
+                    },
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("حذف کن", style = MaterialTheme.typography.labelLarge)
+                }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = null }) { Text("انصراف") }
+                TextButton(onClick = { confirmDelete = null }, shape = RoundedCornerShape(50)) {
+                    Text("انصراف", style = MaterialTheme.typography.labelLarge)
+                }
             }
         )
     }
@@ -284,7 +317,7 @@ private fun HomeTab(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(FormOcrRadius.chip))
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -305,7 +338,7 @@ private fun HomeTab(
             label = { Text("جست‌وجو در مقصد، مبدأ، ماه، شماره صفحه") },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             singleLine = true,
-            shape = RoundedCornerShape(16.dp)
+            shape = RoundedCornerShape(FormOcrRadius.chip)
         )
 
         if (progress != null && !progress.finished) {
@@ -405,7 +438,7 @@ private fun NotificationsTab(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(FormOcrRadius.chip))
                     .padding(14.dp)
             ) {
                 Text(title, style = MaterialTheme.typography.titleSmall)
@@ -734,7 +767,7 @@ private fun NavPillItem(
     val idle = MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(FormOcrRadius.cardSmall))
             .clickable(onClick = onClick)
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
