@@ -124,3 +124,19 @@ Material Symbols (Rounded, weight 400، optical 24): `photo_camera`, `image`, `p
 | ۱۷ نمایشگر تیره | `17-dark-viewer.png` |
 | ۲۰ راهنمای چیدمان | `20-android.png` |
 | ۲۱ کتابخانهٔ اجزا | `21-components.png` |
+
+## ۸) وضعیت پیاده‌سازی
+
+| مرحله | فایل | وضعیت |
+|---|---|---|
+| فونت Shabnam (۴ وزن) | `app/src/main/res/font/shabnam_*.ttf` | ✅ |
+| پالت + تایپوگرافی + Shapes | `ui/theme/Theme.kt` | ✅ |
+| توکن‌ها (فاصله، شعاع، رنگ‌های وضعیت) | `ui/theme/Tokens.kt` | ✅ |
+| کیت اجزا (کارت، دکمهٔ pill، چیپ، سرصفحه) | `ui/theme/FormOcrComponents.kt` | ✅ |
+| نوار پیمایش شناور | `ui/HomeScreen.kt` (`AppBottomBar`, `NavPillItem`) | ✅ |
+| کارت رکورد ۲۸dp + چیپ وضعیت | `ui/HomeScreen.kt` (`RecordCard`) | ✅ |
+| دیالوگ تأیید آیکن‌دار | `ui/HomeScreen.kt` (`confirmDelete`) | ✅ |
+| هیروی گرادیانی + CTA لیمویی | `ui/HomeScreen.kt` (`HeroScanCard`) | ✅ |
+| دکمه‌های خروجی و چیپ‌های اطمینان | `ui/ReviewScreen.kt` | ✅ |
+| کارت‌های تنظیمات ۲۲dp | `ui/SettingsScreen.kt` | ✅ |
+| بازبینی آموزشی/آزمایشی | `ui/TrainingScreens.kt` — از `shapes.medium` تم ارث می‌برد | نیمه‌خودکار |
