@@ -6,9 +6,10 @@ and by what, and what remains open. Nothing here is marked done on the strength 
 a design file or a config: the build, the tests and the published APK are named
 where they are the evidence.
 
-Build: `1997077` → `formocr-1997077.apk` (38,399,096 B) on the `latest` release,
-arm64-v8a, versionName 1.13.0 / versionCode 19. The next commit after it
-(`1.13.0` + the scan-review warning cap) is rebuilt by the same CI job.
+Build: `ab83a68` → `formocr-ab83a68.apk` (38,399,096 B) on the `latest` release,
+arm64-v8a, versionName 1.13.0 / versionCode 19, from the last green CI run
+([`48970353124`](https://github.com/hasanrezaie044-cloud/Ocr/actions/runs/48970353124))
+with all five jobs green.
 
 ## 1. What changed
 
@@ -81,7 +82,7 @@ executable without a device; **open** = not done.
 | 15 | Large images and multi-page PDFs do not ANR | pass (inspection) | Decode and page counting on `Dispatchers.IO`, scan has a timeout, single-flight guards, up-front downscale. |
 | 16 | App stays offline | pass | CI asserts the APK has no `INTERNET` permission, and the build fails if it does. |
 | 17 | Existing OCR behaviour preserved | pass | Unit tests (`testDebugUnitTest` + `testReleaseUnitTest`) green in the same job that packages the APK; scanner benchmark and layout model jobs green. |
-| 18 | Version bumped, release APK built and published | pass | `formocr-1997077.apk`, 38,399,096 B, release 1.13.0 / 19, arm64, signing recorded by CI. |
+| 18 | Version bumped, release APK built and published | pass | `formocr-ab83a68.apk`, 38,399,096 B, release 1.13.0 / 19, arm64, signer recorded by CI. |
 
 ## 3. CI workaround worth keeping
 
