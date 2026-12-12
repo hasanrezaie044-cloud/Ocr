@@ -461,6 +461,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Presentation image for [scanMode]; computed off the main thread. */
+    /**
+     * How much the stored page was shrunk when it was decoded for the viewer.
+     *
+     * The cell rectangles in the database are in the stored page's own pixel
+     * space.  Reopening a record decodes the JPEG to a working width
+     * (CaptureBudget), so the two spaces differ by this factor and every overlay
+     * drawn without it lands on the wrong rows — the reported "eye on row 1
+     * highlights row 3".  It is measured from the decoded size against the file's
+     * real size, never guessed and never a fixed offset.
+     */
+    private val _openImageScale = MutableStateFlow(1f)
+    val openImageScale: StateFlow<Float> = _openImageScale.asStateFlow()
+
     private val _displayImage = MutableStateFlow<Gray?>(null)
     val displayImage: StateFlow<Gray?> = _displayImage.asStateFlow()
 
@@ -675,12 +688,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _openRecordId.value = id
                 _openCells.value = withContext(Dispatchers.IO) { dao.cells(id) }
                 val path = rec?.imagePath
-                _openImage.value = withContext(Dispatchers.IO) {
+                val loaded = withContext(Dispatchers.IO) {
                     if (path == null) null
                     else runCatching {
                         ImageLoader.fromFile(
                             java.io.File(java.io.File(appCtx.filesDir, "pages"), path)
-                        )?.gray
+                        )
                     }.getOrElse { t ->
                         ir.atieh.formocr.pipeline.CrashLog.record("خواندن تصویر رکورد ناموفق", t)
                         null

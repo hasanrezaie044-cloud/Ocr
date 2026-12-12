@@ -349,6 +349,49 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /**
+     * Opens one table cell of a drawn grid for transcription.
+     *
+     * This is the "tap a cell, correct the file" route: the grid was produced by
+     * the detector, the reviewer taps the cell that is wrong, sees its crop and
+     * types the true text. The saved sample carries that crop, the text, the
+     * category and the row/column it came from — nothing is synthesised.
+     */
+    fun labelCell(
+        page: Gray,
+        rect: IntArray,
+        row: Int,
+        column: Int,
+        groupHint: String?,
+        guess: SampleCategory
+    ) {
+        _editorImage.value = page
+        _editorRect.value = intArrayOf(
+            rect[0].coerceIn(0, page.w - 1),
+            rect[1].coerceIn(0, page.h - 1),
+            rect[2].coerceIn(1, page.w),
+            rect[3].coerceIn(1, page.h)
+        )
+        _editorText.value = ""
+        _editorEngine.value = null
+        _editorCategory.value = guess
+        if (editorGroup.isBlank() || groupHint != null) {
+            editorGroup = groupHint ?: ("layout-" + System.currentTimeMillis())
+        }
+        _message.value = "خانهٔ ردیف ${PersianText.toPersianDigits((row + 1).toString())}، " +
+            "ستون ${PersianText.toPersianDigits((column + 1).toString())} — متن صحیح را بنویسید."
+        AppLog.add(
+            "آزمایشگاه: خانهٔ r${row + 1}c${column + 1} برای برچسب‌گذاری باز شد " +
+                "(برش ${rect[2] - rect[0]}×${rect[3] - rect[1]})"
+        )
+    }
+
+    fun clearEditorSelection() {
+        _editorRect.value = null
+        _editorText.value = ""
+        _editorEngine.value = null
+    }
+
     fun setCategory(c: SampleCategory) {
         _editorCategory.value = c
     }
@@ -737,9 +780,14 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
                             step("باز کردن بسته", "$entries فایل استخراج شد")
                         } ?: error("فایل باز نشد")
                         val files = tmpDir.listFiles().orEmpty().toList()
+                        val names = files.joinToString("، ") { it.name }.take(400)
+                        AppLog.add("مدل: محتوای بسته — $names")
                         onnx = files.filter { it.name.endsWith(".onnx", true) }
                             .maxByOrNull { it.length() }
-                            ?: error("در بسته هیچ فایل .onnx نبود")
+                            ?: error(
+                                "در بسته هیچ فایل .onnx نبود. فایل‌های داخل بسته: " +
+                                    (names.ifBlank { "(خالی)" })
+                            )
                         charset = files.filter { it.name.endsWith(".txt", true) }
                             .firstOrNull { it.name.contains("charset", true) || it.name.contains("vocab", true) }
                             ?: files.firstOrNull { it.name.endsWith(".txt", true) }
@@ -760,7 +808,9 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         charset = target
                     }
-                    if (onnx.length() < 1024) error("فایل ONNX خیلی کوچک است (${onnx.length()} بایت) — احتمالاً ناقص است")
+                    if (onnx.length() < 1024) {
+                        error("فایل ONNX خیلی کوچک است (${onnx.length()} بایت) — احتمالاً ناقص است")
+                    }
 
                     step("بررسی ساختار", "در حال خواندن گراف…")
                     val graph = OnnxInspector.parse(onnx)

@@ -53,6 +53,7 @@ fun FormOcrNavHost(
     val scanning by vm.scanning.collectAsStateWithLifecycle()
     val sessionPages by vm.sessionPages.collectAsStateWithLifecycle()
     val lastScanTrace by vm.lastScanTrace.collectAsStateWithLifecycle()
+    val openImageScale by vm.openImageScale.collectAsStateWithLifecycle()
     // Exporting writes to a content:// Uri through the ContentResolver, so it
     // needs a Context -- and it is suspend, because the write is IO.  The
     // handlers below are click callbacks, which are not coroutines, so they
@@ -243,6 +244,7 @@ fun FormOcrNavHost(
         composable(Routes.REVIEW) {
             ReviewScreen(
                 onRename = { title -> openRecord?.id?.let { vm.rename(it, title) } },
+                pageScale = openImageScale,
                 record = openRecord,
                 cells = openCells,
                 image = openImage,

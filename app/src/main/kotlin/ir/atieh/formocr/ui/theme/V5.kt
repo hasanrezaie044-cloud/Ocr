@@ -12,6 +12,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.calculateBottomPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -379,6 +384,10 @@ fun AppNavBar(
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            // Sit above the system navigation bar instead of under it: on a
+            // three-button device the bar is ~48dp, which is more than the nav's
+            // own 22dp margin.
+            .navigationBarsPadding()
             .height(FormOcrSpacing.navHeight),
         shape = RoundedCornerShape(FormOcrSpacing.navHeight / 2),
         color = FormOcrColors.ink,
@@ -423,6 +432,23 @@ fun AppNavBar(
             }
         }
     }
+}
+
+/**
+ * Bottom padding a scrolling screen needs so its last row clears both the floating
+ * nav and the system navigation bar.
+ *
+ * The nav's own margin was accounted for by [FormOcrSpacing.navInset], but on a
+ * phone with the three-button bar the *system* inset sits below it — the 1.13.0
+ * screenshots show the last card sliding under the gesture bar.  One helper, used
+ * by every screen, keeps the two from drifting apart again.
+ */
+@Composable
+fun navContentInset(): Dp {
+    val system = androidx.compose.foundation.layout.WindowInsets.navigationBars
+        .asPaddingValues()
+        .calculateBottomPadding()
+    return FormOcrSpacing.navInset + system
 }
 
 /** Standard page padding for a scrolling screen whose host draws the nav. */

@@ -58,6 +58,7 @@ import ir.atieh.formocr.ui.theme.FormOcrRadius
 import ir.atieh.formocr.ui.theme.FormOcrSpacing
 import ir.atieh.formocr.ui.theme.HazeBackground
 import ir.atieh.formocr.ui.theme.PrimaryPill
+import ir.atieh.formocr.ui.theme.navContentInset
 import ir.atieh.formocr.ui.theme.SectionRow
 import ir.atieh.formocr.ui.theme.StatStrip
 import ir.atieh.formocr.ui.theme.Tag
@@ -119,7 +120,7 @@ fun HomeV5(
                 start = FormOcrSpacing.screen,
                 end = FormOcrSpacing.screen,
                 top = 10.dp,
-                bottom = FormOcrSpacing.navInset
+                bottom = navContentInset()
             ),
             verticalArrangement = Arrangement.spacedBy(FormOcrSpacing.cardGap)
         ) {

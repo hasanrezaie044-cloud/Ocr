@@ -140,7 +140,16 @@ fun ReviewScreen(
      */
     onSaveSample: ((Cell, String) -> Unit)? = null,
     /** Renames the scan from the details tab; null restores the printed label. */
-    onRename: (String?) -> Unit = {}
+    onRename: (String?) -> Unit = {},
+    /**
+     * Stored-page pixels per decoded-page pixel.
+     *
+     * The cell rectangles are in the stored page's space; the viewer decodes that
+     * page at a working width, so this factor is what maps one to the other.  It
+     * comes from the loader (real file size vs decoded size) and is 1 for a page
+     * that was not shrunk.
+     */
+    pageScale: Float = 1f
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -260,41 +269,48 @@ fun ReviewScreen(
                         // gesture bar on a full-screen phone: the 1.5.3
                         // screenshot shows «PDF / اکسل / CSV» cut in half.
                         .navigationBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    FilledTonalButton(
-                        onClick = { pdfPicker.launch("form_${record?.id ?: 0}.pdf") },
-                        modifier = Modifier.weight(1f).height(52.dp),
-                        shape = RoundedCornerShape(26.dp)
-                    ) {
-                        Icon(Icons.Default.PictureAsPdf, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("PDF")
+                    // Four exports in one row on a 360dp phone leaves ~78dp each.
+                    // A stacked icon + one short word fits that; a horizontal
+                    // icon + «اشتراک» did not, and wrapped to "اش / تر / ا ک".
+                    ExportTile("PDF", Icons.Default.PictureAsPdf, Modifier.weight(1f)) {
+                        pdfPicker.launch("form_${record?.id ?: 0}.pdf")
                     }
-                    FilledTonalButton(
-                        onClick = { xlsxPicker.launch("form_${record?.id ?: 0}.xlsx") },
-                        modifier = Modifier.weight(1f).height(52.dp),
-                        shape = RoundedCornerShape(26.dp)
-                    ) {
-                        Text("اکسل")
+                    ExportTile("اکسل", Icons.Default.List, Modifier.weight(1f)) {
+                        xlsxPicker.launch("form_${record?.id ?: 0}.xlsx")
                     }
-                    FilledTonalButton(
-                        onClick = { csvPicker.launch("form_${record?.id ?: 0}.csv") },
-                        modifier = Modifier.weight(1f).height(52.dp),
-                        shape = RoundedCornerShape(26.dp)
-                    ) {
-                        Text("CSV")
+                    ExportTile("CSV", Icons.Default.List, Modifier.weight(1f)) {
+                        csvPicker.launch("form_${record?.id ?: 0}.csv")
                     }
-                    Button(
-                        onClick = onSharePdf,
-                        modifier = Modifier.weight(1.25f).height(52.dp),
-                        shape = RoundedCornerShape(26.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                    Surface(
+                        modifier = Modifier
+                            .weight(1.15f)
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable(onClickLabel = "اشتراک PDF", onClick = onSharePdf),
+                        shape = RoundedCornerShape(20.dp),
+                        color = FormOcrColors.lime
                     ) {
-                        Icon(Icons.Default.Share, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("اشتراک")
+                        Column(
+                            Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                Icons.Default.Share,
+                                contentDescription = null,
+                                tint = FormOcrColors.limeInk,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                "اشتراک",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = FormOcrColors.limeInk,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -331,7 +347,7 @@ fun ReviewScreen(
                 )
                 1 -> ImageCompare(
                     image = image, display = display, mode = mode, onMode = onMode,
-                    cells = cells, highlightRow = imageRow
+                    cells = cells, highlightRow = imageRow, pageScale = pageScale
                 )
                 2 -> ConfidenceReport(cells = cells, record = record)
                 else -> RecordDetails(
@@ -547,6 +563,38 @@ private fun LegendDot(label: String, color: Color) {
  * segments, the selected one filled teal.  Replaces the Material TabRow whose
  * underline read as a text link and competed with the content.
  */
+/** One export control: icon above a single short word, 56dp tall, 48dp+ wide. */
+@Composable
+private fun ExportTile(
+    label: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier
+            .height(56.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClickLabel = "خروجی $label", onClick = onClick),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
 /**
  * The four tabs of the viewer: data, image, confidence, record.
  *
@@ -757,7 +805,8 @@ private fun ImageCompare(
     mode: ScanMode,
     onMode: (ScanMode) -> Unit,
     cells: List<Cell>,
-    highlightRow: Int? = null
+    highlightRow: Int? = null,
+    pageScale: Float = 1f
 ) {
     if (image == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -789,7 +838,11 @@ private fun ImageCompare(
     val shown = display ?: image
     val shownBitmap = remember(shown) { shown.previewBitmap(1600) }
 
-    Box(Modifier.fillMaxSize().background(OverlayColors.base)) {
+    // Page on top, controls *below* it.  The chips used to be drawn over the
+    // page (`align(BottomCenter)`), which covered the last printed rows — the
+    // 1.13.0 screenshot shows the caption sitting on top of row 30.
+    Column(Modifier.fillMaxSize().background(OverlayColors.base)) {
+      Box(Modifier.fillMaxWidth().weight(1f)) {
         Canvas(Modifier.fillMaxSize()) {
             // The page fills the pane (contain).  One image, edge to edge of
             // what fits, instead of a postage stamp on a matte.
@@ -806,15 +859,12 @@ private fun ImageCompare(
                 dstSize = androidx.compose.ui.unit.IntSize(dw.toInt(), dh.toInt()),
                 filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
             )
-            marked.forEach { drawCellOverlay(it, ox, oy, sc) }
+            marked.forEach { drawCellOverlay(it, ox, oy, sc, pageScale) }
         }
+      }
 
-        // ---- mode chips: frosted strip at the bottom of the page ----
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-        ) {
+        // ---- mode chips: a strip of its own, below the page ----
+        Column(Modifier.fillMaxWidth()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -904,7 +954,7 @@ private val VISIBLE_MODES = listOf(
 )
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCellOverlay(
-    cell: Cell, ox: Float, oy: Float, sc: Float
+    cell: Cell, ox: Float, oy: Float, sc: Float, pageScale: Float = 1f
 ) {
     // Cells created before geometry was stored (v2 records) carry null rects.
     // Drawing a guessed box would be a lie the reviewer cannot detect, so the
@@ -913,10 +963,22 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCellOverlay(
     val t = cell.cellTop ?: return
     val r = cell.cellRight ?: return
     val b = cell.cellBottom ?: return
+    // Rectangles are stored in the *page*'s pixel space; the pane shows the page
+    // decoded at a working width.  CellOverlayMath multiplies by exactly that
+    // ratio, so the box lands on the band the cell was cut from at any decode
+    // width and any pane size.  Without it the box drifts further from its row
+    // the further down the page it is — which is how "row 1" pointed at row 3.
+    val box = CellOverlayMath.project(
+        rect = CellOverlayMath.Rect(l.toFloat(), t.toFloat(), r.toFloat(), b.toFloat()),
+        pageToDecoded = pageScale,
+        decodedToCanvas = sc,
+        originX = ox,
+        originY = oy
+    )
     drawRect(
         color = OverlayColors.caution,
-        topLeft = Offset(ox + l * sc, oy + t * sc),
-        size = Size((r - l) * sc, (b - t) * sc),
+        topLeft = Offset(box.left, box.top),
+        size = Size(box.right - box.left, box.bottom - box.top),
         style = Stroke(width = 4f)
     )
 }

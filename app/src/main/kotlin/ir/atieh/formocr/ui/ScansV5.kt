@@ -68,6 +68,7 @@ import ir.atieh.formocr.ui.theme.GlassIconButton
 import ir.atieh.formocr.ui.theme.HazeBackground
 import ir.atieh.formocr.ui.theme.StateBlock
 import ir.atieh.formocr.ui.theme.StateKind
+import ir.atieh.formocr.ui.theme.navContentInset
 import ir.atieh.formocr.ui.theme.Tag
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -208,7 +209,7 @@ fun ScansV5(
                     contentPadding = PaddingValues(
                         start = FormOcrSpacing.screen,
                         end = FormOcrSpacing.screen,
-                        bottom = FormOcrSpacing.navInset
+                        bottom = navContentInset()
                     ),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -228,7 +229,7 @@ fun ScansV5(
                     contentPadding = PaddingValues(
                         start = FormOcrSpacing.screen,
                         end = FormOcrSpacing.screen,
-                        bottom = FormOcrSpacing.navInset
+                        bottom = navContentInset()
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {

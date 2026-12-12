@@ -72,6 +72,7 @@ import ir.atieh.formocr.ui.theme.SectionRow
 import ir.atieh.formocr.ui.theme.StateBlock
 import ir.atieh.formocr.ui.theme.StateKind
 import ir.atieh.formocr.ui.theme.Tag
+import ir.atieh.formocr.ui.theme.navContentInset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -115,7 +116,7 @@ fun SettingsV5(
                 start = FormOcrSpacing.screen,
                 end = FormOcrSpacing.screen,
                 top = 12.dp,
-                bottom = FormOcrSpacing.navInset
+                bottom = navContentInset()
             ),
             verticalArrangement = Arrangement.spacedBy(FormOcrSpacing.cardGap)
         ) {
@@ -674,7 +675,7 @@ fun DiagnosticsV5(onBack: () -> Unit) {
                         }
                     }
                 }
-                Spacer(Modifier.height(FormOcrSpacing.navInset))
+                Spacer(Modifier.height(navContentInset()))
             }
         }
     }

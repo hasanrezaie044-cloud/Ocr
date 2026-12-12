@@ -189,7 +189,7 @@ fun TrainingCenterScreen(
                     start = ir.atieh.formocr.ui.theme.FormOcrSpacing.screen,
                     end = ir.atieh.formocr.ui.theme.FormOcrSpacing.screen,
                     top = 8.dp,
-                    bottom = ir.atieh.formocr.ui.theme.FormOcrSpacing.navInset
+                    bottom = ir.atieh.formocr.ui.theme.navContentInset()
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -943,63 +943,80 @@ fun ModelManagerScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                     Spacer(Modifier.height(8.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Button(
                                             onClick = { charsetPicker.launch(arrayOf("text/plain", "*/*")) },
+                                            modifier = Modifier.fillMaxWidth().height(48.dp),
                                             shape = RoundedCornerShape(16.dp)
-                                        ) { Text("انتخاب نویسه‌ها و نصب", fontSize = 12.sp) }
+                                        ) { Text("انتخاب نویسه‌ها و نصب", maxLines = 1) }
                                         OutlinedButton(
                                             onClick = {
                                                 vm.importModel(pendingOnnx!!)
                                                 pendingOnnx = null
                                                 pendingName = null
                                             },
+                                            modifier = Modifier.fillMaxWidth().height(46.dp),
                                             shape = RoundedCornerShape(16.dp)
-                                        ) { Text("نصب بدون نویسه‌ها", fontSize = 12.sp) }
+                                        ) { Text("نصب بدون نویسه‌ها", maxLines = 1) }
                                         OutlinedButton(
                                             onClick = { pendingOnnx = null; pendingName = null },
+                                            modifier = Modifier.fillMaxWidth().height(44.dp),
                                             shape = RoundedCornerShape(16.dp)
-                                        ) { Text("انصراف", fontSize = 12.sp) }
+                                        ) { Text("انصراف", maxLines = 1) }
                                     }
                                 }
                             }
                         }
                         if (importReport.steps.isNotEmpty()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        MaterialTheme.colorScheme.surfaceVariant,
+                                        RoundedCornerShape(14.dp)
+                                    )
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 importReport.steps.forEach { (step, detail) ->
-                                    Row(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.fillMaxWidth()) {
                                         Text(
                                             step,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.width(112.dp)
+                                            maxLines = 1
                                         )
                                         Text(
                                             detail,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            modifier = Modifier.weight(1f)
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 4,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                         )
                                     }
                                 }
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = { importer.launch(arrayOf("application/octet-stream", "application/zip", "*/*")) },
-                                shape = RoundedCornerShape(18.dp)
-                            ) {
-                                Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("نصب مدل از حافظه", fontSize = 12.sp)
-                            }
-                            OutlinedButton(
-                                onClick = { confirmRollback = true },
-                                shape = RoundedCornerShape(18.dp)
-                            ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("بازگشت به نسخهٔ قبل", fontSize = 12.sp)
-                            }
+                        Button(
+                            onClick = {
+                                importer.launch(
+                                    arrayOf("application/octet-stream", "application/zip", "*/*")
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("نصب مدل از حافظه", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { confirmRollback = true },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("بازگشت به نسخهٔ قبل", maxLines = 1)
                         }
                     }
                 }

@@ -54,6 +54,7 @@ object OnnxInspector {
         val inputs: List<Tensor>,
         val outputs: List<Tensor>,
         val opset: Int?,
+        /** Number of declared inputs in the runtime (kept for the report line). */
         val nodeCount: Int,
         val initializerCount: Int,
         val irVersion: Long?
@@ -74,122 +75,65 @@ object OnnxInspector {
         val ok: Boolean get() = graph != null && structureErrorFa == null && runErrorFa == null
     }
 
-    // ------------------------------------------------------------------ parse
+    // ------------------------------------------------------------------ inspect
 
     /**
-     * Minimal protobuf reader for `ModelProto` / `GraphProto` / `ValueInfoProto`.
+     * Read the graph with ONNX Runtime itself.
      *
-     * Only the fields the app needs are decoded; everything else is skipped by
-     * length, which is how a forward-compatible reader is supposed to behave.
-     * Returning null means "this file is not an ONNX graph", not "parse failed
-     * somewhere in the middle": a truncated buffer raises and is reported.
+     * The first version of this file parsed the protobuf by hand.  On a real
+     * exported model it desynchronised after an unknown field and reported
+     * "wire type 4", then refused a perfectly good file — the import log of
+     * 2026-12-12 shows exactly that.  A protobuf reader that has to model the
+     * whole of `ModelProto` to answer "what are the inputs" is a liability; the
+     * runtime that will execute the model anyway already answers it, in the same
+     * library version that ships in the APK, and it fails with a real message
+     * ("Unsupported model IR version", "Protobuf parsing failed") instead of a
+     * wire-type enum.
+     *
+     * The trade-off is that opening the session happens twice (once here, once
+     * for the trial run).  That is a few hundred milliseconds on an import the
+     * user performs deliberately, and it buys an honest answer.
      */
     fun parse(file: File): Graph? = runCatching {
-        val bytes = file.readBytes()
-        if (bytes.size < 16) return null
-        val model = Reader(bytes)
-        var graphBytes: ByteArray? = null
-        var opset: Int? = null
-        var irVersion: Long? = null
-        while (model.hasMore()) {
-            val tag = model.varint().toInt()
-            val field = tag ushr 3
-            val wire = tag and 7
-            when {
-                field == 1 && wire == 0 -> irVersion = model.varint()
-                field == 7 && wire == 2 -> graphBytes = model.bytes()
-                field == 8 && wire == 2 -> {
-                    val op = Reader(model.bytes())
-                    var version: Int? = null
-                    while (op.hasMore()) {
-                        val t = op.varint().toInt()
-                        val f = t ushr 3
-                        if (f == 2 && (t and 7) == 0) version = op.varint().toInt() else op.skip(t and 7)
-                    }
-                    opset = version
-                }
-                else -> model.skip(wire)
-            }
+        val env = OrtEnvironment.getEnvironment()
+        val opts = OrtSession.SessionOptions().apply {
+            setIntraOpNumThreads(1)
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.NO_OPT)
         }
-        val g = graphBytes ?: return null
-        val graph = Reader(g)
-        val inputs = ArrayList<Tensor>(2)
-        val outputs = ArrayList<Tensor>(2)
-        var nodes = 0
-        var inits = 0
-        while (graph.hasMore()) {
-            val tag = graph.varint().toInt()
-            val field = tag ushr 3
-            val wire = tag and 7
-            when {
-                field == 1 && wire == 2 -> { graph.bytes(); nodes++ }
-                field == 5 && wire == 2 -> { graph.bytes(); inits++ }
-                field == 11 && wire == 2 -> parseValueInfo(graph.bytes())?.let { inputs.add(it) }
-                field == 12 && wire == 2 -> parseValueInfo(graph.bytes())?.let { outputs.add(it) }
-                else -> graph.skip(wire)
-            }
+        env.createSession(file.absolutePath, opts).use { session ->
+            val inputs = session.inputInfo.entries.map { (name, info) -> toTensor(name, info.info) }
+            val outputs = session.outputInfo.entries.map { (name, info) -> toTensor(name, info.info) }
+            if (inputs.isEmpty() || outputs.isEmpty()) return null
+            Graph(
+                inputs = inputs,
+                outputs = outputs,
+                // The runtime does not expose the opset through the session API;
+                // null is reported as "نامشخص" rather than guessed.
+                opset = null,
+                nodeCount = session.numInputs.toInt(),
+                initializerCount = 0,
+                irVersion = null
+            )
         }
-        if (inputs.isEmpty() || outputs.isEmpty()) return null
-        // Initialisers appear as graph inputs in older exporters; drop them so
-        // the UI shows the *feed* tensors, not the weights.
-        Graph(inputs, outputs, opset, nodes, inits, irVersion)
-    }.onFailure { AppLog.add("مدل: خواندن ساختار ONNX ناموفق", it) }.getOrNull()
+    }.onFailure { AppLog.add("مدل: باز کردن مدل برای بررسی ناموفق", it) }.getOrNull()
 
-    private fun parseValueInfo(bytes: ByteArray): Tensor? {
-        val r = Reader(bytes)
-        var name = ""
-        var typeBytes: ByteArray? = null
-        while (r.hasMore()) {
-            val tag = r.varint().toInt()
-            val field = tag ushr 3
-            when {
-                field == 1 && (tag and 7) == 2 -> name = String(r.bytes(), Charsets.UTF_8)
-                field == 2 && (tag and 7) == 2 -> typeBytes = r.bytes()
-                else -> r.skip(tag and 7)
-            }
-        }
-        val tb = typeBytes ?: return null
-        val tr = Reader(tb)
-        var tensorBytes: ByteArray? = null
-        while (tr.hasMore()) {
-            val tag = tr.varint().toInt()
-            if ((tag ushr 3) == 1 && (tag and 7) == 2) tensorBytes = tr.bytes() else tr.skip(tag and 7)
-        }
-        val tsr = tensorBytes?.let { Reader(it) } ?: return Tensor(name, 0, emptyList())
-        var elem = 0
-        var shapeBytes: ByteArray? = null
-        while (tsr.hasMore()) {
-            val tag = tsr.varint().toInt()
-            when {
-                (tag ushr 3) == 1 && (tag and 7) == 0 -> elem = tsr.varint().toInt()
-                (tag ushr 3) == 2 && (tag and 7) == 2 -> shapeBytes = tsr.bytes()
-                else -> tsr.skip(tag and 7)
-            }
-        }
-        val dims = ArrayList<String>(4)
-        shapeBytes?.let { sb ->
-            val sr = Reader(sb)
-            while (sr.hasMore()) {
-                val tag = sr.varint().toInt()
-                if ((tag ushr 3) == 1 && (tag and 7) == 2) {
-                    val dr = Reader(sr.bytes())
-                    var value: Long? = null
-                    var param: String? = null
-                    while (dr.hasMore()) {
-                        val t = dr.varint().toInt()
-                        when {
-                            (t ushr 3) == 1 && (t and 7) == 0 -> value = dr.varint()
-                            (t ushr 3) == 2 && (t and 7) == 2 -> param = String(dr.bytes(), Charsets.UTF_8)
-                            else -> dr.skip(t and 7)
-                        }
-                    }
-                    dims.add(param?.takeIf { it.isNotBlank() } ?: (value ?: 0L).toString())
-                } else {
-                    sr.skip(tag and 7)
-                }
-            }
-        }
-        return Tensor(name, elem, dims)
+    private fun toTensor(name: String, info: ai.onnxruntime.ValueInfo): Tensor {
+        val ti = info as? TensorInfo
+        return Tensor(
+            name = name,
+            elemType = when (ti?.type) {
+                ai.onnxruntime.OnnxJavaType.FLOAT -> 1
+                ai.onnxruntime.OnnxJavaType.UINT8 -> 2
+                ai.onnxruntime.OnnxJavaType.INT8 -> 3
+                ai.onnxruntime.OnnxJavaType.INT32 -> 6
+                ai.onnxruntime.OnnxJavaType.INT64 -> 7
+                ai.onnxruntime.OnnxJavaType.BOOL -> 9
+                ai.onnxruntime.OnnxJavaType.FLOAT16 -> 10
+                ai.onnxruntime.OnnxJavaType.DOUBLE -> 11
+                else -> 0
+            },
+            dims = (ti?.shape ?: longArrayOf()).map { if (it > 0) it.toString() else "?" }
+        )
     }
 
     // ------------------------------------------------------------------ verify
@@ -292,38 +236,4 @@ object OnnxInspector {
         return Report(graph, null, runError, frames, classes, charset?.size, latency, notes)
     }
 
-    /** A tiny libprotobuf-free reader; throws on truncation by design. */
-    private class Reader(private val data: ByteArray) {
-        private var pos = 0
-        fun hasMore() = pos < data.size
-        fun varint(): Long {
-            var shift = 0
-            var result = 0L
-            while (true) {
-                if (pos >= data.size) error("protobuf ناقص است")
-                val b = data[pos++].toInt() and 0xFF
-                result = result or ((b and 0x7F).toLong() shl shift)
-                if (b and 0x80 == 0) return result
-                shift += 7
-                if (shift > 63) error("varint بیش از حد بزرگ است")
-            }
-        }
-        fun bytes(): ByteArray {
-            val len = varint().toInt()
-            if (len < 0 || pos + len > data.size) error("طول فیلد بیرون از فایل است")
-            val out = data.copyOfRange(pos, pos + len)
-            pos += len
-            return out
-        }
-        fun skip(wire: Int) {
-            when (wire) {
-                0 -> varint()
-                1 -> pos += 8
-                2 -> pos += varint().toInt()
-                5 -> pos += 4
-                else -> error("wire type $wire پشتیبانی نمی‌شود")
-            }
-            if (pos > data.size) error("فیلد از فایل بیرون زد")
-        }
-    }
 }
