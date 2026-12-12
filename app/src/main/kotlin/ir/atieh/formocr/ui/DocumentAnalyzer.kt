@@ -292,7 +292,12 @@ class DocumentAnalyzer(
         val doc = smoothDocument(docRaw) ?: anchoredRaw?.let { q ->
             // The estimate is passed through the same smoothing as a measured
             // quad so the overlay does not jump between the two sources.
-            smoothDocument(q)
+            smoothDocument(
+                DocumentDetector.Quad(
+                    floatArrayOf(q[0], q[2], q[4], q[6]),
+                    floatArrayOf(q[1], q[3], q[5], q[7])
+                )
+            )
         }
 
         if (doc == null) {
