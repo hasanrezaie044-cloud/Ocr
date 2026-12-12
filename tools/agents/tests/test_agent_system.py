@@ -123,6 +123,36 @@ class DetectionTest(unittest.TestCase):
             self.assertTrue(any(f.code == "SEC-INTERNET" and f.severity == "error" for f in findings))
 
 
+class DependencyDeltaTest(unittest.TestCase):
+    """The offline stand-in for dependency-review-action must actually gate."""
+
+    def test_parses_coordinates_and_plugin_versions(self):
+        import dependency_delta as dd
+
+        text = """
+        implementation("androidx.core:core-ktx:1.13.1")
+        implementation(platform("androidx.compose:compose-bom:2024.10.01"))
+        ksp("androidx.room:room-compiler:2.6.1")
+        id("com.android.application") version "8.7.3"
+        """
+        found = dd.coordinates(text)
+        self.assertEqual(found["androidx.core:core-ktx"], "1.13.1")
+        self.assertEqual(found["androidx.room:room-compiler"], "2.6.1")
+        self.assertEqual(found["plugin:com.android.application"], "8.7.3")
+
+    def test_major_bump_is_major(self):
+        import dependency_delta as dd
+
+        self.assertEqual(dd.classify("1.19.2", "2.0.0"), "major")
+        self.assertEqual(dd.classify("1.19.2", "1.20.0"), "minor")
+        self.assertEqual(dd.classify("2.6.1", "2.6.2"), "patch")
+
+    def test_no_change_between_a_commit_and_itself(self):
+        import dependency_delta as dd
+
+        self.assertEqual(dd.main(["--base", "HEAD", "--head", "HEAD", "--repo", str(ROOT)]), 0)
+
+
 class ReportTest(unittest.TestCase):
     def test_report_contains_every_agent(self):
         env = {"python": "3", "platform": "test", "ci": "false", "run_id": "-", "sha": "deadbeef", "ref": "test"}
