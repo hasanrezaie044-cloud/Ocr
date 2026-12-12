@@ -139,4 +139,11 @@ Material Symbols (Rounded, weight 400، optical 24): `photo_camera`, `image`, `p
 | هیروی گرادیانی + CTA لیمویی | `ui/HomeScreen.kt` (`HeroScanCard`) | ✅ |
 | دکمه‌های خروجی و چیپ‌های اطمینان | `ui/ReviewScreen.kt` | ✅ |
 | کارت‌های تنظیمات ۲۲dp | `ui/SettingsScreen.kt` | ✅ |
-| بازبینی آموزشی/آزمایشی | `ui/TrainingScreens.kt` — از `shapes.medium` تم ارث می‌برد | نیمه‌خودکار |
+| بازبینی آموزشی/آزمایشی | `ui/TrainingScreens.kt` — کارت‌ها از `shapes.medium` (=۲۸dp) تم | ✅ |
+| شیرازهٔ یکسان شعاع‌ها (۱۸/۲۲/۲۸) در همهٔ صفحه‌ها | `ui/*.kt` | ✅ |
+| رنگ‌های روی لایه‌های تیره (`OverlayColors`) | `ui/theme/Tokens.kt` + دوربین/برش/ویرایشگر/بازبینی اسکن | ✅ |
+| نوار بالای شفاف روی کاغذ (بدون نوار سفید) | `TopAppBarDefaults` در ۹ نوار | ✅ |
+| ورودی v3: کاشی آیکن ۱۰۴dp + headline + دو pill | `ui/ImportScreen.kt` | ✅ |
+| دکمهٔ تأیید لیمویی روی صفحهٔ تیره | `ui/ScanReviewScreen.kt` | ✅ |
+
+آخرین تأیید CI: اجرای `48955087400` روی `d95e4fb` — سبز (تست‌های واحد، APK ریلیز، بنچمارک اسکنر، آموزش مدل چیدمان).
