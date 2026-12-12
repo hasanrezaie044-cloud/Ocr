@@ -71,6 +71,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.core.content.ContextCompat
 import ir.atieh.formocr.pipeline.AppLog
+import ir.atieh.formocr.pipeline.AutoCapture
 import ir.atieh.formocr.pipeline.CaptureBudget
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageLoader
@@ -80,6 +81,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
+import ir.atieh.formocr.pipeline.PaperSize
 import ir.atieh.formocr.pipeline.PersianText
 
 /**
@@ -159,6 +161,15 @@ fun CameraScreen(
     // Torch handle; null until the camera is bound.  A flash toggle that does
     // nothing because the camera was not ready would be worse than none.
     var torchOn by remember { mutableStateOf(false) }
+    /**
+     * Flash is three states, not a torch switch: off for a well-lit desk, auto
+     * for the capture only, torch when the light has to stay on while the page
+     * is framed.  Declared here, before the camera is bound, because the bind
+     * effect reads [lensBack] to pick the sensor.
+     */
+    var flashMode by remember { mutableStateOf(0) }
+    /** Rear lens unless the user switched. */
+    var lensBack by remember { mutableStateOf(true) }
     var cameraRef by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
     /** Tap-to-focus ring: where it was placed (widget px) and whether it shows. */
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
@@ -174,6 +185,15 @@ fun CameraScreen(
      * frame, and never more than the hardware allows.
      */
     var evApplied by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(flashMode) {
+        try {
+            imageCapture.flashMode =
+                if (flashMode == 1) ImageCapture.FLASH_MODE_AUTO else ImageCapture.FLASH_MODE_OFF
+        } catch (t: Throwable) {
+            AppLog.add("دوربین: تنظیم حالت فلاش ناموفق", t)
+        }
+        torchOn = flashMode == 2
+    }
     LaunchedEffect(torchOn, cameraRef) {
         try {
             cameraRef?.cameraControl?.enableTorch(torchOn)
@@ -599,18 +619,6 @@ fun CameraScreen(
     val autoEngine = remember { AutoCapture() }
     var autoStatus by remember { mutableStateOf(AutoCapture.idle()) }
     /** 0 = off, 1 = auto (flash on the capture only), 2 = torch on. */
-    var flashMode by remember { mutableStateOf(0) }
-    /** Rear lens unless the user switched. */
-    var lensBack by remember { mutableStateOf(true) }
-    LaunchedEffect(flashMode) {
-        try {
-            imageCapture.flashMode =
-                if (flashMode == 1) ImageCapture.FLASH_MODE_AUTO else ImageCapture.FLASH_MODE_OFF
-        } catch (t: Throwable) {
-            AppLog.add("دوربین: تنظیم حالت فلاش ناموفق", t)
-        }
-        torchOn = flashMode == 2
-    }
 
     /**
      * The auto-capture loop.
