@@ -1,6 +1,6 @@
 # Release APK verification
 
-Run 48966907013 on `arena/759ac913-ocr`, commit 2cf5ec776ed750bbded7a5cdacad235d91cf556c.
+Run 48968901901 on `arena/759ac913-ocr`, commit 06dcb91d28f10becdcfbf8692668a763566fd92a.
 
 | property | value |
 |---|---|
@@ -9,7 +9,7 @@ Run 48966907013 on `arena/759ac913-ocr`, commit 2cf5ec776ed750bbded7a5cdacad235d
 | versionName | 1.12.0 |
 | signing | bundled-key (certificate SHA-256 `e0dd58a602137c1ea42f93eb9c5df4a2047655ce303d4454adbd1b31a83344a0`) |
 | in-place update | signer is the committed key, so this APK installs over the previous build without uninstalling |
-| APK size | 38330796 bytes |
+| APK size | 38399096 bytes |
 | unit tests | 572 tests, 0 failures, 0 errors |
 | INTERNET permission | absent (asserted) |
 | ABIs | arm64-v8a only (asserted) |
