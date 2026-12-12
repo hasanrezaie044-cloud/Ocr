@@ -1,0 +1,9 @@
+# Every path is owned by the repository owner: a review request is the default
+# for any change, including bot PRs from Dependabot.
+*       @hasanrezaie044-cloud
+
+# The parts where a mistake ships a broken or non-installable APK.
+/.github/           @hasanrezaie044-cloud
+/app/build.gradle.kts @hasanrezaie044-cloud
+/keystore/          @hasanrezaie044-cloud
+/app/src/main/kotlin/ir/atieh/formocr/pipeline/ @hasanrezaie044-cloud

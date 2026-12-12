@@ -1,0 +1,100 @@
+# CodeQL — static security and code-quality analysis.
+#
+# Free on this repository (it is public), and the findings are uploaded as SARIF
+# to the repository's own Security tab.  It is deliberately *not* on the critical
+# path: the offline agent workflow (.github/workflows/agents.yml) and the Android
+# CI job keep working when CodeQL is unavailable, rate-limited, or when
+# `security-events: write` is not granted to the token.
+#
+# Triggers: the default branch, pull requests into it, a weekly sweep, and a
+# manual dispatch (which is how a feature branch is checked before it is merged).
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (Kotlin/Java)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [java-kotlin]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          # Manual build: CodeQL has to compile the Kotlin itself, and the
+          # Android SDK location is not discoverable by its auto-builder on a
+          # clean runner.
+          build-mode: manual
+          queries: security-and-quality
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Locate the Android SDK
+        run: |
+          set -euo pipefail
+          for candidate in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
+            if [ -n "$candidate" ] && [ -d "$candidate" ]; then
+              echo "ANDROID_HOME=$candidate" >> "$GITHUB_ENV"
+              echo "ANDROID_SDK_ROOT=$candidate" >> "$GITHUB_ENV"
+              echo "Using SDK at $candidate"
+              exit 0
+            fi
+          done
+          echo "::error::no Android SDK on the runner"
+          exit 1
+
+      - name: Compile for extraction
+        # Only what the extractor needs: no unit tests, no lint, no release
+        # packaging.  The full build has its own workflow.
+        run: ./gradlew --no-daemon --stacktrace assembleDebug -x lint -x test
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### CodeQL"
+            echo ""
+            echo "- Language: \`${{ matrix.language }}\` with the \`security-and-quality\` suite"
+            echo "- Results: **Security → Code scanning alerts** on this repository"
+            echo "- Non-blocking: the offline agents (.github/workflows/agents.yml) run regardless"
+          } >> "$GITHUB_STEP_SUMMARY"

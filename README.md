@@ -7,7 +7,8 @@ export all live in the app.
 
 | | |
 |---|---|
-| Form | 11 columns × 33 rows, Persian (RTL), printed rulings |
+| Form | 11 columns × 33 rows, Persian (RTL), printed rulings;
+generic ruled tables (positional columns) also work |
 | Digits | hand-written Persian numerals, CRNN + CTC, 653 k parameters |
 | Text | مبداء / مقصد only, Tesseract `fas` + a closed vocabulary |
 | Output | XLSX, CSV, PDF, and a per-value confidence for review |
@@ -15,6 +16,24 @@ export all live in the app.
 | Install | [Release `latest`](https://github.com/hasanrezaie044-cloud/Ocr/releases/latest) — one signed APK, arm64, ~29 MB |
 
 ---
+
+## How the work gets done
+
+Development follows a multi-agent workflow — code analysis, OCR specialisation,
+UI/UX, implementation, QA, independent review and build verification — described
+in [`AGENTS.md`](AGENTS.md) and [`docs/AGENT-SYSTEM.md`](docs/AGENT-SYSTEM.md).
+The agents exist twice: as instructions a model reads (`.github/agents/`,
+`.github/instructions/`, `.github/prompts/`) and as executable checks that need
+nothing but `python3`:
+
+```bash
+python3 tools/agents/orchestrator.py          # analyse, review, report
+python3 -m unittest discover -s tools/agents/tests -t .
+```
+
+`CodeQL`, `Dependabot`, dependency review and the offline agent pipeline run in
+GitHub Actions. Copilot code review is optional: when it is unavailable, the
+independent reviewer agent performs the review, and the report says so.
 
 ## Installing on a phone
 
@@ -27,10 +46,12 @@ first install asks you to allow "install unknown apps" for the browser.
 adb install -r formocr-<sha>.apk
 ```
 
-`assembleRelease` alone produces an **unsigned** APK, and Android refuses those
-with a plain "app not installed". That is why the published file is built from
-the `sideload` variant: release code (R8 and resource shrinking) signed with the
-debug key, so it installs without a keystore secret.
+`assembleRelease` used to produce an **unsigned** APK, and Android refuses those
+with a plain "app not installed". The release build now **falls back to the
+debug keystore** when no `RELEASE_*` secrets are configured, so the release APK
+is always installable; CI verifies it with `apksigner verify --print-certs`
+either way and prints which key signed it. With the four `RELEASE_*` secrets set,
+the release APK is signed with your distribution key instead.
 
 arm64 only. Every 64-bit Android phone is arm64; the x86_64 slice existed for
 emulators and cost 25 MB of the download.
@@ -39,32 +60,46 @@ emulators and cost 25 MB of the download.
 
 ## Accuracy — read this before the number
 
-**332 hand-verified numeric cells** across the four supplied reference scans,
-measured by running the shipped model through the shipped geometry:
+**329 hand-verified recognised numeric cells** across the five supplied
+reference scans, measured by running the shipped model through the shipped
+geometry (border-rule stripping and clip-aware crop widening included; CI
+reproduces these numbers). The printed «ردیف» column is derived from the row's
+position — the form numbers its rows 1..N — and is reported separately
+(142/142), not recognised:
 
 | column | cells | exact string | per digit |
 |---|---:|---:|---:|
-| کیلومتر (km) | 104 | **97.1 %** | 98.8 % |
-| ساعات (hours) | 46 | **100 %** | 100 % |
-| سری (serial) | 71 | 71.8 % | 87.0 % |
-| ردیف (rownum) | 104 | 54.8 % | 64.6 % |
-| عوارض بزرگراه (highway) | 7 | 28.6 % | 83.9 % |
-| **all numeric** | **332** | **77.4 %** | **87.0 %** |
+| کیلومتر (km) | 142 | **97.9 %** | 99.2 % |
+| ساعات (hours) | 64 | **100 %** | 100 % |
+| سری (serial) | 109 | 69.7 % | 85.8 % |
+| عوارض بزرگراه (highway) | 14 | 71.4 % | 92.0 % |
+| ردیف (rownum, derived) | 142 | by construction | — |
+| **total recognised** | **329** | **87.8 %** | **92.9 %** |
+
+*Sample E is the same page photographed again through CamScanner; image-quality
+failures that used to zero out the serial column (4/38 exact) now read 22/38,
+and the blind "widen every cell" alternative that fixes E but breaks sample A
+was rejected — the widen happens only when a non-trivial ink mass sits on a
+crop edge (see `EDGE_PAD` in `tools/training/evaluate.py`, mirrored by
+`CellExtractor.kt`).*
 
 ### What those figures do and do not mean
 
-* **The dataset is four photographs, and two of them are the same page.**
-  C and D are two shots of one document, so this is really *three* sessions.
+* **The dataset is five photographs; four of them are the same page.**
+  A, C, D and E are the same physical document shot with different cameras and
+  different scanning apps, so the "five scans" are really one page seen four
+  ways plus the same page again. The figures describe these scans only.
   The numbers describe these scans; they are not a claim about other forms,
   other pens or other cameras.
 * **They are the shipped path.** `tools/training/evaluate.py` uses the same
   ONNX file that is in the APK and the same cell geometry `CellExtractor.kt`
   implements, so the figures describe the product rather than a side
   experiment. CI re-runs it on every push.
-* **The weak columns are known and structural.** `rownum` is the smallest cell
-  on the sheet, where a thick stroke fills most of the box. `highway` amounts
-  are eight digits with leading zeros, which CTC can collapse (`15000000` reads
-  as `50000`). Neither is hidden behind an average.
+* **The weak columns are known and structural.** `highway` amounts are eight
+  digits with leading zeros, which CTC can collapse (`15000000` reads as
+  `50000`). `serial` is small rubber-stamped Persian digits; its residual
+  confusions are pair-wise digit swaps. Neither is hidden behind an average.
+  `rownum` is not recognised at all — it is assigned from row position.
 * **Text columns are not in the table.** مبداء/مقصد are read by Tesseract against
   a closed vocabulary of six route names, which is a different problem with a
   different failure mode; see [docs/ACCURACY.md](docs/ACCURACY.md).
@@ -86,13 +121,14 @@ and publishes a release APK artifact. Locally you need JDK 17 and the Android
 SDK 35:
 
 ```bash
-./gradlew testDebugUnitTest assembleRelease
+./gradlew testDebugUnitTest testReleaseUnitTest assembleRelease
 ```
 
-`assembleRelease` is unsigned unless `RELEASE_KEYSTORE_PATH`,
-`RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD` are
-set. The installable build is `assembleSideload`, which always uses the standard
-debug key and needs no secret.
+`assembleRelease` is signed with the standard debug key unless
+`RELEASE_KEYSTORE_PATH`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS` and
+`RELEASE_KEY_PASSWORD` are set, in which case the release keystore is used.
+There is no sideload or debug build anymore — the release APK is the only
+installable artifact CI produces (and the only one it publishes).
 
 CI verifies every APK it publishes with `apksigner verify`, and fails if
 `libtesseract.so`, `libleptonica.so` or `libonnxruntime.so` are absent for

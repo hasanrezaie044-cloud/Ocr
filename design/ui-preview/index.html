@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>فرم‌خوان آتیه — پیش‌نمایش بازطراحی رابط کاربری</title>
+<style>
+  :root{
+    --prim:#0E7C6B; --prim-d:#0A574B; --paper:#F6F3EE; --card:#FFFFFF;
+    --ink:#13211E; --ink2:#4A5B57; --ink3:#8A9A96; --line:#E7E2D9; --ok:#1E9E6A; --warn:#B7791F; --bad:#C0392B;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);
+       font-family:"Shabnam","Segoe UI",Tahoma,system-ui,sans-serif;line-height:1.75}
+  header.hero{background:linear-gradient(135deg,#0F8573,#0A574B);color:#fff;padding:44px 28px 38px}
+  .wrap{max-width:1180px;margin:0 auto}
+  header.hero .kicker{font-size:13px;letter-spacing:.02em;color:#CFEDE6;margin:0 0 6px}
+  header.hero h1{margin:0;font-size:30px;font-weight:700}
+  header.hero p{margin:10px 0 0;color:#E6F5F0;font-size:14.5px;max-width:70ch}
+  nav.toc{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+  nav.toc a{background:rgba(255,255,255,.14);border:.5px solid rgba(255,255,255,.35);color:#fff;
+            text-decoration:none;font-size:12.5px;padding:7px 13px;border-radius:999px}
+  section{padding:34px 28px 6px}
+  h2{font-size:19px;margin:0 0 6px}
+  h2 + .sub{margin:0 0 22px;color:var(--ink2);font-size:13.5px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:26px}
+  figure{margin:0}
+  figure .shot{background:#fff;border-radius:20px;padding:12px;border:.5px solid var(--line);
+               box-shadow:0 10px 26px rgba(15,40,35,.09)}
+  figure img{display:block;width:100%;height:auto;border-radius:12px}
+  figcaption{margin-top:10px;font-size:13px;color:var(--ink2)}
+  figcaption b{color:var(--ink);font-weight:600}
+  figcaption code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;
+                  color:var(--ink3);background:#EDE9E1;padding:1px 6px;border-radius:6px;direction:ltr;display:inline-block}
+  .tokens{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px;margin:18px 0 6px}
+  .tok{background:#fff;border:.5px solid var(--line);border-radius:16px;padding:14px}
+  .tok .sw{height:44px;border-radius:10px;margin-bottom:10px}
+  .tok .n{font-size:13px;font-weight:600}
+  .tok .v{font-size:11.5px;color:var(--ink3);direction:ltr;text-align:right}
+  .note{background:#fff;border:.5px solid var(--line);border-radius:18px;padding:18px 20px;margin:16px 0}
+  .note h3{margin:0 0 8px;font-size:14.5px}
+  .note ul{margin:0;padding-inline-start:18px;font-size:13.5px;color:var(--ink2)}
+  .note li{margin:5px 0}
+  footer{padding:26px 28px 50px;color:var(--ink3);font-size:12.5px}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <p class="kicker">فرم‌خوان آتیه — OCR فرم‌های اداری</p>
+    <h1>بازطراحی رابط کاربری — نسخهٔ ۱٫۱۲٫۰</h1>
+    <p>۱۹ نمای بازطراحی‌شده در مقیاس ۱۰۸۰×۲۳۴۰ (۳۶۰dp، چگالی ۳) و راست‌به‌چپ کامل.
+       این صفحه فقط پیش‌نمایش طراحی است؛ هیچ کدی از برنامه تغییر نکرده و همهٔ نماها با ابزار رندر آفلاین ساخته شده‌اند.</p>
+    <nav class="toc">
+      <a href="#flow">مسیر اصلی</a>
+      <a href="#viewer">نمایشگر سند</a>
+      <a href="#tools">ابزارهای جدول</a>
+      <a href="#system">سیستم</a>
+      <a href="#states">حالت‌های خاص</a>
+      <a href="#tokens">مبانی بصری</a>
+    </nav>
+  </div>
+</header>
+
+<section id="flow">
+  <div class="wrap">
+    <h2>مسیر اصلی</h2>
+    <p class="sub">خانه → انتخاب منبع → برش → پردازش → نمایشگر</p>
+    <div class="grid">
+      <figure>
+        <div class="shot"><img src="01-home.png" alt="خانه"></div>
+        <figcaption><b>۰۱ — خانه</b><br>کارت گرادیان «اسکن فرم جدید»، ورود از گالری/PDF، میان‌بر آموزش، آخرین اسکن‌ها و آمار. <code>01-home</code></figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="02-last-scans.png" alt="آخرین اسکن‌ها"></div>
+        <figcaption><b>۰۲ — آخرین اسکن‌ها</b><br>جست‌وجو، چهار فیلتر شمارشی، مرتب‌سازی و ردیف‌های کارتی با تصویر بندانگشتی و چیپ وضعیت. <code>02-last-scans</code></figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="03-pdf-import.png" alt="ورود از PDF"></div>
+        <figcaption><b>۰۳ — ورود از فایل PDF</b><br>انتخاب صفحه‌های PDF با شبکهٔ دوستونه، «انتخاب همه» و نوار پایین برای کیفیت پردازش. <code>03-pdf-import</code></figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="05-camera.png" alt="دوربین"></div>
+        <figcaption><b>۰۵ — دوربین</b><br>کادر زنده با تشخیص خودکار صفحه، چیپ «فرم شناسایی شد» و راهنمای فاصله. <code>05-camera</code></figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="04-crop.png" alt="تنظیم لبه‌ها"></div>
+        <figcaption><b>۰۴ — تنظیم لبه‌ها</b><br>نمای تیره، چهار دستگیرهٔ کشیدنی، ابزارهای چرخش/آینه/تمام‌صفحه و نوار صفحه‌های سند. <code>04-crop</code></figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="06-processing.png" alt="در حال پردازش"></div>
+        <figcaption><b>۰۶ — پردازش</b><br>حلقهٔ پیشرفت ۶۲٪، پنج گام با زمان هر گام و کارت حریم خصوصی (پردازش کامل روی گوشی). <code>06-processing</code></figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section id="viewer">
+  <div class="wrap">
+    <h2>نمایشگر سند — چهار زبانه</h2>
+    <p class="sub">داده / تصویر / اطمینان / برچسب، با سربرگ مشترک و نوار زبانهٔ پایین</p>
+    <div class="grid">
+      <figure>
+        <div class="shot"><img src="07-viewer-data.png" alt="داده"></div>
+        <figcaption><b>۰۷ — زبانهٔ داده</b><br>جدول ۱۲ ردیفی با ۶ ستون راست‌به‌چپ، ردیف انتخاب‌شده، رنگ وضعیت و خروجی CSV/PDF. <code>07-viewer-data</code></figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="08-viewer-image.png" alt="تصویر"></div>
+        <figcaption><b>۰۸ — زبانهٔ تصویر</b><br>صفحهٔ اصلی با کادر خانه‌ها، خانهٔ فعال و کارت جزئیات همان خانه. <code>08-viewer-image</code></figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="09-viewer-confidence.png" alt="اطمینان"></div>
+        <figcaption><b>۰۹ — زبانهٔ اطمینان</b><br>حلقهٔ ۹۶٪، نمودار اطمینان به تفکیک ستون و فهرست خانه‌های مشکوک با هشدار «اطمینان موتور ≠ صحت واقعی». <code>09-viewer-confidence</code></figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="10-labeling.png" alt="برچسب‌گذاری"></div>
+        <figcaption><b>۱۰ — برچسب‌گذاری خانه‌ها</b><br>خانهٔ انتخاب‌شده، نوع محتوا، سبک ارقام و فیلد متن مرجع با تأیید تطبیق OCR. <code>10-labeling</code></figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="17-dark-viewer.png" alt="تیره"></div>
+        <figcaption><b>۱۷ — نمایشگر در تم تیره</b><br>همان جدول با پالت تیره؛ یکسان‌سازی رنگ‌های وضعیت و سطح‌ها. <code>17-dark-viewer</code></figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section id="tools">
+  <div class="wrap">
+    <h2>ابزارهای جدول و آموزش</h2>
+    <p class="sub">ساختار ستون‌ها، مرکز آموزش محلی و مدیریت مدل ONNX</p>
+    <div class="grid">
+      <figure>
+        <div class="shot"><img src="11-layout-editor.png" alt="ساختار جدول"></div>
+        <figcaption><b>۱۱ — ساختار جدول</b><br>پیش‌نمایش ستون‌ها روی صفحه، ۹ ردیف ستون با عرض واحد و کلید، و ذخیرهٔ ساختار. <code>11-layout-editor</code></figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="12-training-center.png" alt="مرکز آموزش"></div>
+        <figcaption><b>۱۲ — مرکز آموزش OCR</b><br>آمار نمونه‌ها، مسیر تولید مدل (مجموعه → آموزش → ارزیابی → ONNX)، مجموعه‌داده‌ها و متریک آموزش. <code>12-training-center</code></figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="13-model-manager.png" alt="مدیریت مدل‌ها"></div>
+        <figcaption><b>۱۳ — مدیریت مدل‌ها</b><br>مدل فعال، پیشرفت نصب با پنج گام اعتبارسنجی، مدل ردشده و الزامات فایل ONNX. <code>13-model-manager</code></figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section id="system">
+  <div class="wrap">
+    <h2>سیستم و تنظیمات</h2>
+    <p class="sub">سلامت موتور، گزارش زنده و تنظیمات گروه‌بندی‌شده</p>
+    <div class="grid">
+      <figure>
+        <div class="shot"><img src="14-diagnostics.png" alt="تشخیص فنی"></div>
+        <figcaption><b>۱۴ — تشخیص فنی</b><br>وضعیت موتور (Tesseract 5.5.0 / onnxruntime 1.20.1)، حافظه، آمار آخرین پردازش و گزارش زندهٔ لاگ. <code>14-diagnostics</code></figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="15-settings.png" alt="تنظیمات"></div>
+        <figcaption><b>۱۵ — تنظیمات و درباره</b><br>سه گروه (پردازش، ذخیره‌سازی، درباره) با ردیف‌های عنوان/مقدار، سوییچ و انتخابگر تم. <code>15-settings</code></figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section id="states">
+  <div class="wrap">
+    <h2>حالت‌های خاص</h2>
+    <p class="sub">حذف، خطا و فهرست خالی</p>
+    <div class="grid">
+      <figure>
+        <div class="shot"><img src="16-dialog.png" alt="حذف اسکن"></div>
+        <figcaption><b>۱۶ — تأیید حذف</b><br>دیالوگ روی فهرست اسکن‌ها با نام سند، شمار خانه‌ها و عمل خطرناک متمایز. <code>16-dialog</code></figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="16-error.png" alt="خطای پردازش"></div>
+        <figcaption><b>۱۶ب — پردازش ناموفق</b><br>توضیح خطا، سه توصیهٔ عکس‌برداری و دو عمل بازیابی. <code>16-error</code></figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="16-empty-state.png" alt="حالت خالی"></div>
+        <figcaption><b>۱۶پ — فهرست خالی</b><br>حالت اولیهٔ «آخرین اسکن‌ها» با دعوت به اولین اسکن. <code>16-empty-state</code></figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section id="android">
+  <div class="wrap">
+    <h2>آمادهٔ اندروید</h2>
+    <p class="sub">ناحیهٔ امن، هدف لمس، مقیاس حروف و کتابخانهٔ اجزا</p>
+    <div class="grid">
+      <figure>
+        <div class="shot"><img src="20-android.png" alt="راهنمای اندروید"></div>
+        <figcaption><b>۲۰ — راهنمای اندروید</b><br>نوار وضعیت ۲۴dp، ناحیهٔ حرکتی، حاشیهٔ ۲۴px، هدف لمس ۴۸dp، مقیاس حروف و حالت‌های دکمه. <code>20-android</code></figcaption>
+      </figure>
+      <figure>
+        <div class="shot"><img src="21-components.png" alt="کتابخانهٔ اجزا"></div>
+        <figcaption><b>۲۱ — کتابخانهٔ اجزا</b><br>دکمه‌های آیکن‌دار (filled/tonal/outlined/danger)، چیپ وضعیت، فیلد، سوییچ، نوار پیام و دیالوگ تأیید. <code>21-components</code></figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section id="tokens">
+  <div class="wrap">
+    <h2>مبانی بصری</h2>
+    <p class="sub">رنگ، تایپوگرافی و ابعاد پایه که در همهٔ نماها یکسان است</p>
+    <div class="tokens">
+      <div class="tok"><div class="sw" style="background:#0E7C6B"></div><div class="n">سبز اصلی</div><div class="v">#0E7C6B</div></div>
+      <div class="tok"><div class="sw" style="background:#0A574B"></div><div class="n">انتهای گرادیان</div><div class="v">#0A574B</div></div>
+      <div class="tok"><div class="sw" style="background:#F6F3EE"></div><div class="n">پس‌زمینهٔ کاغذی</div><div class="v">#F6F3EE</div></div>
+      <div class="tok"><div class="sw" style="background:#FFFFFF;border:.5px solid #E7E2D9"></div><div class="n">سطح کارت</div><div class="v">#FFFFFF · r=20–28dp</div></div>
+      <div class="tok"><div class="sw" style="background:#1E9E6A"></div><div class="n">وضعیت تأیید</div><div class="v">#1E9E6A</div></div>
+      <div class="tok"><div class="sw" style="background:#B7791F"></div><div class="n">نیازمند بررسی</div><div class="v">#B7791F</div></div>
+      <div class="tok"><div class="sw" style="background:#C0392B"></div><div class="n">خطا / حذف</div><div class="v">#C0392B</div></div>
+      <div class="tok"><div class="sw" style="background:#0F1513"></div><div class="n">سطح تیره</div><div class="v">#0F1513</div></div>
+    </div>
+
+    <div class="note">
+      <h3>تایپوگرافی و ریتم</h3>
+      <ul>
+        <li>فونت <b>Shabnam</b> در چهار وزن (Light / Regular / Medium / Bold) — ارقام فارسی، بدون هم‌پوشانی متن.</li>
+        <li>عنوان صفحه ۲۰–۲۶dp، عنوان کارت ۱۳–۱۵dp، متن بدنه ۱۱–۱۳٫۵dp، چیپ و برچسب ۹٫۵–۱۱dp.</li>
+        <li>ارقام فارسی در همهٔ متن‌ها؛ اعداد فنی (نام فایل، ابعاد تنسور) لاتین و جهت‌دار.</li>
+        <li>شبکهٔ ۲۴dp حاشیهٔ کناری، فاصلهٔ عمودی ۳۲–۴۸dp بین بخش‌ها، شعاع کارت ۲۰–۲۸dp.</li>
+      </ul>
+    </div>
+
+    <div class="note">
+      <h3>قاعده‌های تعامل</h3>
+      <ul>
+        <li>ناوبری پایین بدون FAB: خانه / آخرین اسکن‌ها / اعلان‌ها / حساب کاربری.</li>
+        <li>هر عمل اصلی یک CTA تمام‌عرض در انتهای محتوا؛ عمل‌های فرعی به‌صورت چیپ در سربرگ.</li>
+        <li>حذف همیشه از طریق دیالوگ با نام سند و پیام «قابل بازگشت نیست».</li>
+        <li>هر جا اطمینان نمایش داده می‌شود، جملهٔ «اطمینان موتور، نه صحت مرجع» تکرار می‌شود.</li>
+        <li>مدل ONNX بیرون از APK است؛ نبود مدل با کارت هشدار در خانه و مرکز آموزش اعلام می‌شود.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    پیش‌نمایش طراحی — ساخته‌شده به‌صورت آفلاین (Pillow + arabic_reshaper + python-bidi) چون در این محیط مرورگری برای رندر HTML فارسی وجود ندارد.
+    تصویرها ۱۰۸۰×۲۳۴۰ پیکسل و معادل ۳۶۰×۷۸۰dp هستند.
+  </div>
+</footer>
+
+</body>
+</html>

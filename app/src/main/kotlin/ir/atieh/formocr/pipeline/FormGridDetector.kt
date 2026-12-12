@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import ir.atieh.formocr.pipeline.layout.LayoutProposal
 
 /**
  * Detects the printed table grid of the work form.
@@ -77,7 +78,7 @@ class FormGridDetector(
     /** Detected geometry, in the plane of the image that was passed in. */
     data class Grid(
         val columnBounds: IntArray,       // size = visibleColumns + 1
-        val columns: List<Column>,
+        val columns: List<TableColumn>,
         val rowTops: IntArray,            // size = rows + 1
         val tableTop: Int,
         val tableBottom: Int,
@@ -91,7 +92,20 @@ class FormGridDetector(
         /** dy/dx of each horizontal rule, so cell warps follow the printed line. */
         val rowSlopes: FloatArray = FloatArray(rowTops.size),
         /** x where [rowTops] were sampled; slopes pivot about this column. */
-        val centreX: Float = tableLeft + (tableRight - tableLeft) / 2f
+        val centreX: Float = tableLeft + (tableRight - tableLeft) / 2f,
+        /**
+         * True when the columns came from the printed template and every
+         * boundary was checked against a real rule.  False means the columns
+         * are *measured* vertical strokes of some table we have no model of:
+         * usable, but not a claim about which column is the date.
+         */
+        val templateMatched: Boolean = true,
+        /**
+         * True when at least one row boundary came from the layout scorer rather
+         * than from a measured printed rule.  Recorded, not hidden: an assisted
+         * grid must be reportable as such.
+         */
+        val layoutAssisted: Boolean = false
     ) {
         val rows: Int get() = rowTops.size - 1
     }
@@ -123,7 +137,17 @@ class FormGridDetector(
         }
     }
 
-    fun detect(gray: Gray): Grid? {
+    /**
+     * [assist] is the layout scorer's opinion on where the row and column
+     * boundaries are, or null when no layout model is in production.
+     *
+     * It is used the narrow way the measurement supports: *measured* rules stay
+     * authoritative, and a proposal only fills a gap where a rule is broken,
+     * faint or missing.  The scorer was not allowed to move a detected rule even
+     * on the synthetic corpus where it scores 0.59 row F1 against 0.58 — a
+     * two-point margin is not licence to overwrite the evidence.
+     */
+    fun detect(gray: Gray, assist: LayoutProposal? = null): Grid? {
         val flat = ImageOps.flattenBackground(gray, radius = max(8, min(gray.w, gray.h) / 60))
         // window 41 / k 0.5 measured on the reference scans: this is the point
         // where the printed rules separate from the paper without the mask
@@ -195,27 +219,32 @@ class FormGridDetector(
             return null
         }
         val bodyTops = kept.map { hRows[it] }
-        val rows = bodyTops.size - 1
-        // The form has 28-42 data rows, depending on the month.  A lattice far
-        // outside that range is not a short table, it is a *failed* detection:
-        // a page tilted by a degree or two starts dropping rules, and the
-        // survivor set still forms a perfectly regular ladder.  Accepting it
-        // produces a grid whose pitch (and therefore scale, and therefore every
-        // column boundary) is wrong, so every cell is cut across real rows and
-        // the document is filled with confident garbage.  Refusing is the
-        // honest outcome: the caller reports "grid not found" and the user is
-        // asked for a straighter photo, instead of being handed wrong numbers.
+        val assistRowsY = assist?.let { rowsToPixels(it.rows, gray.h) } ?: emptyList()
+        val mergedTops = mergeAssistRows(bodyTops.map { it.first }, assistRowsY)
+        val assistedRows = mergedTops.size - bodyTops.size
+        if (assistedRows > 0) {
+            AppLog.add(
+                "تشخیص جدول: ${assistedRows} مرز ردیف از مدل ساختار جدول " +
+                    "(${"%.2f".format(assist?.confidence ?: 0f)}) پیشنهاد شد؛ " +
+                    "خطوط اندازه‌گیری‌شده جابه‌جا نشدند"
+            )
+        }
+        val rows = mergedTops.size - 1
+        // The form has 28-42 data rows, depending on the month, but the table
+        // engine is deliberately not specialised to it: any ruled table with
+        // 5..200 rows is accepted.  A lattice with fewer than five rungs is a
+        // *failed* detection, not a short table.
         if (rows < 5) {
             AppLog.add("تشخیص جدول: نردبان فقط $rows ردیف (حداقل ۵)")
             return null
         }
-        val yTop = bodyTops.first().first
-        val yBottom = bodyTops.last().first
-        val pitch = (yBottom - yTop).toDouble() / rows
-        if (rows !in 20..60) {
-            AppLog.add("تشخیص جدول: $rows ردیف بیرون از محدودهٔ فرم (۲۰..۶۰)؛ pitch=${"%.1f".format(pitch)}")
+        if (rows > 200) {
+            AppLog.add("تشخیص جدول: نردبان $rows ردیف؛ جدول‌ها تا ۲۰۰ ردیف پشتیبانی می‌شوند")
             return null
         }
+        val yTop = mergedTops.first()
+        val yBottom = mergedTops.last()
+        val pitch = (yBottom - yTop).toDouble() / rows
 
         // ---- vertical rules ---------------------------------------------
         val vMask = ImageOps.openVertical(ink, max(20, (yBottom - yTop) / 26))
@@ -290,75 +319,192 @@ class FormGridDetector(
                 if (best == null || cand.betterThan(best!!)) best = cand
             }
         }
-        val chosen = best ?: return null
-        val pred = chosen.pred
-        val firstCol = chosen.first
-        AppLog.add(
-            "تشخیص جدول: لنگر=${chosen.anchorDesc} تطابق=${chosen.hits}/${pred.size} " +
-                "داخل‌صفحه=${chosen.onPage}"
-        )
-
-        // snap each predicted rule to the nearest real one, else keep the prediction
-        val bounds = IntArray(pred.size) { k ->
-            val x = pred[k]
-            // vRules are integer pixel columns; the prediction is a Double.
-            val near = vRules.filter { abs(it - x) <= tol }
-            if (near.isEmpty()) x.roundToInt()
-            else near.minByOrNull { abs(it - x) }!!
-        }
-        for (k in 1 until bounds.size) {
-            if (bounds[k] <= bounds[k - 1] + 3) bounds[k] = bounds[k - 1] + 3
-        }
-
-        // ---- which columns are actually inside the page ------------------
-        val visibleIdx = bounds.indices.filter { bounds[it] in 0..gray.w }
-        if (visibleIdx.size < 2) return null
-        // `bounds[k]` is the image x of *template boundary* k, so `visibleIdx`
-        // holds template boundary indices, not column indices.  Column i spans
-        // boundaries i and i+1, which means a run of boundaries
-        // visibleIdx.first()..visibleIdx.last() describes the columns
-        //      visibleIdx.first() .. visibleIdx.last()-1
+        // ---- is the work-form template a match at all? -------------------
         //
-        // This previously used `firstCol` (the template index sitting at the
-        // *anchor*) as the first column.  On a full page whose anchor is
-        // boundary 7 that produced subList(7, 11) -- four columns from an
-        // eleven-column table, with every field after the seventh mislabelled
-        // and the first seven silently dropped.  That is the "38 ردیف x 9 ستون"
-        // in the report, and the reason the exported PDF had values in the
-        // wrong columns: the grid was internally consistent, so nothing
-        // downstream could notice it was describing the wrong part of the form.
-        val firstRule = visibleIdx.first()
-        val lastRule = visibleIdx.last()
-        val cols = FormTemplate.columnsForWindow(firstRule, lastRule - firstRule)
-        if (cols.isEmpty()) return null
-        val cut = bounds.slice(visibleIdx.first()..visibleIdx.last()).toIntArray()
+        // The template is a *prior*, not a requirement: when the page really is
+        // the work form most predicted boundaries land on real rules.  When it
+        // does not — a generic ruled table, a different form, a badly cropped
+        // page — forcing the template produces exactly the column-shift bug this
+        // detector is otherwise famous for, so we fall back to a generic grid
+        // built straight from the measured vertical rules instead.
+        val templateUsable = best != null && best!!.hits >= max(4, (FormTemplate.CUMULATIVE.size + 1) / 2)
+        if (templateUsable && best != null) {
+            val pred = best.pred
+            AppLog.add(
+                "تشخیص جدول: لنگر=${best.anchorDesc} تطابق=${best.hits}/${pred.size} " +
+                    "داخل‌صفحه=${best.onPage}"
+            )
 
-        val confidence = ((chosen.first.toFloat() / pred.size) * 0.7f +
-            min(1f, vRules.size / 10f) * 0.3f).coerceIn(0f, 1f)
+            // snap each predicted rule to the nearest real one, else keep the prediction
+            val bounds = IntArray(pred.size) { k ->
+                val x = pred[k]
+                // vRules are integer pixel columns; the prediction is a Double.
+                val near = vRules.filter { abs(it - x) <= tol }
+                if (near.isEmpty()) x.roundToInt()
+                else near.minByOrNull { abs(it - x) }!!
+            }
+            for (k in 1 until bounds.size) {
+                if (bounds[k] <= bounds[k - 1] + 3) bounds[k] = bounds[k - 1] + 3
+            }
 
-        // ---- per-rule slope: where the rule sits at the left/right of the table
-        val rowTopsArr = bodyTops.map { it.first }.toIntArray()
-        val centre = (cut.first() + cut.last()) / 2f
-        val slopes = FloatArray(rowTopsArr.size) { i ->
-            ruleSlope(hMask, rowTopsArr[i], cut.first(), cut.last(), centre, gray.h)
+            // ---- which columns are actually inside the page ------------------
+            val visibleIdx = bounds.indices.filter { bounds[it] in 0..gray.w }
+            if (visibleIdx.size < 2) return null
+            // `bounds[k]` is the image x of *template boundary* k, so
+            // `visibleIdx` holds template boundary indices, not column indices.
+            // Column i spans boundaries i and i+1.
+            val firstRule = visibleIdx.first()
+            val lastRule = visibleIdx.last()
+            val cols = FormTemplate.columnsForWindow(firstRule, lastRule - firstRule)
+                .map { TableColumn.of(it) }
+            if (cols.isEmpty()) return null
+            val cut = bounds.slice(visibleIdx.first()..visibleIdx.last()).toIntArray()
+
+            val confidence = ((best.hits.toFloat() / pred.size) * 0.7f +
+                min(1f, vRules.size / 10f) * 0.3f).coerceIn(0f, 1f)
+
+            val rowTopsArr = mergedTops.toIntArray()
+            val centre = (cut.first() + cut.last()) / 2f
+            val slopes = FloatArray(rowTopsArr.size) { i ->
+                ruleSlope(hMask, rowTopsArr[i], cut.first(), cut.last(), centre, gray.h)
+            }
+
+            return Grid(
+                columnBounds = cut,
+                columns = cols,
+                rowTops = rowTopsArr,
+                rowSlopes = slopes,
+                centreX = centre,
+                tableTop = yTop,
+                tableBottom = yBottom,
+                tableLeft = cut.first(),
+                tableRight = cut.last(),
+                scale = scale,
+                pitch = pitch,
+                ruleHits = best.hits,
+                firstVisibleColumn = firstRule,
+                confidence = confidence,
+                layoutAssisted = assistedRows > 0
+            )
         }
 
+        // ---- generic ruled table (1..20 columns) -------------------------
+        //
+        // No template: the detected vertical rules are the column boundaries
+        // themselves.  This is what lets the app OCR a *different* printed or
+        // hand-ruled table instead of insisting it is the work form.
+        if (vRules.size < 2) {
+            AppLog.add("تشخیص جدول: نه قالب تطبیق کرد و نه خط عمودی کافی بود (${vRules.size})")
+            return null
+        }
+        if (vRules.size - 1 > 20) {
+            AppLog.add("تشخیص جدول: ${vRules.size - 1} ستون — بیش از ۲۰ ستون؛ رد شد")
+            return null
+        }
+        /*
+         * A table needs *evidence*, not just a couple of long black strokes.
+         *
+         * The old floor was two vertical rules, which a desk edge and a shadow
+         * boundary satisfy.  On the gallery import in the device report that is
+         * exactly what happened: the whole frame went in (page never located),
+         * four rules' worth of furniture was found, and the app cut a 38-row
+         * page of desk into fourteen invented columns and 287 cells.  A CSV
+         * with fourteen confident-looking columns is worse than a refusal.
+         *
+         * Four columns and four rows spanning a quarter of the page is the
+         * smallest thing that is still recognisably a table.  Below that the
+         * detector returns null, and the caller refuses the document instead of
+         * guessing.
+         */
+        val gSpan = (vRules.last() - vRules.first()).toFloat()
+        if (vRules.size < 5 || mergedTops.size < 5 || gSpan < gray.w * 0.25f) {
+            AppLog.add(
+                "تشخیص جدول: شواهد کافی برای جدول ژنریک نبود " +
+                    "(خط عمودی=${vRules.size}، خط افقی=${mergedTops.size}، " +
+                    "پهنا=${gSpan.toInt()} از ${gray.w})"
+            )
+            return null
+        }
+        AppLog.add(
+            "تشخیص جدول: قالب تطبیق نکرد؛ استفاده از ${vRules.size - 1} ستون ژنریک " +
+                "(خطوط عمودی اندازه‌گیری‌شده)"
+        )
+        val gCut = vRules.toIntArray()
+        val gCols = (0 until vRules.size - 1).map { TableColumn.generic(it) }
+        val rowTopsArr = mergedTops.toIntArray()
+        val centre = (gCut.first() + gCut.last()) / 2f
+        val slopes = FloatArray(rowTopsArr.size) { i ->
+            ruleSlope(hMask, rowTopsArr[i], gCut.first(), gCut.last(), centre, gray.h)
+        }
+        // Number of vertical strokes is not evidence of a correct column fit:
+        // text and page borders can be mistaken for rules.  A generic table has
+        // no validated semantic template, so never label it 100% confident.
+        val confidence = (min(1f, vRules.size / 12f) * 0.4f + 0.1f).coerceIn(0f, 0.5f)
         return Grid(
-            columnBounds = cut,
-            columns = cols,
+            columnBounds = gCut,
+            columns = gCols,
             rowTops = rowTopsArr,
             rowSlopes = slopes,
             centreX = centre,
             tableTop = yTop,
             tableBottom = yBottom,
-            tableLeft = cut.first(),
-            tableRight = cut.last(),
+            tableLeft = gCut.first(),
+            tableRight = gCut.last(),
             scale = scale,
             pitch = pitch,
-            ruleHits = chosen.first,
-            firstVisibleColumn = firstRule,
-            confidence = confidence
+            ruleHits = best?.hits ?: 0,
+            firstVisibleColumn = 0,
+            confidence = confidence,
+            templateMatched = false,
+            layoutAssisted = assistedRows > 0
         )
+    }
+
+
+    /**
+     * Row proposals in pixels, from page-normalised fractions.
+     *
+     * The proposal is computed on the page that was handed to the scorer, which
+     * is the same rectified page this detector is looking at, so the mapping is
+     * a plain scale — no per-cell arithmetic, no template units.
+     */
+    private fun rowsToPixels(rows: FloatArray, height: Int): List<Int> {
+        if (rows.isEmpty()) return emptyList()
+        val last = (height - 1).toFloat()
+        return rows.map { (it * last).toInt().coerceIn(0, height - 1) }
+    }
+
+    /**
+     * Merge proposed rows into measured ones, keeping the measured ones as-is.
+     *
+     * A proposal is only accepted if it sits at least a third of a row pitch
+     * away from every measured rule: closer than that and it is describing a
+     * rule we already have, and moving a real rule by half a row is the exact
+     * class of error this project keeps fixing.  Proposals outside the measured
+     * table extent are ignored for the same reason — the table's own outer rules
+     * define where its rows may live.
+     */
+    private fun mergeAssistRows(measured: List<Int>, proposal: List<Int>): List<Int> {
+        if (measured.size < 2 || proposal.size < 3) return measured
+        val top = measured.first()
+        val bottom = measured.last()
+        if (bottom <= top) return measured
+        val pitch = (bottom - top).toDouble() / (measured.size - 1)
+        val tol = max(2.0, pitch * 0.34)
+        val out = measured.toMutableList()
+        for (y in proposal) {
+            if (y <= top + tol || y >= bottom - tol) continue
+            if (out.any { kotlin.math.abs(it - y) < tol }) continue
+            out.add(y)
+        }
+        out.sort()
+        // A "gap" narrower than half a pitch is not a row; merging must not
+        // produce slivers where two proposals crowd a real rule.
+        val cleaned = ArrayList<Int>(out.size)
+        for (y in out) {
+            if (cleaned.isEmpty() || y - cleaned.last() >= max(2, (pitch * 0.5).toInt())) cleaned.add(y)
+        }
+        return cleaned
     }
 
     /**

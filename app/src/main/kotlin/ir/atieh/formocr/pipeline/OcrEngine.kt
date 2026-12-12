@@ -1,8 +1,11 @@
 package ir.atieh.formocr.pipeline
 
+import ir.atieh.formocr.pipeline.training.TrialTextReader
+
 import android.content.Context
 import java.io.File
 import kotlin.math.abs
+import ir.atieh.formocr.pipeline.layout.LayoutScorer
 
 /**
  * End-to-end pipeline: photograph -> [FormDocument].
@@ -29,8 +32,37 @@ class OcrEngine(context: Context) {
     private val numericReader = NumericReader(recognizer)
     private val tessdataDir: String? = installTraineddata(context)
     private val textEngine: TextEngine? = tessdataDir?.let { TextEngine.open(it, "fas") }
-    private val textReader = TextReader(textEngine)
-    private val dateReader = DateReader(textEngine)
+    private val singleCharEngine: TextEngine? = tessdataDir?.let { TextEngine.openSingleChar(it, "fas") }
+    /**
+     * A text model the user trained and promoted, or null.
+     *
+     * When one exists it *replaces* PaddleOCR rather than running beside it: two
+     * recognition graphs resident at once is ~10 MB of weights and twice the
+     * pressure on a mid-range phone, for no gain — the user model was promoted
+     * precisely because it measured better on this form.
+     */
+    private val appContext: Context = context.applicationContext
+
+    /** Readers replaced by [reloadTextReader]; closed when the engine is. */
+    private val retired = ArrayList<AutoCloseable>()
+
+    @Volatile
+    private var userText: TrialTextReader? =
+        runCatching { TrialTextReader.open(appContext) }.getOrNull()
+
+    @Volatile
+    private var paddleText: PaddleTextRecognizer? =
+        if (userText == null) PaddleTextRecognizer(appContext) else null
+
+    @Volatile
+    private var lineReader: LineReader? = userText ?: paddleText
+
+    @Volatile
+    private var textReader = TextReader(textEngine, lineReader)
+
+    /** `yyyy/mm/dd` as the exporters write it. */
+    private val DATE_SHAPE = Regex("""\d{4}/\d{2}/\d{2}""")
+    private val dateReader = DateReader(textEngine, recognizer, singleCharEngine)
 
     init {
         // Recorded once, at construction: these are the two failures that make
@@ -41,17 +73,90 @@ class OcrEngine(context: Context) {
         } else {
             AppLog.add("مدل ارقام بارگذاری نشد: ${recognizer.error ?: "?"}")
         }
+        val readerLabel = activeTextLabel()
+        if (readerLabel != null) {
+            AppLog.add("مدل متن آماده شد: $readerLabel")
+        } else {
+            AppLog.add("مدل متن آماده نشد: ${paddleText?.error ?: userText?.error ?: "?"}")
+        }
         if (textEngine != null) {
-            AppLog.add("موتور متن Tesseract آماده شد")
+            AppLog.add("موتور کمکی Tesseract آماده شد")
         } else {
             AppLog.add("موتور متن آماده نشد: ${TextEngine.error ?: "?"}")
         }
+        if (singleCharEngine != null) {
+            AppLog.add("موتور تکی‌ارقام برای تاریخ‌ها آماده شد")
+        } else {
+            AppLog.add("موتور تکی‌ارقام آماده نشد: ${TextEngine.singleCharError ?: "?"}")
+        }
     }
 
-    /** Place names that occur on this form.  Closed set = far fewer errors. */
+    /**
+     * Reads one arbitrary region, for the training centre.
+     *
+     * The training centre shows the user a crop, asks the engine what it thinks,
+     * and lets them correct it.  That "engine reading" must be the *same* engine
+     * the pipeline uses, or the samples would be collected against a different
+     * reader than the one being trained — which is exactly how a dataset ends up
+     * measuring nothing.
+     *
+     * Returns the reading and which reader produced it, so the sample can record
+     * its provenance.
+     */
+    fun readRegion(
+        region: Gray,
+        category: ir.atieh.formocr.pipeline.training.SampleCategory
+    ): RegionReading {
+        val t0 = System.currentTimeMillis()
+        return try {
+            when (category) {
+                ir.atieh.formocr.pipeline.training.SampleCategory.DATE -> {
+                    val r = dateReader.read(region, TableColumn.of(Column.DATE), 0)
+                    RegionReading(r.value?.normalized, "date-skeleton")
+                }
+                ir.atieh.formocr.pipeline.training.SampleCategory.DIGITS,
+                ir.atieh.formocr.pipeline.training.SampleCategory.AMOUNT,
+                ir.atieh.formocr.pipeline.training.SampleCategory.CODE -> {
+                    val r = numericReader.read(region, TableColumn.of(Column.SERIAL), 0)
+                    RegionReading(r.value?.normalized, "digit-crnn")
+                }
+                else -> {
+                    val r = textReader.read(region, TableColumn.of(Column.ORIGIN), 0, placeVocabulary)
+                    RegionReading(
+                        r.value?.normalized,
+                        activeTextLabel() ?: "tesseract"
+                    )
+                }
+            }
+        } catch (t: Throwable) {
+            AppLog.add("آزمایشگاه: خواندن ناحیه ناموفق (${category.key})", t)
+            RegionReading(null, "none")
+        }.also {
+            AppLog.add(
+                "آزمایشگاه: ${category.labelFa} در ${System.currentTimeMillis() - t0}ms " +
+                    "با ${it.engine} → «${it.text ?: "خالی"}»"
+            )
+        }
+    }
+
+    /** One reading of one region, with the reader that produced it. */
+    data class RegionReading(val text: String?, val engine: String)
+
+    /**
+     * Route/origin names that occur on this form: *domain* vocabulary, not
+     * values extracted from any one scan.
+     *
+     * A closed set is what turns «مفهان» and «فواد» into the words they are,
+     * and it is only allowed to do so through [TextReader]'s edit-distance
+     * snap, which is capped at two edits, refuses generic columns, and marks
+     * every snapped cell for review.  Two entries were misspelt («بهرستان»,
+     * «گل فردوس»); a vocabulary that contains the error it is meant to correct
+     * can *introduce* that error, so the spellings here are the ones printed on
+     * the form.
+     */
     private val placeVocabulary = listOf(
-        "فولاد", "اصفهان", "بهارستان", "فولاد و بالعکس",
-        "کارتکس نیمه اول", "گل فردوس", "بهرستان"
+        "فولاد", "اصفهان", "بهارستان", "باغ فردوس",
+        "فولاد و بالعکس", "نواد و بالعکس", "کارتکس نیمه اول"
     )
 
     data class Diagnostics(
@@ -63,13 +168,76 @@ class OcrEngine(context: Context) {
         val ruleHits: Int,
         val columnsSeen: Int,
         val rowsSeen: Int,
-        val millis: Long
+        val millis: Long,
+        /** False when no page outline/crop was found and the whole frame was used. */
+        val sheetFound: Boolean = true,
+        /**
+         * False when the columns are measured strokes of an unmodelled table
+         * rather than the printed form's own rules.  The review screen says so;
+         * a generic table is a reading, not a claim about which column is the
+         * date.
+         */
+        val templateMatched: Boolean = true
     )
 
-    data class Outcome(val document: FormDocument, val diagnostics: Diagnostics)
+    /**
+     * @param page the deskewed, rectified page the cells were cut from.  This
+     *   is what the record stores as its photograph, so the review overlay's
+     *   coordinates and the PDF's embedded image are in the same frame as the
+     *   cell rectangles — no mapping back to the raw capture needed.
+     */
+    data class Outcome(val document: FormDocument, val diagnostics: Diagnostics, val page: Gray)
+
+    /**
+     * Decide whether the page's text reads as given (0°) or upside down
+     * (180°) by OCR-ing the top and bottom bands.
+     *
+     * The rule lattice is 180-invariant, so the grid cannot separate the two;
+     * the header/footer ink ratio is the cheap prior, but it is measurably
+     * wrong on forms whose bottom rows are denser than their header (this
+     * 38-row form is one of them — both 2026-12-08 imports were flipped by it).
+     * Persian text only reads in one direction, so the text decides whenever
+     * both candidates are lattice-plausible.
+     *
+     * @return 0, 180, or null when no confident signal exists (engine missing,
+     *   too little text on the page, or an exact tie).
+     */
+    private fun textOrientationVerdict(page: Gray): Int? {
+        val dir = tessdataDir ?: run {
+            AppLog.add("داوری جهت با متن: tessdata در دسترس نیست")
+            return null
+        }
+        val engine = TextEngine.openSparse(dir, "fas") ?: run {
+            AppLog.add("داوری جهت با متن: موتور پراکنده در دسترس نیست (${TextEngine.sparseError ?: "?"})")
+            return null
+        }
+        val band = (page.h * 0.22f).toInt().coerceAtLeast(80)
+        // cropResize at 1:1 is a copy, not a resample.
+        val top = ImageOps.cropResize(page, 0, 0, page.w, band, page.w, band)
+        val bottom = ImageOps.cropResize(page, 0, page.h - band, page.w, page.h, page.w, band)
+        fun chars(g: Gray): Int = engine.readLine(g)?.count { it.isLetterOrDigit() } ?: 0
+        val t = chars(top)
+        val b = chars(bottom)
+        AppLog.add("داوری جهت با متن: بالای صفحه=$t نویسه، پایین صفحه=$b نویسه")
+        if (t + b < 16) return null
+        if (t == b) return null
+        return if (t > b) 0 else 180
+    }
 
     /** Runs the full pipeline. */
-    fun process(page: Gray): Outcome? {
+    @Synchronized
+    /**
+     * @param confirmed a geometry a human confirmed in the Table Structure
+     *   screen.  When present it is used **verbatim** -- no second detection, no
+     *   silent replacement -- so the lattice the user saw is the lattice the
+     *   cells are cut from.  This is the fix for "the structure screen shows one
+     *   table and the OCR uses another".
+     */
+    fun process(
+        page: Gray,
+        alreadyRectified: Boolean = false,
+        confirmed: TableGeometry? = null
+    ): Outcome? {
         val t0 = System.currentTimeMillis()
         AppLog.add("دریافت صفحه: ${page.w}x${page.h}")
 
@@ -89,7 +257,16 @@ class OcrEngine(context: Context) {
         // for an already-cropped scan: the page fills the frame and there is no
         // background to find an edge against.  In that case the whole image is
         // the document and nothing is warped.
-        val sheetResult = DocumentDetector.locate(page)
+        val sheetResult = if (alreadyRectified)
+            // Truthful wording matters here: this branch runs on the review
+            // path, on whatever the earlier scan decided was the page.  It used
+            // to say "صفحه قبلاً با گوشه‌های تأییدشده برش خورده است", which read
+            // as "a quad was confirmed" even in the device report of
+            // 2026-12-10 where the locator had found no quad at all and the
+            // whole photograph had been passed on uncropped.  No corners were
+            // confirmed there; the caller simply said "this is already the page".
+            DocumentDetector.Result(null, "صفحه از پیش آماده شده است؛ این مرحله دنبال برگه نمی‌گردد")
+        else DocumentDetector.locate(page)
         val sheet = sheetResult.quad
         // The *reason* is logged, not just the outcome.  "No quad" has three
         // very different causes -- no paper in view, a paper that fills the
@@ -97,6 +274,15 @@ class OcrEngine(context: Context) {
         // they need different fixes from the user.  Without this line the log
         // could only ever say "not found".
         AppLog.add("برگه: ${sheetResult.reason}")
+        if (sheet != null) {
+            AppLog.add(
+                "برگه: گوشه‌ها= " +
+                    "TL(${sheet.x[0].toInt()},${sheet.y[0].toInt()}) " +
+                    "TR(${sheet.x[1].toInt()},${sheet.y[1].toInt()}) " +
+                    "BR(${sheet.x[2].toInt()},${sheet.y[2].toInt()}) " +
+                    "BL(${sheet.x[3].toInt()},${sheet.y[3].toInt()})"
+            )
+        }
         val upright: Gray = if (sheet != null) {
             val rectified = Perspective.rectify(page, sheet)
             if (rectified != null && rectified.w >= 200 && rectified.h >= 200) {
@@ -115,7 +301,7 @@ class OcrEngine(context: Context) {
         } else {
             // Not a failure.  Logged because "no quad" versus "quad but bad
             // warp" are different problems and only the log distinguishes them.
-            AppLog.add("برگه: کادر برگه تشخیص داده نشد؛ کل تصویر به‌عنوان برگه")
+            if (!alreadyRectified) AppLog.add("برگه: کادر برگه تشخیص داده نشد؛ کل تصویر به‌عنوان برگه")
             page
         }
 
@@ -139,19 +325,222 @@ class OcrEngine(context: Context) {
                 "تیره=${"%.1f".format(100.0 * dark / n)}٪"
         )
 
-        val deskewed = Deskew.autoRotate(upright)
-        val grid = FormGridDetector().detect(deskewed)
-        if (grid == null) {
+        // ---- orientation: right angles -----------------------------------
+        //
+        // A form lying rotated on the floor, or a phone held sideways relative
+        // to the page, lands in the frame with its printed rules running
+        // *vertical*.  The deskew search below only spans ±12° and is blind to
+        // that: on such a page it reports no structure and the grid detector
+        // then finds "4 rows" / "6 rows" made of columns of rules, and the
+        // export is a six-row garbage table.  The orientation is settled by
+        // trying each right angle and keeping the result whose grid is most
+        // plausible — a 38-row form cannot plausibly be six rows tall in any
+        // orientation that actually contains its rules.
+        //
+        // Cost is zero in the happy path: a plausible 0° grid is accepted and
+        // the three extra orientations are never produced.
+        fun scoreOf(grid: FormGridDetector.Grid?, ratio: Float): Float =
+            OrientationRules.score(grid?.rows, grid?.confidence ?: 0f, grid?.ruleHits ?: 0, ratio)
+
+        data class Attempt(val page: Gray, val grid: FormGridDetector.Grid?, val topRatio: Float)
+
+        /*
+         * The layout scorer, when the model registry has one in production.
+         *
+         * Opened once per document and closed after the orientation search —
+         * one ONNX session is ~8 KB of graph but a session object holds threads
+         * and arenas, and this pipeline runs on every scan.  When it is absent,
+         * the call is a null check and the geometry is exactly what it was
+         * before this feature existed; that fallback is the reason the scorer
+         * may only *propose* rows.
+         */
+        val layout = runCatching { LayoutScorer.open(appContext) }.getOrElse { null }
+        fun attempt(rotated: Gray): Attempt {
+            val des = Deskew.autoRotate(rotated)
+            val proposal = layout?.let { scorer ->
+                runCatching { scorer.propose(des) }
+                    .onFailure { AppLog.add("پیشنهاد ساختار جدول ناموفق", it) }
+                    .getOrNull()
+            }
+            val grid = runCatching { FormGridDetector().detect(des, proposal) }
+                .getOrElse { t ->
+                    AppLog.add("تشخیص جدول ناموفق", t)
+                    null
+                }
+            return Attempt(des, grid, OrientationRules.headerFooterInkRatio(des))
+        }
+
+        val zero = attempt(upright)
+        val zeroScore = scoreOf(zero.grid, zero.topRatio)
+        AppLog.add(
+            "جهت ۰°: امتیاز=${"%.2f".format(zeroScore)} " +
+                "(نسبت جوهر بالا/پایین=${"%.2f".format(zero.topRatio)})"
+        )
+        var best = zero
+        var bestDeg = 0
+        var bestScore = zeroScore
+        if (bestScore < OrientationRules.PLAUSIBLE_BONUS) {
+            var flipped180: Attempt? = null
+            for (deg in intArrayOf(90, 180, 270)) {
+                val cand = attempt(ImageOps.rotateRightAngle(upright, deg))
+                val s = scoreOf(cand.grid, cand.topRatio)
+                AppLog.add(
+                    "جهت ${deg}°: امتیاز=${"%.2f".format(s)} " +
+                        "(نسبت جوهر بالا/پایین=${"%.2f".format(cand.topRatio)})"
+                )
+                if (deg == 180) flipped180 = cand
+                if (s > bestScore && OrientationRules.mayRotate(cand.grid)) {
+                    best = cand
+                    bestDeg = deg
+                    bestScore = s
+                } else if (s > bestScore) {
+                    // The candidate beat "no grid" but may not turn the page.
+                    // Logged with its own numbers: without this line the run
+                    // looks like the rotation search never considered the
+                    // angle, and the 32x15 export that follows looks like the
+                    // upright grid detector's fault.
+                    val g = cand.grid
+                    val evidence = if (g == null) {
+                        "شبکه‌ای پیدا نشد"
+                    } else {
+                        "قالب تطبیق نکرد (${g.rows} ردیف، ${g.columns.size} ستون، " +
+                            "خطوط=${g.ruleHits}، اعتماد=${"%.2f".format(g.confidence)})"
+                    }
+                    AppLog.add(
+                        "چرخش ${deg}° رد شد: امتیاز=${"%.2f".format(s)} از امتیاز فعلی بیشتر " +
+                            "بود ولی $evidence — شبکهٔ ژنریک نمی‌تواند جهت برگه را تعیین کند"
+                    )
+                }
+            }
+            // The header/footer ink prior assumes the header is bolder than the
+            // footer.  This 38-row form breaks that assumption: its bottom rows
+            // (dense zeros) outweigh the airy title block, and BOTH real imports
+            // were measurably flipped 180° by the prior.  The Persian text, on
+            // the other hand, only reads in one direction, so when both the 0°
+            // and the 180° candidate are lattice-plausible the text decides.
+            val flipWinner = flipped180
+            val zeroPlausible = zero.grid != null && OrientationRules.isPlausible(zero.grid.rows)
+            val flipPlausible = flipWinner?.grid != null && OrientationRules.isPlausible(flipWinner.grid.rows)
+            if (bestDeg == 180 && flipWinner != null && zeroPlausible && flipPlausible) {
+                val verdict = textOrientationVerdict(upright)
+                AppLog.add(
+                    "داوری جهت با متن: ${verdict?.let { "$it°" } ?: "نامعلوم"} — " +
+                        "۰° نسبت جوهر ${"%.2f".format(zero.topRatio)} در برابر " +
+                        "۱۸۰° نسبت جوهر ${"%.2f".format(flipWinner.topRatio)}"
+                )
+                if (verdict == 0) {
+                    best = zero
+                    bestDeg = 0
+                    bestScore = zeroScore
+                    AppLog.add("چرخش صفحه: انتخاب ۱۸۰° لغو شد — متن بالای صفحه تایید می‌کند جهت اصلی درست است")
+                }
+            }
+        }
+        if (bestDeg != 0) {
+            AppLog.add("چرخش صفحه: ${bestDeg}° — قوانین جدول افقی شدند")
+        }
+        // The page is chosen; nothing below needs the scorer.
+        runCatching { layout?.close() }
+        val deskewed = best.page
+        var grid = best.grid
+
+        // ---- a confirmed lattice wins over anything detected here ---------
+        //
+        // This is the single source of truth: if a human confirmed the rows and
+        // columns for this page, the pipeline does not look for a table at all.
+        // It rebuilds the same Grid from the confirmed lines, so cell cutting,
+        // row assembly, the overlay rectangles and the export all run on exactly
+        // the lattice that was confirmed -- which is what makes the two workflows
+        // agree instead of producing 40x13 in one screen and 38x11 in the other.
+        val confirmedHere = confirmed
+            ?.takeIf { it.confirmed && it.problems().isEmpty() }
+            ?.rescaledTo(deskewed.w, deskewed.h)
+        if (confirmedHere != null) {
+            val cols = if (grid != null && grid.columns.size == confirmedHere.cols) {
+                grid.columns
+            } else {
+                List(confirmedHere.cols) { TableColumn.generic(it) }
+            }
+            grid = confirmedHere.toGrid(cols)
             AppLog.add(
-                "جدول پیدا نشد (${deskewed.w}x${deskewed.h}); " +
-                    "خطوط افقی/عمودی کافی تشخیص داده نشد"
+                "هندسهٔ تأییدشده استفاده شد (بدون تشخیص دوباره): ${confirmedHere.summaryFa()}" +
+                    if (best.grid != null && best.grid.columns.size != confirmedHere.cols) {
+                        " — ستون‌ها از هندسه (" + confirmedHere.cols + ")، نه از تشخیص (" +
+                            best.grid.columns.size + ")"
+                    } else {
+                        ""
+                    }
+            )
+        }
+        if (grid == null || !OrientationRules.isPlausible(grid.rows)) {
+            val why = if (grid == null) {
+                "خطوط افقی/عمودی کافی تشخیص داده نشد (۰/۹۰/۱۸۰/۲۷۰ آزموده شد؛ " +
+                    "چرخشی که قالب را تطبیق نمی‌داد پذیرفته نشد — جزئیات در خطوط بالا)"
+            } else {
+                "${grid.rows} ردیف بیرون از محدودهٔ فرم (۲۲ تا ۴۶) — اسکن ناقص بود؛ خروجی ناقص صادر نشد"
+            }
+            AppLog.add(
+                "جدول رد شد (${deskewed.w}x${deskewed.h}): $why — " +
+                    "برای رفع: کادر را گرد برگه بگیرید یا از حالت دستی تنظیم گوشه استفاده کنید"
             )
             return null
         }
+        if (grid.layoutAssisted) {
+            AppLog.add(
+                "جدول: ${grid.rows} ردیف — بخشی از مرزهای ردیف از مدل ساختار جدول " +
+                    "پیشنهاد شده و خطوط اندازه‌گیری‌شده دست‌نخورده‌اند"
+            )
+        }
         AppLog.add(
             "جدول: ${grid.rows} ردیف x ${grid.columns.size} ستون، " +
-                "خطوط=${grid.ruleHits}، اعتماد=${"%.2f".format(grid.confidence)}"
+                "خطوط=${grid.ruleHits}، اعتماد=${"%.2f".format(grid.confidence)}" +
+                (if (grid.templateMatched) "، قالب=تطبیق" else "، قالب=تطبیق نکرد (ستون‌ها اندازه‌گیری‌شده)")
         )
+        /*
+         * ---- table structure: which rules are actually printed -------------
+         *
+         * The grid detector answers "how many rows and columns"; this answers
+         * "is the rule between these two cells printed".  Both questions have to
+         * be asked, because the second one is where merged cells and faint lines
+         * live, and because a merge misread as two cells is a *layout* error that
+         * presents as two correct-looking numbers in the wrong fields.
+         *
+         * It is measured here, on the rectified page, and reported in the log
+         * with its own numbers, and it now *drives* cell extraction: a merged
+         * cell is cut once over the union of its slots, so one value is read
+         * once instead of two halves being read twice.
+         */
+        val structure = if (confirmedHere != null) {
+            // The confirmed lattice already carries its own cells and merges; a
+            // fresh measurement could only contradict it.
+            confirmedHere.structure()
+        } else {
+            runCatching {
+                TableStructureBuilder.build(deskewed, grid.rowTops, grid.columnBounds)
+            }.onFailure { AppLog.add("ساختار جدول: اندازه‌گیری ناموفق", it) }.getOrNull()
+        }
+        if (structure != null && structure.cells.isNotEmpty()) {
+            AppLog.add(TableStructureBuilder.describe(structure))
+        }
+
+        /*
+         * A measured-but-unmodelled table on a frame whose page was never cut
+         * out is not a table: it is the desk's edges and the page's border, and
+         * the app has already produced 14 invented columns and 287 cells from
+         * exactly that.  Refusing here is recoverable in one tap — the corner
+         * editor re-runs the pipeline with the page marked as cut — and it is
+         * the difference between "the app read a table" and "the app showed me
+         * what it thinks a table is".
+         */
+        val tableSpansFrame = grid.tableLeft <= deskewed.w / 20 &&
+            grid.tableRight >= deskewed.w - deskewed.w / 20
+        if (!grid.templateMatched && !alreadyRectified && sheet == null && tableSpansFrame) {
+            AppLog.add(
+                "جدول رد شد: ستون‌های اندازه‌گیری‌شده که تمام عرض فریمِ بدون برگه را " +
+                    "می‌گیرند (${grid.columns.size} ستون، ${grid.rows} ردیف) — خروجی صادر نشد"
+            )
+            return null
+        }
         // Geometry on its own line: when the grid is wrong, the *shape* of the
         // wrongness (pitch too small, table too narrow, first column wrong)
         // says immediately which stage failed.  Without it a bad result is
@@ -167,20 +556,95 @@ class OcrEngine(context: Context) {
             AppLog.add("هشدار: تعداد ردیف ${grid.rows} بیرون از محدودهٔ فرم (۲۸..۴۲)")
         }
 
-        val cells = CellExtractor.extract(grid, deskewed)
+        // Rectangles are in the *deskewed, rectified* frame.  The stored page
+        // image for this record is the raw capture, so geometry is also kept
+        // relative to this frame and the review UI maps it back through the
+        // same frame when it draws.  (The app stores the rectified page as the
+        // record photograph — see AppState.process.)
+        // ---- row identity: the header band is not data row 1 ---------------
+        //
+        // A confirmed geometry says how many leading bands are headers; without
+        // one, the work-form template means exactly one (the printed column
+        // titles).  Before this the header band *was* row 1, so every data row
+        // was numbered one too high and the «ردیف» column -- derived from the row
+        // index, because the printed digits are 2 px tall -- exported the shift
+        // as fact.  The user's report is that exact off-by-one: the value printed
+        // on row 1 shown as row 2, row 4 as row 5.
+        val headerRows = confirmedHere?.headerRows
+            ?: if (grid.templateMatched) 1 else 0
+        if (headerRows > 0) {
+            AppLog.add("سرردیف: $headerRows باند بالای جدول سرستون است و ردیف داده شمرده نمی‌شود")
+        }
+        val cells = CellExtractor.extract(
+            grid, deskewed, structure,
+            headerRows = headerRows,
+            dropEmptyBands = true
+        )
+        if (CellExtractor.lastEmptyBands > 0) {
+            AppLog.add("باند خالی: ${CellExtractor.lastEmptyBands} ردیف بی‌جوهر پایین جدول حذف شد")
+        }
+        if (structure != null && CellExtractor.lastMergedRead > 0) {
+            AppLog.add(
+                "خانه‌های ادغام‌شده: ${CellExtractor.lastMergedRead} خانه یک‌جا خوانده شد " +
+                    "(هر ادغام به‌جای دو نیمه، یک مقدار)"
+            )
+        }
+        // A table the template did not match has untyped columns, and one of
+        // them may be the date column.  The cells decide it, not the header:
+        // see ColumnTyper for the measurement this is based on.
+        val promotion = ColumnTyper.promoteDateColumn(cells)
+        if (promotion != null) AppLog.add("ستون‌بندی: ${promotion.describeFa()}")
         val byRow = cells.groupBy { it.row }
 
         val rowsOut = ArrayList<FormRow>()
-        val geometryCells = ArrayList<CellRect>()
+        val geometryCells = LinkedHashMap<String, CellRect>()
 
         for ((rowIndex, rowCells) in byRow.toSortedMap()) {
-            val values = LinkedHashMap<Column, FieldValue>()
-            for (cell in rowCells.sortedBy { it.column.ordinal }) {
-                val col = cell.column
+            val values = LinkedHashMap<TableColumn, FieldValue>()
+            for (cell in rowCells) {
+                // The re-typed view of a generic table's date column; the
+                // column's key is unchanged, so geometry and export ordering
+                // are untouched.
+                val col = if (promotion != null && cell.column == promotion.from) {
+                    promotion.to
+                } else {
+                    cell.column
+                }
                 values[col] = when {
-                    col.kind == ColumnKind.TEXT ->
-                        textReader.read(cell.image, col, rowIndex, placeVocabulary).value
-                            ?: blank(col, rowIndex)
+                    // The «ردیف» column is the row's position in the table by
+                    // definition: the printed form numbers its rows 1..N.  The
+                    // digit recogniser read those ~2 px printed Persian digits
+                    // at ~64 % exact while reading handwritten km at 98 %, and
+                    // the column carries no information the layout does not
+                    // already have.  Deriving it is not a repair of a misread;
+                    // the number is known with certainty from row position.
+                    col.key == "rownum" -> FieldValue(
+                        column = col, row = rowIndex,
+                        raw = rowIndex.toString(), normalized = rowIndex.toString(),
+                        confidence = Confidence.HIGH.threshold,
+                        uncertain = false, corrected = false,
+                        note = "derived from layout order"
+                    )
+                    col.kind == ColumnKind.TEXT -> {
+                        // A generic table's columns are untyped, and one of
+                        // them is the date.  Read it as text first (that is
+                        // what it is until proven otherwise); if the text
+                        // reader comes back empty and the cell has the exact
+                        // ten-slot 4-2-2 geometry of a date, let the date
+                        // reader have it instead of exporting a blank.
+                        val asText = textReader.read(cell.image, col, rowIndex, placeVocabulary).value
+                        val empty = asText == null || asText.normalized.isBlank()
+                        if (empty && col.isGeneric && dateReader.looksLikeDate(cell.image)) {
+                            AppLog.add(
+                                "ستون ${col.labelFa} ردیف $rowIndex: سلول متنی خالی بود ولی ساختار تاریخ دارد " +
+                                    "— با خوانندهٔ تاریخ دوباره خوانده شد"
+                            )
+                            val dated = dateReader.read(cell.image, col, rowIndex)
+                            dated.value ?: asText ?: blank(col, rowIndex)
+                        } else {
+                            asText ?: blank(col, rowIndex)
+                        }
+                    }
                     // A date is "1405/07/01" -- digits *and* separators.  The
                     // digit CRNN emits only ۰-۹, so it can never produce a
                     // slash, and parseDate then rejects every reading.  That is
@@ -195,23 +659,36 @@ class OcrEngine(context: Context) {
                         r.value ?: blank(col, rowIndex, r.blank)
                     }
                 }
-                geometryCells.add(cell.rect)
+                geometryCells["$rowIndex:${col.key}"] = cell.rect
             }
             rowsOut.add(FormRow(index = rowIndex, fields = values))
         }
 
+        // Cross-cell date check, in place: a page is one month and one
+        // chronology, and a date that contradicts the rest of the sheet is
+        // marked uncertain here instead of being exported as fact.  It never
+        // rewrites a value -- see DateConsensus.
+        val consensus = runCatching { DateConsensus.run(rowsOut) }.getOrElse { t ->
+            AppLog.add("هم‌سنجی تاریخ شکست خورد", t)
+            null
+        }
+        consensus?.lineFa()?.let { AppLog.add(it) }
+
         val textCellsRead = rowsOut.sumOf { r ->
             r.values.values.count { it.column.kind == ColumnKind.TEXT && it.normalized.isNotBlank() }
         }
+        // Count any cell that holds a date, whatever column type it came from:
+        // a generic table's date column is untyped, and reporting "۰ تاریخ"
+        // while the export shows 38 dates would be a lie in the log.
         val datesRead = rowsOut.sumOf { r ->
             r.values.values.count {
-                it.column.kind == ColumnKind.DATE && it.normalized.length >= 8
+                it.normalized.length >= 8 && DATE_SHAPE.matches(it.normalized)
             }
         }
         AppLog.add(
             "خوانده شد: ${rowsOut.size} ردیف، " +
                 "$textCellsRead سلول متنی، $datesRead تاریخ، " +
-                "موتور متن=${if (textEngine != null) "فعال" else "خاموش"}"
+                "موتور متن=${lineReader?.label ?: if (textEngine != null) "Tesseract" else "خاموش"}"
         )
 
         val uncertainCount = rowsOut.sumOf { r -> r.values.values.count { it.uncertain } }
@@ -236,7 +713,15 @@ class OcrEngine(context: Context) {
             meta = OcrMeta(
                 engine = "atieh-formocr/1.0",
                 digitModel = if (recognizer.available) "crnn-ctc/onnx" else "unavailable",
-                textModel = if (textEngine != null) "tesseract5-fas" else "unavailable",
+                textModel = run {
+                    val user = userText
+                    when {
+                        user != null -> "user-onnx:" + user.description
+                        paddleText?.available == true -> "paddleocr-v5-arabic-onnx"
+                        textEngine != null -> "tesseract5-fas"
+                        else -> "unavailable"
+                    }
+                },
                 gridConfidence = grid.confidence,
                 uncertainFields = uncertainCount,
                 totalFields = totalFields,
@@ -248,14 +733,18 @@ class OcrEngine(context: Context) {
             Diagnostics(
                 digitModel = recognizer.available,
                 digitError = recognizer.error,
-                textEngine = textEngine != null,
-                textError = TextEngine.error,
+                textEngine = lineReader?.available == true || textEngine != null,
+                textError = if (lineReader?.available == true) null
+                    else paddleText?.error ?: userText?.error ?: TextEngine.error,
                 gridConfidence = grid.confidence,
                 ruleHits = grid.ruleHits,
                 columnsSeen = grid.columns.size,
                 rowsSeen = grid.rows,
-                millis = doc.meta.durationMillis
-            )
+                millis = doc.meta.durationMillis,
+                sheetFound = alreadyRectified || sheet != null,
+                templateMatched = grid.templateMatched
+            ),
+            page = deskewed
         )
     }
 
@@ -284,10 +773,10 @@ class OcrEngine(context: Context) {
      * column on every device.
      */
     fun selfTestText(): String? {
-        val engine = textEngine ?: return null
         val img = Synthetic.text("۱۴۰۵/۰۷/۰۱", 60, 460)
         return try {
-            engine.readLine(img)
+            val reader = lineReader
+            if (reader?.available == true) reader.readLine(img) else textEngine?.readLine(img)
         } catch (t: Throwable) {
             AppLog.add("آزمون متن شکست خورد", t)
             throw t
@@ -298,15 +787,22 @@ class OcrEngine(context: Context) {
     fun diagnostics(): List<Pair<String, String>> = listOf(
         "مدل ارقام" to if (recognizer.available) "آماده" else "بارگذاری نشد",
         "خطای مدل ارقام" to (recognizer.error ?: "—"),
-        "موتور متن فارسی" to
-            if (textEngine != null) "آماده (Tesseract ${textEngine.languageTag})"
-            else "بارگذاری نشد",
-        "خطای موتور متن" to (TextEngine.error ?: "—"),
+        "موتور متن فارسی" to run {
+            val user = userText
+            when {
+                user != null -> "آماده (مدل آموزش‌دیدهٔ کاربر: ${user.description})"
+                paddleText?.available == true -> "آماده (PaddleOCR v5 / ONNX، آزمایشی)"
+                textEngine != null -> "آماده (Tesseract جایگزین)"
+                else -> "بارگذاری نشد"
+            }
+        },
+        "خطای PaddleOCR" to (paddleText?.error ?: if (userText == null) "—" else "مدل کاربر فعال است"),
+        "خطای موتور متن کمکی" to (TextEngine.error ?: "—"),
         "نسخهٔ Tesseract" to (textEngine?.version() ?: "نامشخص"),
         "پوشهٔ دادهٔ آموزش" to (tessdataDir ?: "موجود نیست")
     )
 
-    private fun blank(col: Column, row: Int, knownBlank: Boolean = true) = FieldValue(
+    private fun blank(col: TableColumn, row: Int, knownBlank: Boolean = true) = FieldValue(
         column = col, row = row, raw = "", normalized = "",
         confidence = if (knownBlank) Confidence.HIGH.threshold else Confidence.LOW.threshold,
         uncertain = !knownBlank, corrected = false,
@@ -352,8 +848,53 @@ class OcrEngine(context: Context) {
         }
     }
 
+    /**
+     * Makes a promotion or rollback take effect without restarting the app.
+     *
+     * The registry is re-read and the reader pointed at whatever is in
+     * production *now*.  The reader it replaced is **not** closed here: a scan
+     * that started a moment earlier may still be holding it, and closing an
+     * ONNX session under a running cell read would crash the scan the user is
+     * watching.  Retired readers are kept until [close], which bounds the waste
+     * at one idle graph per promotion — an event a user performs a handful of
+     * times, not one that happens per page.
+     *
+     * Must be called off the main thread: opening a model is disk + ONNX work.
+     */
+    /**
+     * Name of the reader in use, or null when none loaded.
+     *
+     * A snapshot into a local: the readers are `@Volatile` so a promotion can
+     * swap them while a scan runs, and Kotlin (rightly) refuses to smart-cast a
+     * mutable property — reading it once is also what keeps a single scan from
+     * seeing two different readers.
+     */
+    private fun activeTextLabel(): String? {
+        val r = lineReader
+        return if (r?.available == true) r.label else null
+    }
+
+    fun reloadTextReader(): String {
+        val fresh = runCatching { TrialTextReader.open(appContext) }.getOrNull()
+        // Reverting to the bundled recogniser has to load it back if a user
+        // model had replaced it at startup.
+        val paddle = paddleText ?: if (fresh == null) PaddleTextRecognizer(appContext) else null
+        val previous = listOfNotNull<AutoCloseable>(userText, paddleText)
+        userText = fresh
+        paddleText = paddle
+        lineReader = fresh ?: paddle
+        textReader = TextReader(textEngine, lineReader)
+        retired += previous
+        AppLog.add("مدل متن فعال بازخوانی شد: ${lineReader?.label ?: "Tesseract"}")
+        return lineReader?.label ?: "Tesseract"
+    }
+
     fun close() {
         recognizer.close()
+        paddleText?.close()
+        userText?.close()
+        for (r in retired) runCatching { r.close() }
+        retired.clear()
         textEngine?.close()
     }
 }

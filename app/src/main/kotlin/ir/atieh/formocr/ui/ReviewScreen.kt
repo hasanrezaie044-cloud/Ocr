@@ -1,5 +1,7 @@
 package ir.atieh.formocr.ui
 
+import ir.atieh.formocr.ui.theme.FormOcrColors
+import ir.atieh.formocr.ui.theme.OverlayColors
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -7,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +36,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.RemoveRedEye
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -41,18 +48,23 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,11 +84,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ir.atieh.formocr.data.Cell
 import ir.atieh.formocr.data.Record
-import ir.atieh.formocr.pipeline.Column
+import ir.atieh.formocr.pipeline.TableColumn
 import ir.atieh.formocr.pipeline.Confidence
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.PersianText
 import ir.atieh.formocr.pipeline.ScanMode
+import ir.atieh.formocr.ui.theme.FormOcrRadius
 import ir.atieh.formocr.ui.theme.ReviewColors
 import kotlinx.coroutines.launch
 
@@ -108,7 +121,15 @@ fun ReviewScreen(
     onBack: () -> Unit,
     onExportCsv: (Uri) -> Unit,
     onExportXlsx: (Uri) -> Unit,
-    onExportPdf: (Uri) -> Unit
+    onExportPdf: (Uri) -> Unit,
+    /** The scanned page with an invisible text layer (see `SearchablePdf`). */
+    onExportSearchablePdf: (Uri) -> Unit = {},
+    onSharePdf: () -> Unit = {},
+    /**
+     * Hands a corrected cell to the training centre as a verified sample.
+     * Null when the collector is not wired (previews, tests).
+     */
+    onSaveSample: ((Cell, String) -> Unit)? = null
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -117,6 +138,9 @@ fun ReviewScreen(
     var editing by remember { mutableStateOf<Cell?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    // design/review.png: the eye on each row opens the image with that row
+    // highlighted, so «مشاهده» compares the OCR values against the paper.
+    var imageRow by remember { mutableStateOf<Int?>(null) }
 
     val csvPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv")
@@ -129,10 +153,11 @@ fun ReviewScreen(
     val pdfPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri -> uri?.let { scope.launch { busy = true; onExportPdf(it); busy = false } } }
+    val searchablePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri -> uri?.let { scope.launch { busy = true; onExportSearchablePdf(it); busy = false } } }
 
-    val columns = remember(cells) {
-        cells.mapNotNull { Column.fromKey(it.columnKey) }.distinct().sortedBy { it.ordinal }
-    }
+    val columns = remember(cells) { TableColumn.order(cells.map { it.columnKey }) }
     val byRow = remember(cells) { cells.groupBy { it.rowIndex }.toSortedMap() }
     val uncertainCount = cells.count { it.uncertain && !it.wasCorrected }
     val correctedCount = cells.count { it.wasCorrected }
@@ -140,6 +165,9 @@ fun ReviewScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
                 title = {
                     Column {
                         Text(record?.pageLabel ?: "بازبینی فرم", style = MaterialTheme.typography.titleMedium)
@@ -157,6 +185,9 @@ fun ReviewScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onSharePdf) {
+                        Icon(Icons.Default.Share, contentDescription = "اشتراک‌گذاری PDF")
+                    }
                     IconButton(onClick = { menuOpen = true }) {
                         Icon(Icons.Default.FileDownload, contentDescription = "خروجی")
                     }
@@ -182,18 +213,95 @@ fun ReviewScreen(
                                 pdfPicker.launch("form_${record?.id ?: 0}.pdf")
                             }
                         )
+                        // A second PDF, and a different artifact: the pages above
+                        // rebuild the table and keep the scan as a thumbnail; this
+                        // one *is* the scan, with the values invisible over it, so
+                        // a search for «تهران» or for an amount lands on the form
+                        // where it was printed.
+                        DropdownMenuItem(
+                            text = { Text("PDF قابل جست‌وجو (تصویر صفحه)") },
+                            onClick = {
+                                menuOpen = false
+                                searchablePicker.launch("form_${record?.id ?: 0}_searchable.pdf")
+                            }
+                        )
                     }
                 }
             )
+        },
+        bottomBar = {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 12.dp,
+                tonalElevation = 3.dp
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        // Without this the export buttons are drawn *under* the
+                        // gesture bar on a full-screen phone: the 1.5.3
+                        // screenshot shows «PDF / اکسل / CSV» cut in half.
+                        .navigationBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = { pdfPicker.launch("form_${record?.id ?: 0}.pdf") },
+                        modifier = Modifier.weight(1f).height(52.dp),
+                        shape = RoundedCornerShape(26.dp)
+                    ) {
+                        Icon(Icons.Default.PictureAsPdf, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("PDF")
+                    }
+                    FilledTonalButton(
+                        onClick = { xlsxPicker.launch("form_${record?.id ?: 0}.xlsx") },
+                        modifier = Modifier.weight(1f).height(52.dp),
+                        shape = RoundedCornerShape(26.dp)
+                    ) {
+                        Text("اکسل")
+                    }
+                    FilledTonalButton(
+                        onClick = { csvPicker.launch("form_${record?.id ?: 0}.csv") },
+                        modifier = Modifier.weight(1f).height(52.dp),
+                        shape = RoundedCornerShape(26.dp)
+                    ) {
+                        Text("CSV")
+                    }
+                    Button(
+                        onClick = onSharePdf,
+                        modifier = Modifier.weight(1.25f).height(52.dp),
+                        shape = RoundedCornerShape(26.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("اشتراک")
+                    }
+                }
+            }
         }
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            TabRow(selectedTabIndex = tab) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("جدول داده") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("تصویر و مقایسه") })
-                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("گزارش اطمینان") })
+            if (columns.any { it.isGeneric }) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    shape = RoundedCornerShape(26.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("قالب اصلی شناسایی نشد؛ ستون‌ها عمومی‌اند. مرزها و مقادیر را با تصویر بررسی کنید.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
+            SegmentedTabs(
+                selected = tab,
+                onSelect = { tab = it },
+                labels = listOf("جدول داده", "تصویر", "گزارش اطمینان")
+            )
 
             when (tab) {
                 0 -> DataTable(
@@ -201,10 +309,15 @@ fun ReviewScreen(
                     byRow = byRow,
                     filterUncertain = filterUncertain,
                     onToggleFilter = { filterUncertain = !filterUncertain },
-                    onEdit = { editing = it }
+                    onEdit = { editing = it },
+                    onView = { row ->
+                        imageRow = row
+                        tab = 1
+                    }
                 )
                 1 -> ImageCompare(
-                    image = image, display = display, mode = mode, onMode = onMode, cells = cells
+                    image = image, display = display, mode = mode, onMode = onMode,
+                    cells = cells, highlightRow = imageRow
                 )
                 else -> ConfidenceReport(cells = cells, record = record)
             }
@@ -218,6 +331,12 @@ fun ReviewScreen(
             onSave = { v ->
                 onCorrect(cell, v)
                 editing = null
+            },
+            onSaveSample = onSaveSample?.let { save ->
+                { v ->
+                    save(cell, v)
+                    editing = null
+                }
             }
         )
     }
@@ -227,11 +346,12 @@ fun ReviewScreen(
 
 @Composable
 private fun DataTable(
-    columns: List<Column>,
+    columns: List<TableColumn>,
     byRow: Map<Int, List<Cell>>,
     filterUncertain: Boolean,
     onToggleFilter: () -> Unit,
-    onEdit: (Cell) -> Unit
+    onEdit: (Cell) -> Unit,
+    onView: (Int) -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -250,21 +370,31 @@ private fun DataTable(
                 }
             )
             Spacer(Modifier.width(10.dp))
-            Text(
-                "برای اصلاح، روی هر خانه بزنید",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "برای اصلاح، روی هر خانه بزنید",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LegendDot("مطمئن", ReviewColors.confident)
+                    LegendDot("احتمالی", ReviewColors.uncertain)
+                    LegendDot("نامطمئن", ReviewColors.uncertain)
+                    LegendDot("اصلاح", ReviewColors.corrected)
+                }
+            }
         }
         Divider()
 
         // horizontal scroll so 11 columns stay readable on a phone
         val hScroll = rememberScrollState()
-        Row(Modifier.fillMaxWidth().height(38.dp).background(MaterialTheme.colorScheme.surfaceVariant)) {
+        Row(Modifier.fillMaxWidth().height(40.dp).background(MaterialTheme.colorScheme.primaryContainer)) {
+            // 82dp = eye column (36) + row-number column (46), matching the rows.
             Box(
-                Modifier.width(46.dp).fillMaxHeight(),
+                Modifier.width(82.dp).fillMaxHeight(),
                 contentAlignment = Alignment.Center
-            ) { Text("ردیف", style = MaterialTheme.typography.labelMedium) }
+            ) { Text("ردیف", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer) }
             Row(
                 Modifier.fillMaxHeight().horizontalScroll(hScroll)
             ) {
@@ -278,7 +408,8 @@ private fun DataTable(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
-                            maxLines = 2
+                            maxLines = 2,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
                 }
@@ -292,7 +423,27 @@ private fun DataTable(
             }
             items(rows, key = { it.key }) { (rowIdx, rowCells) ->
                 val byCol = rowCells.associateBy { it.columnKey }
-                Row(Modifier.fillMaxWidth().height(44.dp)) {
+                Row(Modifier.fillMaxWidth().height(48.dp)) {
+                    // design/review.png: eye at the row's right edge opens the
+                    // image tab with this row highlighted.
+                    Box(
+                        Modifier.width(48.dp).fillMaxHeight(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        // 48dp, not 32: the row is dense but the eye is a real
+                        // control and a 32dp target is under the Android floor.
+                        IconButton(
+                            onClick = { onView(rowIdx) },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.RemoveRedEye,
+                                contentDescription = "مشاهدهٔ ردیف در تصویر",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                     Box(
                         Modifier.width(46.dp).fillMaxHeight(),
                         contentAlignment = Alignment.Center
@@ -315,7 +466,7 @@ private fun DataTable(
     }
 }
 
-private fun colWidth(c: Column) = when (c.kind) {
+private fun colWidth(c: TableColumn) = when (c.kind) {
     ir.atieh.formocr.pipeline.ColumnKind.TEXT -> 132.dp
     ir.atieh.formocr.pipeline.ColumnKind.DATE -> 104.dp
     else -> 86.dp
@@ -329,7 +480,7 @@ private fun CellBox(cell: Cell?, width: androidx.compose.ui.unit.Dp, onClick: ()
         cell.uncertain -> ReviewColors.uncertain to ReviewColors.uncertainBg
         cell.effectiveText.isBlank() -> ReviewColors.blank to ReviewColors.blankBg
         cell.confidence >= Confidence.HIGH.threshold -> ReviewColors.confident to ReviewColors.confidentBg
-        cell.confidence >= Confidence.MEDIUM.threshold -> Color(0xFF3F5F00) to Color(0xFFEDF4D8)
+        cell.confidence >= Confidence.MEDIUM.threshold -> ReviewColors.uncertain to ReviewColors.uncertainBg
         else -> ReviewColors.uncertain to ReviewColors.uncertainBg
     }
     Box(
@@ -360,7 +511,62 @@ private fun CellBox(cell: Cell?, width: androidx.compose.ui.unit.Dp, onClick: ()
     }
 }
 
-// ------------------------------------------------------- image comparison
+/** A colour and what it means, for the table header. */
+@Composable
+private fun LegendDot(label: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(7.dp).background(color, RoundedCornerShape(2.dp)))
+        Spacer(Modifier.width(4.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+// ------------------------------------------------------- segmented tabs
+
+/**
+ * CamScanner-style segmented control: one rounded container, three equal
+ * segments, the selected one filled teal.  Replaces the Material TabRow whose
+ * underline read as a text link and competed with the content.
+ */
+@Composable
+private fun SegmentedTabs(
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    labels: List<String>
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        labels.forEachIndexed { index, label ->
+            val isSelected = index == selected
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(
+                        if (isSelected) MaterialTheme.colorScheme.primary
+                        else Color.Transparent
+                    )
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (isSelected) Color.White
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun ImageCompare(
@@ -368,7 +574,8 @@ private fun ImageCompare(
     display: Gray?,
     mode: ScanMode,
     onMode: (ScanMode) -> Unit,
-    cells: List<Cell>
+    cells: List<Cell>,
+    highlightRow: Int? = null
 ) {
     if (image == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -376,106 +583,158 @@ private fun ImageCompare(
         }
         return
     }
-    var highlight by remember { mutableStateOf<Cell?>(null) }
-    // building an ImageBitmap is expensive; do it once per image
-    val bitmap = remember(image) { image.previewBitmap(1500) }
+    // The table's eye action passes the row to see.  Every cell of that row is
+    // outlined, not just its first one: the first cell of a row is often a
+    // *merged* cell (a value written once over three row slots), and its stored
+    // rectangle is the union of those slots -- so on 2026-12-10 the eye on row 1
+    // drew one box that covered rows 1-3 and read as "the app is pointing at
+    // row 3".  Outlining the row's own cells cannot point at another row: the
+    // band that appears is exactly the band those cells were cut from, and if
+    // that band is wrong the grid is wrong -- visibly, which is the point.
+    //
+    // A chip tapped in the strip above the mode selector marks one cell and
+    // takes precedence; a new row from the eye clears it.
+    var chipCell by remember { mutableStateOf<Cell?>(null) }
+    LaunchedEffect(highlightRow) { chipCell = null }
+    val marked = remember(highlightRow, chipCell, cells) {
+        chipCell?.let { listOf(it) }
+            ?: if (highlightRow == null) emptyList()
+            else cells.filter { it.rowIndex == highlightRow }
+    }
     // The shown page is whichever mode is selected.  While the enhancement is
     // still being computed (a second or so on a mid-range phone) the original is
     // shown rather than a blank -- a blank looks like the import failed.
     val shown = display ?: image
-    val shownBitmap = remember(shown) { shown.previewBitmap(1500) }
-    Column(Modifier.fillMaxSize()) {
-        // ---- mode selector -------------------------------------------------
-        //
-        // Three modes, and ORIGINAL is one of them on purpose: the user can
-        // always see exactly what the camera took.  OCR is never run on the
-        // advanced modes, so switching here cannot change a single reading --
-        // the tabs are a view, not a re-scan.
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            ScanMode.entries.forEach { m ->
-                val selected = m == mode
-                AssistChip(
-                    onClick = { onMode(m) },
-                    label = { Text(m.labelFa, style = MaterialTheme.typography.labelMedium) },
-                    colors = AssistChipDefaults.assistChipColors(
-                        containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceVariant
-                    )
-                )
-            }
+    val shownBitmap = remember(shown) { shown.previewBitmap(1600) }
+
+    Box(Modifier.fillMaxSize().background(OverlayColors.base)) {
+        Canvas(Modifier.fillMaxSize()) {
+            // The page fills the pane (contain).  One image, edge to edge of
+            // what fits, instead of a postage stamp on a matte.
+            val sc = minOf(size.width / shown.w, size.height / shown.h)
+            val dw = shown.w * sc
+            val dh = shown.h * sc
+            val ox = (size.width - dw) / 2f
+            val oy = (size.height - dh) / 2f
+            drawImage(
+                image = shownBitmap,
+                srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
+                srcSize = androidx.compose.ui.unit.IntSize(shownBitmap.width, shownBitmap.height),
+                dstOffset = androidx.compose.ui.unit.IntOffset(ox.toInt(), oy.toInt()),
+                dstSize = androidx.compose.ui.unit.IntSize(dw.toInt(), dh.toInt()),
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
+            )
+            marked.forEach { drawCellOverlay(it, ox, oy, sc) }
         }
-        Box(
+
+        // ---- mode chips: frosted strip at the bottom of the page ----
+        Column(
             Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .weight(1f)
-                .background(Color(0xFF202020))
         ) {
-            // draw the greyscale page and overlay uncertain cells
-            Canvas(Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val sc = minOf(w / image.w, h / image.h)
-                val dw = image.w * sc
-                val dh = image.h * sc
-                val ox = (w - dw) / 2f
-                val oy = (h - dh) / 2f
-                drawImage(
-                    image = shownBitmap,
-                    srcOffset = androidx.compose.ui.unit.IntOffset.Zero,
-                    srcSize = androidx.compose.ui.unit.IntSize(shownBitmap.width, shownBitmap.height),
-                    dstOffset = androidx.compose.ui.unit.IntOffset(ox.toInt(), oy.toInt()),
-                    dstSize = androidx.compose.ui.unit.IntSize(dw.toInt(), dh.toInt()),
-                    filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
-                )
-                // overlay: highlight the selected cell, outline uncertain ones
-                highlight?.let { drawCellOverlay(it, ox, oy, sc) }
-            }
-        }
-        Text(
-            when (mode) {
-                ScanMode.ORIGINAL -> "تصویر اصلی، بدون هیچ پردازش. خواندن ارقام همیشه از همین تصویر انجام شده است."
-                ScanMode.SMART -> "اسکن هوشمند: سایه و تاریکی پس‌زمینه برداشته شده، حس نوشته‌ها دست‌نخورده است."
-                ScanMode.MAGIC -> "اسکن جادویی: افزون بر اسکن هوشمند، لبه‌ها برای دیدن روی صفحه کمی تیز شده‌اند."
-            },
-            style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        LazyRow(contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(cells.filter { it.uncertain || it.wasCorrected }.take(60)) { c ->
-                AssistChip(
-                    onClick = { highlight = c },
-                    label = {
-                        Text(
-                            "r${PersianText.toPersianDigits(c.rowIndex.toString())} " +
-                                "${Column.fromKey(c.columnKey)?.labelFa ?: c.columnKey}: " +
-                                (c.effectiveText.ifBlank { "—" })
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .background(OverlayColors.scrim)
+            ) {
+                items(VISIBLE_MODES) { m ->
+                    val selected = m == mode
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onMode(m) },
+                        label = {
+                            Text(
+                                m.labelFa,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1
+                            )
+                        },
+                        shape = RoundedCornerShape(50),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = OverlayColors.detecting,
+                            selectedLabelColor = FormOcrColors.limeInk,
+                            containerColor = Color(0x2EFFFFFF),
+                            labelColor = Color.White.copy(alpha = 0.91f)
                         )
-                    },
-                    colors = AssistChipDefaults.assistChipColors(
-                        containerColor = if (c.wasCorrected) ReviewColors.correctedBg else ReviewColors.uncertainBg
                     )
-                )
+                }
+            }
+            // caption for the selected mode, small and quiet
+            Text(
+                when (mode) {
+                    ScanMode.ORIGINAL -> "تصویر اصلی — خواندن ارقام همیشه از همین تصویر انجام شده است"
+                    ScanMode.SMART -> "اسکن هوشمند: سایه‌ها برداشته شده، حس نوشته دست‌نخورده"
+                    ScanMode.MAGIC_COLOR -> "اسکن جادویی: لبه‌ها تیز و رنگ حفظ شده است"
+                    ScanMode.BLACK_WHITE -> "سیاه و سفید تطبیقی؛ برای خواندن روی صفحه"
+                    ScanMode.GRAYSCALE -> "خاکستری خالص، بدون هیچ پردازش افزوده"
+                    ScanMode.HIGH_CONTRAST -> "کنتراست بالا؛ برای خواندن روی صفحه"
+                    ScanMode.DOCUMENT -> "سفیدسازی پس‌زمینه و تیز کردن لبه‌ها"
+                    ScanMode.CUSTOM -> "تنظیمات سفارشی شما"
+                    ScanMode.AUTO -> "انتخاب خودکار بر اساس وضوح و نور"
+                },
+                color = Color(0xA6FFFFFF),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier
+                    .background(OverlayColors.scrim)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            )
+            // uncertain-cell chips, scrollable above the mode strip
+            val flagged = cells.filter { it.uncertain || it.wasCorrected }.take(60)
+            if (flagged.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.background(OverlayColors.scrim)
+                ) {
+                    items(flagged) { c ->
+                        AssistChip(
+                            onClick = { chipCell = c },
+                            label = {
+                                Text(
+                                    "r${PersianText.toPersianDigits(c.rowIndex.toString())} " +
+                                        "${TableColumn.fromKey(c.columnKey).labelFa}: " +
+                                        c.effectiveText.ifBlank { "—" },
+                                    maxLines = 1
+                                )
+                            },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = if (c.wasCorrected) ReviewColors.correctedBg else ReviewColors.uncertainBg,
+                                labelColor = if (c.wasCorrected) ReviewColors.corrected else ReviewColors.uncertain
+                            )
+                        )
+                    }
+                }
             }
         }
     }
 }
 
+/**
+ * The mode chips shown on the page, in the order a reviewer actually reaches
+ * for them.  Five, not nine: ORIGINAL (what the OCR read), the two scans, and
+ * the two monochrome clean-ups.  The rest stay available programmatically.
+ */
+private val VISIBLE_MODES = listOf(
+    ScanMode.ORIGINAL, ScanMode.SMART, ScanMode.MAGIC_COLOR, ScanMode.BLACK_WHITE, ScanMode.GRAYSCALE
+)
+
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCellOverlay(
     cell: Cell, ox: Float, oy: Float, sc: Float
 ) {
-    // cells are stored without geometry in this view; derive a coarse box
-    // from the row index and the column's ordinal position so the reviewer
-    // still gets a locator box.
-    val rowH = 18f * sc
-    val top = oy + rowH * (cell.rowIndex - 1)
+    // Cells created before geometry was stored (v2 records) carry null rects.
+    // Drawing a guessed box would be a lie the reviewer cannot detect, so the
+    // old fabricated rectangle is gone; no rect, no overlay.
+    val l = cell.cellLeft ?: return
+    val t = cell.cellTop ?: return
+    val r = cell.cellRight ?: return
+    val b = cell.cellBottom ?: return
     drawRect(
-        color = Color(0xFFFFC400),
-        topLeft = Offset(ox, top),
-        size = Size(60f * sc * 4, rowH),
+        color = OverlayColors.caution,
+        topLeft = Offset(ox + l * sc, oy + t * sc),
+        size = Size((r - l) * sc, (b - t) * sc),
         style = Stroke(width = 4f)
     )
 }
@@ -491,57 +750,158 @@ private fun ConfidenceReport(cells: List<Cell>, record: Record?) {
     }
     val low = total - high - medium
     val corrected = cells.count { it.wasCorrected }
-    Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
-        Text("گزارش اطمینان", style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(12.dp))
+    val share = if (total == 0) 0f else high.toFloat() / total
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // The one number that matters, first and large.  A list of five counts
+        // makes the reader do the arithmetic; a percentage plus the fraction it
+        // came from does not.
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = RoundedCornerShape(22.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(18.dp)) {
+                Text(
+                    "گزارش اطمینان",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        fa((share * 100).toInt()) + "٪",
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "${fa(high)} خانه از ${fa(total)} با اطمینان بالا خوانده شد",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                // Hand-drawn bar rather than a progress indicator: the colour
+                // has to be the theme's, and one Box is one less API to keep
+                // compatible across Compose versions.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(share.coerceIn(0f, 1f))
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatPill("مطمئن", high, ReviewColors.confident, Modifier.weight(1f))
+            StatPill("احتمالی", medium, ReviewColors.uncertain, Modifier.weight(1f))
+            StatPill("نامطمئن", low, ReviewColors.uncertain, Modifier.weight(1f))
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            shape = RoundedCornerShape(FormOcrRadius.chip),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(10.dp).background(ReviewColors.corrected, RoundedCornerShape(3.dp)))
+                Spacer(Modifier.width(10.dp))
+                Text("اصلاح‌شده توسط کاربر", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Text(fa(corrected), style = MaterialTheme.typography.titleMedium)
+            }
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+            shape = RoundedCornerShape(FormOcrRadius.chip),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                "این گزارش فقط می‌گوید موتور تا چه حد به خوانده‌های خودش اطمینان دارد؛ " +
+                    "معیار صحت واقعی، مقایسه با دادهٔ مرجع (ground truth) است که جداگانه " +
+                    "در پوشهٔ eval گزارش شده است. اعتماد بالا به‌معنای صحت صددرصدی نیست.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(16.dp)
+            )
+        }
+
         Text(
-            "این گزارش فقط می‌گوید موتور تا چه حد به خوانده‌های خودش اطمینان دارد؛ " +
-                "معیار صحت واقعی، مقایسه با دادهٔ مرجع (ground truth) است که جداگانه " +
-                "در پوشهٔ eval گزارش شده است. اعتماد بالا به‌معنای صحت صددرصدی نیست.",
-            style = MaterialTheme.typography.bodyMedium
+            "نکات موتور",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 4.dp)
         )
-        Spacer(Modifier.height(16.dp))
-        StatRow("کل خانه‌ها", total)
-        StatRow("مطمئن", high, ReviewColors.confident)
-        StatRow("احتمالی", medium, Color(0xFF6B8E00))
-        StatRow("نامطمئن", low, ReviewColors.uncertain)
-        StatRow("اصلاح‌شده توسط کاربر", corrected, ReviewColors.corrected)
-        Spacer(Modifier.height(16.dp))
-        Text("نکات موتور", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(6.dp))
-        Text(record?.engineNotes ?: "—", style = MaterialTheme.typography.bodyMedium)
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+            shape = RoundedCornerShape(FormOcrRadius.chip),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                record?.engineNotes ?: "—",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(16.dp)
+            )
+        }
     }
 }
 
+/** Persian digits for a count; the UI never shows Latin numerals. */
+private fun fa(n: Int): String = PersianText.toPersianDigits(n.toString())
+
+/** One of the three confidence counts, as a card rather than a table row. */
 @Composable
-private fun StatRow(label: String, value: Int, color: Color = Color.Unspecified) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(10.dp).background(
-                if (color == Color.Unspecified) MaterialTheme.colorScheme.outline else color,
-                RoundedCornerShape(2.dp)
-            )
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        Text(
-            PersianText.toPersianDigits(value.toString()),
-            style = MaterialTheme.typography.titleMedium
-        )
+private fun StatPill(label: String, value: Int, color: Color, modifier: Modifier = Modifier) {
+    Surface(
+        color = color.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(FormOcrRadius.chip),
+        modifier = modifier
+    ) {
+        Column(Modifier.padding(vertical = 14.dp, horizontal = 12.dp)) {
+            Text(fa(value), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = color)
+            Spacer(Modifier.height(2.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, color = color)
+        }
     }
 }
 
 // ------------------------------------------------------------------ editor
 
 @Composable
-private fun EditDialog(cell: Cell, onDismiss: () -> Unit, onSave: (String?) -> Unit) {
+private fun EditDialog(
+    cell: Cell,
+    onDismiss: () -> Unit,
+    onSave: (String?) -> Unit,
+    onSaveSample: ((String) -> Unit)? = null
+) {
     var text by remember { mutableStateOf(cell.effectiveText) }
-    val isNumeric = Column.fromKey(cell.columnKey)?.kind !=
+    val isNumeric = TableColumn.fromKey(cell.columnKey).kind !=
         ir.atieh.formocr.pipeline.ColumnKind.TEXT
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text("اصلاح ${Column.fromKey(cell.columnKey)?.labelFa ?: cell.columnKey} — ردیف ${PersianText.toPersianDigits(cell.rowIndex.toString())}")
+            Text("اصلاح ${TableColumn.fromKey(cell.columnKey).labelFa} — ردیف ${PersianText.toPersianDigits(cell.rowIndex.toString())}")
         },
         text = {
             Column {
@@ -565,14 +925,22 @@ private fun EditDialog(cell: Cell, onDismiss: () -> Unit, onSave: (String?) -> U
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "مقدار شما جدا از خواندهٔ ماشین ذخیره می‌شود و در گزارش صحت تأثیری ندارد.",
+                    "مقدار شما جدا از خواندهٔ ماشین ذخیره می‌شود و در گزارش صحت تأثیری ندارد. " +
+                        "«به نمونه‌های آموزش» همین خانه را با تصویرش برای بهبود موتور ذخیره می‌کند.",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(text.ifBlank { null }) }) { Text("ذخیره") }
+            Row {
+                if (onSaveSample != null) {
+                    TextButton(onClick = { onSaveSample(text) }, enabled = text.isNotBlank()) {
+                        Text("به نمونه‌های آموزش")
+                    }
+                }
+                TextButton(onClick = { onSave(text.ifBlank { null }) }) { Text("ذخیره") }
+            }
         },
         dismissButton = {
             Row {

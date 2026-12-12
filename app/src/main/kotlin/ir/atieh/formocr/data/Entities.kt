@@ -60,7 +60,7 @@ data class Record(
  * [rawText] is exactly what the engine emitted and is never overwritten.
  * [correctedText] is only written by the reviewer UI.
  * A single row of a form is grouped by [rowIndex]; [columnKey] matches
- * `Column.key`.
+ * `TableColumn.key` (work-form columns and generic `cN` keys).
  */
 @Entity(
     tableName = "cells",
@@ -94,7 +94,17 @@ data class Cell(
     /** Human correction; null means "no correction was made". */
     val correctedText: String? = null,
     /** Wall clock of the correction, for auditing. */
-    val correctedAt: Long? = null
+    val correctedAt: Long? = null,
+
+    /**
+     * Where the cell sits on the stored page image, in image pixels, or null
+     * when the record predates geometry being stored.  Lets the review UI draw
+     * an honest locator box instead of inventing one.
+     */
+    val cellLeft: Int? = null,
+    val cellTop: Int? = null,
+    val cellRight: Int? = null,
+    val cellBottom: Int? = null
 ) {
     /** The value that should be displayed and exported. */
     val effectiveText: String get() = correctedText ?: normalizedText

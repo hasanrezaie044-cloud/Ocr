@@ -8,13 +8,15 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [Record::class, Cell::class],
-    version = 2,
+    entities = [Record::class, Cell::class, TrainingSampleEntity::class],
+    version = 4,
     exportSchema = true
 )
 abstract class FormDatabase : RoomDatabase() {
 
     abstract fun formDao(): FormDao
+
+    abstract fun trainingDao(): TrainingDao
 
     companion object {
         private const val NAME = "formocr.db"
@@ -32,6 +34,53 @@ abstract class FormDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v2 -> v3 stores each cell's rectangle on the page image so the
+         * review UI can draw a real locator box.  Old rows keep null rects and
+         * simply show no overlay rather than a fabricated one.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cells ADD COLUMN cellLeft INTEGER")
+                db.execSQL("ALTER TABLE cells ADD COLUMN cellTop INTEGER")
+                db.execSQL("ALTER TABLE cells ADD COLUMN cellRight INTEGER")
+                db.execSQL("ALTER TABLE cells ADD COLUMN cellBottom INTEGER")
+            }
+        }
+
+        /**
+         * v3 -> v4 adds the training-sample table.
+         *
+         * New tables only: no user data is touched, which is why this migration
+         * is safe to run on a phone that has eight months of scanned forms.  The
+         * column definitions mirror [TrainingSampleEntity] exactly -- Room
+         * verifies the schema against the entity and refuses to open the
+         * database if they disagree, so a typo here is a startup crash, not a
+         * silent data loss.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS `training_samples` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `text` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `groupId` TEXT NOT NULL,
+                        `imagePath` TEXT,
+                        `verified` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `contentHash` TEXT NOT NULL,
+                        `note` TEXT,
+                        `source` TEXT NOT NULL
+                    )"""
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_training_samples_groupId` ON `training_samples` (`groupId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_training_samples_category` ON `training_samples` (`category`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_training_samples_verified` ON `training_samples` (`verified`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_training_samples_createdAt` ON `training_samples` (`createdAt`)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: FormDatabase? = null
 
@@ -42,7 +91,7 @@ abstract class FormDatabase : RoomDatabase() {
                     FormDatabase::class.java,
                     NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     // No destructive fallback: silently dropping a user's
                     // scanned forms because of a schema change is unacceptable.
                     .build()

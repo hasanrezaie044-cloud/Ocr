@@ -32,9 +32,6 @@ interface FormDao {
     @Query("SELECT * FROM cells WHERE recordId = :id ORDER BY rowIndex, columnKey")
     suspend fun cells(id: Long): List<Cell>
 
-    @Query("SELECT * FROM cells WHERE recordId = :id ORDER BY rowIndex, columnKey")
-    fun observeCells(id: Long): Flow<List<Cell>>
-
     @Query(
         """SELECT DISTINCT r.* FROM records r JOIN cells c ON c.recordId = r.id
            WHERE c.rawText LIKE '%' || :q || '%'
@@ -58,9 +55,6 @@ interface FormDao {
     @Query("SELECT COUNT(*) FROM records")
     suspend fun count(): Int
 
-    @Query("SELECT * FROM records")
+    @Query("SELECT * FROM records ORDER BY capturedAt DESC")
     suspend fun allRecords(): List<Record>
-
-    @Query("SELECT * FROM cells WHERE recordId = :id ORDER BY rowIndex, columnKey")
-    suspend fun cellsSync(id: Long): List<Cell>
 }

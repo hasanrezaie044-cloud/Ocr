@@ -3,6 +3,8 @@ package ir.atieh.formocr
 import android.app.Application
 import android.net.Uri
 import ir.atieh.formocr.data.FormDatabase
+import ir.atieh.formocr.pipeline.CrashLog
+import ir.atieh.formocr.pipeline.MainThreadGuard
 import ir.atieh.formocr.pipeline.OcrEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +25,22 @@ class FormOcrApp : Application() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val database: FormDatabase by lazy { FormDatabase.get(this) }
+
+    /**
+     * Tiny user-preferences store.  Right now it holds exactly one toggle, but
+     * it lives here (not inside a screen) because both the camera and the
+     * import flow read it at the moment the user picks an image.
+     */
+    val prefs by lazy { getSharedPreferences("form_ocr_prefs", MODE_PRIVATE) }
+
+    companion object {
+        /**
+         * When true (default) a captured/picked page goes straight into the
+         * pipeline — «خودش اسکن کنه و بخونه».  When false, the user sees the
+         * crop/confirm screen first and processing starts only from there.
+         */
+        const val PREF_AUTO_PROCESS = "auto_process"
+    }
 
     /**
      * A picture handed over by the share sheet, waiting for [MainActivity] to
@@ -46,11 +64,19 @@ class FormOcrApp : Application() {
     /** Warm the recognisers up in the background so the first scan is not slow. */
     override fun onCreate() {
         super.onCreate()
+        // Before anything else: capture crashes with their stack trace, so a
+        // user who only has the phone in hand can still hand us evidence.
+        CrashLog.install(this)
+        // A frozen main thread cannot record anything itself; a second thread
+        // can.  See MainThreadGuard -- this is what turns "the app hangs and
+        // shows nothing" into a stack trace.
+        MainThreadGuard.start(filesDir)
         appScope.launch {
             try {
-                engineRef = OcrEngine(this@FormOcrApp)
+                engine()
             } catch (t: Throwable) {
                 engineError = t.message ?: t.javaClass.simpleName
+                CrashLog.record("بارگذاری موتور ناموفق", t)
             }
         }
     }

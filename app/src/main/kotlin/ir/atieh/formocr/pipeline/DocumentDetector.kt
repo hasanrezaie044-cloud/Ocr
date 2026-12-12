@@ -68,18 +68,15 @@ object DocumentDetector {
      * the honest answer is "no document found" and the caller uses the whole
      * image.  A real photographed sheet on a desk covers perhaps 30-50 %.
      *
-     * Set to 0.70 by measurement, in both directions:
-     *  * Every reference image where the page already fills the frame measures
-     *    83-99 % area, so 0.70 rejects all of them and the whole-image path is
-     *    used -- preserving the 38/32/34 rows those images already produced.
-     *  * A sheet pasted onto a dark desk at 3 degrees measures 42 %, so 0.70
-     *    accepts it.  On that synthetic photo the grid detector finds 0 rows
-     *    without this stage and 13 with it, which is the case this stage exists
-     *    for.
-     * A threshold of 0.85 would have kept rectifying the 83.7 % image and, as
-     * measured, rotated a readable page and turned 38 rows into 0.
+     * Set to 0.96.  The whole-frame case -- the page already fills the picture,
+     * which is what gallery scans are -- is rejected in [quadsOf] by the
+     * border-corner rule (three or more corners on the frame means there is no
+     * background to rectify against), not by this cap.  0.96 still refuses a
+     * "bright region" that is literally the sensor's full bleed while
+     * accepting a close-up page that nearly fills the frame with a margin of
+     * background still visible on every side.
      */
-    private const val MAX_AREA_FRACTION = 0.70f
+    private const val MAX_AREA_FRACTION = 0.96f
 
     /**
      * A four-point approximation has to be within this fraction of the perfect
@@ -101,6 +98,25 @@ object DocumentDetector {
     private const val MIN_EDGE_SUPPORT = 0.55
 
     /**
+     * The line stage is held to a lower bar, and deliberately so.
+     *
+     * Stage 2 hands [edgeSupport] an arbitrary closed contour found in the
+     * gradient image, so a high share is needed to know the contour is really
+     * the sheet's outline rather than a table's inner rectangle.  The line stage
+     * does not guess: its four lines were *fitted to* edge pixels, one per side,
+     * so the outline is on an edge by construction.  The support check there is
+     * only a sanity guard against four lines fitted through printed text.  A
+     * sheet whose border stops short of its corners (the "no closed contour"
+     * case this stage exists for) can never reach 0.55: 24 % of each side has
+     * nothing to measure, so 0.76 is already the ceiling and small offsets in
+     * the fit bring it to about 0.5.
+     */
+    private const val MIN_LINE_SUPPORT = 0.45
+
+    /** Local darkness that counts as printed ink, in grey levels. */
+    private const val INK_CONTRAST = 22
+
+    /**
      * Upside bound for a stage-2 quad.
      *
      * Deliberately looser than stage 1's [MAX_AREA_FRACTION].  That value exists
@@ -111,6 +127,28 @@ object DocumentDetector {
      * page, and refusing it would send the desk into the grid detector again.
      */
     private const val MAX_AREA_FRACTION_EDGE = 0.95f
+
+    /**
+     * Floor for the Otsu threshold in [paperExtent].  Deliberately lower than
+     * stage 1's 90: the split does not need to be clean, only useful, because
+     * the result is a crop (a pure scale), never a perspective change.
+     */
+    private const val MIN_OTSU_EXTENT = 60
+
+    /**
+     * Minimum fill of a page's bounding box.  A sheet of paper is nearly
+     * convex, so its bright body fills most of the box; a sliver of noise does
+     * not.  Fingers and rulers crossing the page remove little (they are dark
+     * against the clipping, and the morphological close re-joins the halves).
+     */
+    private const val MIN_BBOX_FILL = 0.55f
+
+    /**
+     * Upside bound on the bounding box's own aspect ratio.  A4 is 1.41; a
+     * photographed page never exceeds ~2 at sane framing.  Beyond that the
+     * "bright thing" is a blanket or a wall strip, not a form.
+     */
+    private const val MAX_BBOX_ASPECT = 3.2f
 
     /**
      * The result of a document search.
@@ -157,7 +195,18 @@ object DocumentDetector {
     fun find(gray: Gray): Quad? = locate(gray).quad
 
     /** Why the last search ended the way it did, for the event log. */
-    data class Result(val quad: Quad?, val reason: String)
+    /**
+     * @param cornerConfidence how well each corner of [quad] is supported by a
+     *   real edge in the frame, TL TR BR BL, 0..1.  Empty when there is no quad.
+     *   The crop screen colours its handles from this and names the corner to
+     *   fix, which is the difference between "adjust the four corners" and
+     *   "adjust *that* corner" on a phone.
+     */
+    data class Result(
+        val quad: Quad?,
+        val reason: String,
+        val cornerConfidence: List<Float> = listOf(0.5f, 0.5f, 0.5f, 0.5f)
+    )
 
     /**
      * Two independent searches, tried in order.
@@ -183,31 +232,143 @@ object DocumentDetector {
      * 0.01-0.12, photographs 0.41-0.73, so the two are not close.
      */
     fun locate(gray: Gray): Result {
+        val found = detect(gray)
+        val q = found.quad ?: return found.copy(cornerConfidence = emptyList())
+        return found.copy(cornerConfidence = cornerConfidence(gray, q))
+    }
+
+    /**
+     * How well each corner of [q] sits on a real edge, 0..1, TL TR BR BL.
+     *
+     * Each corner is judged by the first fifth of the two edges that leave it.
+     * A corner where both edges have gradient is a measured corner; a corner
+     * where neither has any is an *extrapolated* one — the line stage fits four
+     * lines and intersects them, so a corner can be a perfectly good guess with
+     * no ink under it at all (a border that stops short, a finger over the
+     * corner).  That distinction is what the manual-correction screen needs: it
+     * highlights exactly the corners the user should move, instead of asking
+     * them to re-check all four on a 6-inch screen.
+     */
+    fun cornerConfidence(gray: Gray, q: Quad): List<Float> {
+        if (q.x.size < 4 || gray.w < 40 || gray.h < 40) return listOf(0.5f, 0.5f, 0.5f, 0.5f)
+        val small = if (gray.w > WORK_WIDTH) ImageOps.resizeToWidth(gray, WORK_WIDTH) else gray
+        if (small.w < 40 || small.h < 40) return listOf(0.5f, 0.5f, 0.5f, 0.5f)
+        val k = small.w.toFloat() / gray.w.toFloat()
+        val xs = FloatArray(4) { q.x[it] * k }
+        val ys = FloatArray(4) { q.y[it] * k }
+        val sm = ImageOps.boxBlur(small, 1)
+        val w = small.w
+        val h = small.h
+
+        // The reference "strong edge" of this frame, measured on a coarse grid.
+        var peak = 0.0
+        var yy = 1
+        while (yy < h - 1) {
+            var xx = 1
+            while (xx < w - 1) {
+                val m = kotlin.math.hypot(
+                    sm[xx + 1, yy].toDouble() - sm[xx - 1, yy].toDouble(),
+                    sm[xx, yy + 1].toDouble() - sm[xx, yy - 1].toDouble()
+                )
+                if (m > peak) peak = m
+                xx += 3
+            }
+            yy += 3
+        }
+        if (peak < 1.0) return listOf(0.5f, 0.5f, 0.5f, 0.5f)
+        val required = max(5.0, 0.18 * peak)
+
+        fun share(a: Int, b: Int): Double {
+            val steps = 14
+            var strong = 0
+            var n = 0
+            for (s in 0..steps) {
+                // Skip the very corner itself (it is interpolated) and look at
+                // the 4 %..22 % stretch of the edge.
+                val t = 0.04f + 0.18f * (s / steps.toFloat())
+                val px = (xs[a] + (xs[b] - xs[a]) * t).toInt()
+                val py = (ys[a] + (ys[b] - ys[a]) * t).toInt()
+                if (px < 1 || px >= w - 1 || py < 1 || py >= h - 1) continue
+                // The strongest gradient in a 5x5 neighbourhood, not exactly at
+                // the sample: a printed rule is one or two pixels wide and the
+                // horizontal derivative *at its centre* is zero, while its two
+                // flanks are the real edge.  Sampling the centre alone scored a
+                // perfect border as 0.
+                var m = 0.0
+                for (oy in -2..2) {
+                    for (ox in -2..2) {
+                        val cx = (px + ox).coerceIn(1, w - 2)
+                        val cy = (py + oy).coerceIn(1, h - 2)
+                        val cand = kotlin.math.hypot(
+                            sm[cx + 1, cy].toDouble() - sm[cx - 1, cy].toDouble(),
+                            sm[cx, cy + 1].toDouble() - sm[cx, cy - 1].toDouble()
+                        )
+                        if (cand > m) m = cand
+                    }
+                }
+                n++
+                if (m >= required) strong++
+            }
+            return if (n == 0) 0.0 else strong.toDouble() / n
+        }
+
+        return (0 until 4).map { i ->
+            val prev = (i + 3) % 4
+            val next = (i + 1) % 4
+            ((share(prev, i) + share(i, next)) / 2.0).toFloat().coerceIn(0f, 1f)
+        }
+    }
+
+    private fun detect(gray: Gray): Result {
         if (gray.w < 80 || gray.h < 80) return Result(null, "فریم کوچک‌تر از حد")
-        // resizeIfNeeded takes a growth factor, not a target width, and returns
-        // the source unchanged when the factor is <= 1.
-        val factor = WORK_WIDTH.toDouble() / gray.w
-        val small = if (factor < 1.0) ImageOps.resizeIfNeeded(gray, factor) else gray
+        // Always work at a bounded width, whatever the megapixels.
+        val small = ImageOps.resizeToWidth(gray, WORK_WIDTH)
         if (small.w < 60 || small.h < 60) return Result(null, "فریم کوچک‌تر از حد")
 
         val inv = gray.w.toFloat() / small.w.toFloat()
 
         // ---- stage 1: bright region on a darker background ----------------
-        val mask = paperMask(small)
-        if (mask != null) {
-            val quad = largestQuad(mask)
-            if (quad != null) {
-                return Result(quad.scaled(inv), "برگه: روشنایی (تباین با پس‌زمینه)")
+        //
+        // A global Otsu split on the working frame finds the page when it is
+        // brighter than what it lies on.  Each surviving candidate must also
+        // pass the same brightness-step test stage 2 applies: on a uniformly
+        // lit white page on white paint the Otsu split is meaningless and the
+        // step test is what refuses to rectify anything.
+        val bright = brightMask(small)
+        if (bright != null) {
+            val candidates = quadsOf(bright, small.w, small.h, 0.10f, MAX_AREA_FRACTION)
+            for (q in candidates) {
+                if (hasBrightnessStep(small, q)) {
+                    return Result(q.scaled(inv), "برگه: روشنایی (مرز روشنایی=${"%.2f".format(lastStep)})")
+                }
             }
-            return Result(null, "برگه: ناحیهٔ روشن پیدا شد ولی چهارگوشهٔ معتبر نبود")
+            // A bright region whose outline failed does not prove there is no
+            // page with a visible seam elsewhere.  Fall through to stage 2;
+            // the fall-through is reported through the returned reason, which
+            // callers log throttled (analyser) or once (capture).
         }
 
         // ---- stage 2: closed step edge ------------------------------------
         val edge = edgeMask(small)
-            ?: return Result(null, "برگه: نه ناحیهٔ روشن، نه لبهٔ قوی")
+        if (edge == null) {
+            // No gradient at all: the lines stage has nothing to fit either, but
+            // it is asked anyway so every exit path has the same shape.
+            val lined = acceptLineQuad(small)
+            if (lined != null) return Result(lined.scaled(inv), "برگه: چهار خط لبه ($lastLineSupport)")
+            return failOrExtent(small, inv, "برگه: نه ناحیهٔ روشن، نه لبهٔ قوی")
+        }
         val candidates = quadsOf(edge, small.w, small.h, 0.10f, MAX_AREA_FRACTION_EDGE)
         if (candidates.isEmpty()) {
-            return Result(null, "برگه: لبه پیدا شد ولی چهارگوشهٔ معتبر نبود")
+            // THE reported failure, and the reason this branch used to be a dead
+            // end: "لبه پیدا شد ولی چهارگوشهٔ معتبر نبود" is exactly the case where
+            // `quadsOf` found no closed contour to approximate, so the function
+            // returned before any line-based fallback could run.  The fallback is
+            // now part of this branch, not after it.
+            val lined = acceptLineQuad(small)
+            if (lined != null) {
+                return Result(lined.scaled(inv), "برگه: چهار خط لبه بدون کانتور بسته ($lastLineSupport)")
+            }
+            return failOrExtent(small, inv, "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه")
         }
         // Try biggest first and take the first that passes both checks.  In a
         // photograph the page is usually the largest closed loop; when the desk
@@ -229,7 +390,91 @@ object DocumentDetector {
                 "برگه: لبهٔ گام (مرز روشنایی=${"%.2f".format(lastStep)})"
             )
         }
-        return Result(null, "برگه: ${candidates.size} کاندید لبه رد شد (${reasons.joinToString("، ")})")
+        // ---- stage 2b: four edges without a closed outline ----------------
+        //
+        // This is the stage the device log was asking for: "لبه پیدا شد ولی
+        // چهارگوشهٔ معتبر نبود" means the gradient picture contains the sheet's
+        // edges but no closed contour traces them — a shadow eats one side, a
+        // hand covers a corner, white paper sits on white paint.  Giving up
+        // there and cropping to the bright blob throws away the keystone
+        // correction on exactly the photos that need it most.
+        val lined = acceptLineQuad(small)
+        if (lined != null) {
+            return Result(
+                lined.scaled(inv),
+                "برگه: چهار خط لبه بدون کانتور بسته ($lastLineSupport)"
+            )
+        }
+        return failOrExtent(
+            small,
+            inv,
+            "برگه: ${candidates.size} کاندید لبه رد شد (${reasons.joinToString("، ")})"
+        )
+    }
+
+    /**
+     * Stage 3: cut the paper out by its *extent* when no outline can be found.
+     *
+     * Stages 1 and 2 both require a closed outline, and both refuse a page
+     * whose silhouette is not a quadrilateral — a ruler clamped across it, a
+     * hand over the corner, a shadow eating one edge, a white sheet of cloth
+     * fused with the page along a bright seam.  That is the normal failure
+     * this device reports: a perfectly visible page that simply will not
+     * resolve to four corners, after which the whole frame — desk, cloth,
+     * shoes and all — went into the grid detector.
+     *
+     * The paper's body is still the biggest bright blob in the frame, and an
+     * axis-aligned crop around that blob is enough for the grid detector: it
+     * needs the page's printed rules, not the sheet's outline.  The crop is
+     * deliberately not rotated (deskew handles the tilt) and not keystoned
+     * (no four corners exist to keystone with).  A no-op crop is skipped: a
+     * bbox that is the whole frame means the page fills it, which the rest of
+     * the pipeline already handles.
+     */
+    private fun failOrExtent(small: Gray, inv: Float, reason: String): Result {
+        val extent = paperExtent(small)
+        return if (extent != null) {
+            Result(extent.scaled(inv), "برگه: برش ناحیهٔ روشن (${reason})")
+        } else {
+            Result(null, reason)
+        }
+    }
+
+    private fun paperExtent(g: Gray): Quad? {
+        val w = g.w
+        val h = g.h
+        val t = ImageOps.otsu(g)
+        if (t < MIN_OTSU_EXTENT) return null
+        val bin = Gray.of(w, h, 0)
+        for (i in bin.data.indices) {
+            if ((g.data[i].toInt() and 0xFF) > t) bin.data[i] = 255.toByte()
+        }
+        // Re-join page regions broken by dark print, handwriting, a ruler or
+        // a held hand crossing the sheet.
+        val closed = ImageOps.close(bin, 9)
+        val regions = Components.labelled(closed, minArea = (w * h * MIN_AREA_FRACTION).toInt())
+        if (regions.isEmpty()) return null
+        val r = regions.maxByOrNull { it.area } ?: return null
+        val bw = (r.maxX - r.minX + 1).toFloat()
+        val bh = (r.maxY - r.minY + 1).toFloat()
+        if (bw < 40f || bh < 40f) return null
+        val bboxArea = bw * bh
+        if (r.area < bboxArea * MIN_BBOX_FILL) return null
+        val aspect = maxOf(bw, bh) / minOf(bw, bh)
+        if (aspect > MAX_BBOX_ASPECT) return null
+        // A bbox that swallows essentially the whole frame is not a crop — it is
+        // "the page fills the picture" with a sliver of background still
+        // visible.  Cutting it out produces a jittering near-full-frame
+        // quadrilateral (the live camera locked TL(0,0)..BR(1085,1064) on
+        // successive frames), destroys nothing, and helps nothing: the page is
+        // used whole.  Same answer for a bbox touching all four borders.
+        if (bw * bh >= w * h * 0.80f) return null
+        val touches = listOf(r.minX <= 1, r.maxX >= w - 2, r.minY <= 1, r.maxY >= h - 2).count { it }
+        if (touches >= 4) return null
+        return Quad(
+            floatArrayOf(r.minX.toFloat(), r.maxX.toFloat(), r.maxX.toFloat(), r.minX.toFloat()),
+            floatArrayOf(r.minY.toFloat(), r.minY.toFloat(), r.maxY.toFloat(), r.maxY.toFloat())
+        )
     }
 
     /**
@@ -360,6 +605,276 @@ object DocumentDetector {
      * The brightness-step test is what tells them apart, so it has to be given
      * something to choose between.
      */
+    /** Support measured for the last [lineQuad] result, for the log line. */
+    private var lastLineSupport: String = ""
+
+    /**
+     * A quadrilateral built from four fitted edge *lines*, with no contour.
+     *
+     * Each side is located independently: for every scan line perpendicular to
+     * it, the outermost gradient pixel on that side.  Those points are filtered
+     * around their median (a hand or a shadow produces a short run of wild
+     * values), fitted by least squares, and the four fits intersected.
+     *
+     * Why this survives what the contour stage does not:
+     *
+     *  * a broken border removes *some* points from a fit, while it removes the
+     *    entire closed contour;
+     *  * a white sheet on white paint still has gradient at its seam, but no
+     *    brightness class for Otsu to split, so stage 1 cannot see it and stage 2
+     *    needs a closed loop;
+     *  * a shadow across one side darkens the paper without erasing the edge,
+     *    and the median filter ignores the part it swallows.
+     *
+     * It is not used on its own authority: the caller still applies
+     * [edgeSupport], so a fit through the internal table lines cannot pass as
+     * the sheet unless those lines also carry gradient along the whole outline.
+     * Returns null rather than guessing when any side cannot be fitted: a missing
+     * side is not a licence to invent one, and the caller still has the extent
+     * crop as its last resort.
+     */
+    private fun lineQuad(g: Gray): Quad? {
+        val mask = edgeMask(g) ?: return null
+        val w = g.w
+        val h = g.h
+        if (w < 120 || h < 120) return null
+        lastLineSupport = ""
+
+        fun on(x: Int, y: Int): Boolean =
+            x in 0 until w && y in 0 until h && (mask.data[y * w + x].toInt() and 0xFF) != 0
+
+        val leftPoints = ArrayList<FloatArray>()
+        val rightPoints = ArrayList<FloatArray>()
+        val topPoints = ArrayList<FloatArray>()
+        val bottomPoints = ArrayList<FloatArray>()
+
+        val yFrom = (h * 0.12f).toInt()
+        val yTo = (h * 0.88f).toInt()
+        val xFrom = (w * 0.12f).toInt()
+        val xTo = (w * 0.88f).toInt()
+        val halfW = w / 2
+        for (y in yFrom until yTo) {
+            var xl = -1
+            var x = 0
+            while (x < halfW) {
+                if (on(x, y)) { xl = x; break }
+                x++
+            }
+            if (xl >= 0) leftPoints.add(floatArrayOf(xl.toFloat(), y.toFloat()))
+            var xr = -1
+            x = w - 1
+            while (x >= halfW) {
+                if (on(x, y)) { xr = x; break }
+                x--
+            }
+            if (xr >= 0) rightPoints.add(floatArrayOf(xr.toFloat(), y.toFloat()))
+        }
+        val halfH = h / 2
+        for (x in xFrom until xTo) {
+            var yt = -1
+            var y = 0
+            while (y < halfH) {
+                if (on(x, y)) { yt = y; break }
+                y++
+            }
+            if (yt >= 0) topPoints.add(floatArrayOf(x.toFloat(), yt.toFloat()))
+            var yb = -1
+            y = h - 1
+            while (y >= halfH) {
+                if (on(x, y)) { yb = y; break }
+                y--
+            }
+            if (yb >= 0) bottomPoints.add(floatArrayOf(x.toFloat(), yb.toFloat()))
+        }
+
+        val minPoints = 24
+        val lf = fitVertical(leftPoints, minPoints, w) ?: return null
+        val rf = fitVertical(rightPoints, minPoints, w) ?: return null
+        val tf = fitHorizontal(topPoints, minPoints, h) ?: return null
+        val bf = fitHorizontal(bottomPoints, minPoints, h) ?: return null
+
+        fun intersect(xOfY: FloatArray, yOfX: FloatArray): FloatArray? {
+            // x = a·y + b   with   y = c·x + d
+            val a = xOfY[0]
+            val b = xOfY[1]
+            val c = yOfX[0]
+            val d = yOfX[1]
+            val det = 1f - a * c
+            if (kotlin.math.abs(det) < 0.25f) return null
+            val x = (a * d + b) / det
+            return floatArrayOf(x, c * x + d)
+        }
+
+        val tl = intersect(lf, tf) ?: return null
+        val tr = intersect(rf, tf) ?: return null
+        val br = intersect(rf, bf) ?: return null
+        val bl = intersect(lf, bf) ?: return null
+
+        val qx = floatArrayOf(tl[0], tr[0], br[0], bl[0])
+        val qy = floatArrayOf(tl[1], tr[1], br[1], bl[1])
+        val margin = 0.06f
+        for (i in 0 until 4) {
+            if (qx[i] < -margin * w || qx[i] > (1 + margin) * w) return null
+            if (qy[i] < -margin * h || qy[i] > (1 + margin) * h) return null
+        }
+        if (!ImageOps.isConvexQuad(qx, qy, minEdge = min(w, h) * 0.15)) return null
+        val share = ImageOps.quadArea(qx, qy) / (w.toDouble() * h)
+        if (share < 0.18 || share > 0.999) return null
+        val qw = kotlin.math.abs(qx[1] - qx[0]) + kotlin.math.abs(qx[2] - qx[3])
+        val qh = kotlin.math.abs(qy[3] - qy[0]) + kotlin.math.abs(qy[2] - qy[1])
+        if (qw < w * 0.25f || qh < h * 0.25f) return null
+
+        lastLineSupport = "پهنا=${"%.0f".format(share * 100)}٪"
+        return Quad(qx, qy)
+    }
+
+    /** The line-based quad, accepted only when its outline is really an edge. */
+    private fun acceptLineQuad(g: Gray): Quad? {
+        val q = lineQuad(g) ?: return null
+        if (!edgeSupport(g, q, g.w, g.h, MIN_LINE_SUPPORT)) return null
+        // A page has nothing printed *outside* it; a form's inner box has the
+        // ends of the very rules that were just fitted.  That is the difference
+        // between "the sheet's outline" and "the first closed-looking rectangle
+        // inside the sheet", and it is what keeps a gallery scan -- paper all
+        // round, rules inset -- from being cropped to its own table.
+        //
+        // Only asked where there is no brightness step across the outline: on a
+        // photographed sheet the step decides, and a dark desk would otherwise
+        // read as ink on every side.
+        if (!hasBrightnessStep(g, q) && inkReachesOutside(q, g)) return null
+        return q
+    }
+
+    /**
+     * True when the printed ink of the frame is not contained by [q].
+     *
+     * "Ink" is local contrast -- a pixel at least 22 levels darker than its own
+     * blurred neighbourhood -- not a global threshold.  A global one cannot
+     * work: measured on a 245-paper scan with 150 rules, Otsu lands at 204 in
+     * the empty middle of the histogram, and the *resized* rules that the
+     * detector actually sees are only about 40 levels darker than the paper,
+     * which no frame-wide cut separates from a grey desk.  Local contrast does
+     * separate them, and it is the same measure the eye uses.
+     *
+     * The test is generous: the ink has to protrude past the fitted lines by 3 %
+     * of the frame before the quad is refused, because a page's own border sits
+     * exactly on those lines and a stray mark beside a real page must not veto
+     * it.
+     */
+    private fun inkReachesOutside(q: Quad, g: Gray): Boolean {
+        val bg = ImageOps.boxBlur(g, 3)
+        var minX = Int.MAX_VALUE
+        var minY = Int.MAX_VALUE
+        var maxX = Int.MIN_VALUE
+        var maxY = Int.MIN_VALUE
+        var count = 0
+        val w = g.w
+        val h = g.h
+        for (yy in 0 until h) {
+            val row = yy * w
+            for (xx in 0 until w) {
+                val local = bg.data[row + xx].toInt() and 0xFF
+                if (local - (g.data[row + xx].toInt() and 0xFF) < INK_CONTRAST) continue
+                if (xx < minX) minX = xx
+                if (xx > maxX) maxX = xx
+                if (yy < minY) minY = yy
+                if (yy > maxY) maxY = yy
+                count++
+            }
+        }
+        if (count < 30) return false
+        val qMinX = q.x.minOrNull() ?: 0f
+        val qMaxX = q.x.maxOrNull() ?: 0f
+        val qMinY = q.y.minOrNull() ?: 0f
+        val qMaxY = q.y.maxOrNull() ?: 0f
+        val slack = 0.03f * max(w, h)
+        val protrudes = maxOf(
+            qMinX - minX, maxX - qMaxX, qMinY - minY, maxY - qMaxY
+        )
+        return protrudes > slack
+    }
+
+    /**
+     * Least-squares fit of `x = a·y + b` (or `y = c·x + d`), robust to outliers.
+     *
+     * The median filter is what makes a corner covered by a finger harmless: the
+     * points it produces are not noisy, they lie on a *different* line, and a
+     * plain fit would be dragged onto it.  Points more than 6 % of the frame away
+     * from the median are dropped first, then the residual is checked so a fit
+     * that is not actually a line is refused.
+     */
+    private fun fitVertical(points: List<FloatArray>, minPoints: Int, w: Int): FloatArray? {
+        if (points.size < minPoints) return null
+        val median = medianOf(points.map { it[0] })
+        val tol = max(3f, w * 0.06f)
+        val kept = points.filter { kotlin.math.abs(it[0] - median) <= tol }
+        if (kept.size < minPoints) return null
+        val fit = leastSquares(kept, vertical = true) ?: return null
+        var sum = 0.0
+        for (p in kept) {
+            val d = p[0] - (fit[0] * p[1] + fit[1])
+            sum += d * d
+        }
+        val rms = kotlin.math.sqrt(sum / kept.size)
+        return if (rms <= max(3.0, w * 0.02)) fit else null
+    }
+
+    private fun fitHorizontal(points: List<FloatArray>, minPoints: Int, h: Int): FloatArray? {
+        if (points.size < minPoints) return null
+        val median = medianOf(points.map { it[1] })
+        val tol = max(3f, h * 0.06f)
+        val kept = points.filter { kotlin.math.abs(it[1] - median) <= tol }
+        if (kept.size < minPoints) return null
+        val fit = leastSquares(kept, vertical = false) ?: return null
+        var sum = 0.0
+        for (p in kept) {
+            val e = p[1] - (fit[0] * p[0] + fit[1])
+            sum += e * e
+        }
+        val rms = kotlin.math.sqrt(sum / kept.size)
+        return if (rms <= max(3.0, h * 0.02)) fit else null
+    }
+
+    /** Returns (slope, intercept) for the requested orientation, or null. */
+    private fun leastSquares(points: List<FloatArray>, vertical: Boolean): FloatArray? {
+        val n = points.size
+        if (n < 2) return null
+        var sx = 0.0
+        var sy = 0.0
+        for (p in points) {
+            sx += p[0]
+            sy += p[1]
+        }
+        val mx = sx / n
+        val my = sy / n
+        var num = 0.0
+        var den = 0.0
+        for (p in points) {
+            if (vertical) {
+                val dy = p[1] - my
+                num += dy * (p[0] - mx)
+                den += dy * dy
+            } else {
+                val dx = p[0] - mx
+                num += dx * (p[1] - my)
+                den += dx * dx
+            }
+        }
+        if (den < 1e-6) return null
+        val slope = (num / den).toFloat()
+        return if (vertical) {
+            floatArrayOf(slope, (mx - slope * my).toFloat())
+        } else {
+            floatArrayOf(slope, (my - slope * mx).toFloat())
+        }
+    }
+
+    private fun medianOf(values: List<Float>): Float {
+        if (values.isEmpty()) return 0f
+        val sorted = values.sorted()
+        return sorted[sorted.size / 2]
+    }
+
     private fun quadsOf(mask: Gray, w: Int, h: Int, minArea: Float, maxArea: Float): List<Quad> {
         val regions = Components.labelled(mask, minArea = (w * h * minArea).toInt())
         if (regions.isEmpty()) return emptyList()
@@ -367,14 +882,16 @@ object DocumentDetector {
         for (r in regions.sortedByDescending { it.area }.take(6)) {
             val q = approximateQuad(r, w, h, maxArea) ?: continue
             val a = ImageOps.quadArea(q.x, q.y)
-            // Three sides on the frame means the outline *is* the frame.
-            var edgesOnBorder = 0
+            // Three corners on the frame means the outline *is* the frame: a
+            // page that bleeds off the picture on every side has no
+            // background to cut against, so there is nothing to rectify.
+            var cornersOnBorder = 0
             for (i in 0 until 4) {
-                val on = (kotlin.math.abs(q.x[i]) < 3f && kotlin.math.abs(q.y[i]) < 3f) ||
-                    (kotlin.math.abs(q.x[i] - (w - 1)) < 3f && kotlin.math.abs(q.y[i] - (h - 1)) < 3f)
-                if (on) edgesOnBorder++
+                if (q.x[i] < 3f || q.y[i] < 3f ||
+                    q.x[i] > (w - 4).toFloat() || q.y[i] > (h - 4).toFloat()
+                ) cornersOnBorder++
             }
-            if (edgesOnBorder >= 3) continue
+            if (cornersOnBorder >= 3) continue
             // Corner angles: a photographed sheet has four near-right angles.
             val angles = ImageOps.quadCornerAngles(q.x, q.y)
             if (angles.min() < 45.0 || angles.max() > 135.0) continue
@@ -391,7 +908,9 @@ object DocumentDetector {
      * magnitude along the four edges and counting how much of it is well above
      * the local noise is cheap and rejects the speculative quads.
      */
-    private fun edgeSupport(g: Gray, q: Quad, w: Int, h: Int): Boolean {
+    private fun edgeSupport(
+        g: Gray, q: Quad, w: Int, h: Int, minSupport: Double = MIN_EDGE_SUPPORT
+    ): Boolean {
         val sm = ImageOps.boxBlur(g, 1)
         var sum = 0.0
         var strong = 0
@@ -431,56 +950,37 @@ object DocumentDetector {
                 if (kotlin.math.hypot(gx.toDouble(), gy.toDouble()) > max(mean, 0.25 * peak)) strong++
             }
         }
-        return strong.toDouble() / n >= MIN_EDGE_SUPPORT
+        return strong.toDouble() / n >= minSupport
     }
 
     /**
-     * Binary mask of "brighter than its surroundings".
+     * Binary mask of "the bright class of the frame".
      *
-     * A wide box blur is used as the local baseline because it is separable and
-     * therefore cheap, and because paper is far larger than the blur radius so
-     * the baseline tracks the desk rather than the paper.  Subtracting it makes
-     * the threshold independent of exposure -- a grey photo on a grey desk works
-     * as well as white on black.
+     * A *global* Otsu split, closed with a small kernel.  The previous version
+     * subtracted a local baseline, which made the paper hollow: the interior of
+     * a uniformly lit sheet is locally flat, so it fell to zero and the mask
+     * kept only the rim noise -- after which a real page could never validate.
+     *
+     * Global Otsu is only meaningful when the frame is actually bimodal (bright
+     * sheet on a darker surface).  When it is not, the split is arbitrary and
+     * the candidates are rejected downstream either by the quad geometry tests
+     * or by the brightness-step test, and the already-cropped whole-image path
+     * is the answer.  Returns null when the bright class is empty.
      */
-    private fun paperMask(g: Gray): Gray? {
-        val radius = max(9, g.w / 12)
-        val baseline = ImageOps.boxBlur(g, radius)
-        val diff = Gray.of(g.w, g.h, 0)
-        var maxDiff = 0
-        for (i in 0 until g.w * g.h) {
-            val d = (g.data[i].toInt() and 0xFF) - (baseline.data[i].toInt() and 0xFF)
-            val v = if (d > 0) d else 0
-            diff.data[i] = v.toByte()
-            if (v > maxDiff) maxDiff = v
-        }
-        // Nothing stands out from its surroundings: no sheet in view.
-        if (maxDiff < 18) return null
-
-        val t = min(ImageOps.otsu(diff), maxDiff - 1)
-        if (t < 6) return null
+    private fun brightMask(g: Gray): Gray? {
+        val t = ImageOps.otsu(g)
+        // A frame that is uniformly bright has an Otsu threshold in the noise;
+        // without a floor there is no "paper class" to find.
+        if (t < 90) return null
         val bin = Gray.of(g.w, g.h, 0)
         for (i in 0 until g.w * g.h) {
-            bin.data[i] = if ((diff.data[i].toInt() and 0xFF) > t) 255.toByte() else 0
+            bin.data[i] = if ((g.data[i].toInt() and 0xFF) > t) 255.toByte() else 0
         }
         // Close gaps left by print and handwriting, then remove specks.  Both
         // kernels are small: a large close would bridge the gap between the
         // paper and a bright object behind it.
         val closed = ImageOps.close(bin, 7)
         return ImageOps.openSquare(closed, 5)
-    }
-
-    /** Pick the largest plausible four-cornered region. */
-    private fun largestQuad(mask: Gray): Quad? {
-        val regions = Components.labelled(mask, minArea = (mask.w * mask.h * MIN_AREA_FRACTION).toInt())
-        if (regions.isEmpty()) return null
-        // Biggest first: the page dominates the frame in every photo that can be
-        // read, and a smaller bright object is never the answer.
-        for (r in regions.sortedByDescending { it.area }.take(6)) {
-            val q = approximateQuad(r, mask.w, mask.h, MAX_AREA_FRACTION) ?: continue
-            return q
-        }
-        return null
     }
 
     /**

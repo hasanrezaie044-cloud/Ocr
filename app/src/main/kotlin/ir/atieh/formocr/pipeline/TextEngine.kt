@@ -28,6 +28,21 @@ class TextEngine private constructor(
         const val PSM_SINGLE_LINE = TessBaseAPI.PageSegMode.PSM_SINGLE_LINE
         /** PSM_RAW_LINE */
         const val PSM_RAW_LINE = TessBaseAPI.PageSegMode.PSM_RAW_LINE
+        /**
+         * PSM_SPARSE_TEXT — finds as much text as possible in no particular
+         * order.  Used to settle whether the top or the bottom band of a page
+         * carries the header text (orientation adjudication), where a
+         * line-oriented mode would collapse the band into one line.
+         */
+        const val PSM_SPARSE_TEXT = TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT
+
+        /**
+         * PSM_SINGLE_CHAR — the image holds exactly one glyph.  Used by the
+         * structural date reader, which segments a date cell into its ten
+         * glyphs itself and asks Tesseract only what each isolated glyph is.
+         * Opened with a Persian-digit whitelist.
+         */
+        const val PSM_SINGLE_CHAR = TessBaseAPI.PageSegMode.PSM_SINGLE_CHAR
 
         @Volatile
         private var cached: TextEngine? = null
@@ -35,8 +50,26 @@ class TextEngine private constructor(
         @Volatile
         private var failure: String? = null
 
+        @Volatile
+        private var sparseCached: TextEngine? = null
+
+        @Volatile
+        private var sparseFailure: String? = null
+
+        @Volatile
+        private var charCached: TextEngine? = null
+
+        @Volatile
+        private var charFailure: String? = null
+
         /** Why the engine is unavailable, or null when it initialized. */
         val error: String? get() = failure
+
+        /** Why the sparse-text engine is unavailable, or null when it initialized. */
+        val sparseError: String? get() = sparseFailure
+
+        /** Why the single-char engine is unavailable, or null when it initialized. */
+        val singleCharError: String? get() = charFailure
 
         /**
          * @param datapath the directory that *contains* `tessdata/`, i.e. the
@@ -48,40 +81,69 @@ class TextEngine private constructor(
          *   rather than `tessdataDir` to stop it happening again.
          * @param lang traineddata language, `fas` (Persian) by default
          */
-        fun open(datapath: String, lang: String = "fas"): TextEngine? {
-            cached?.let { return it }
-            if (failure != null) return null
+        fun open(datapath: String, lang: String = "fas"): TextEngine? =
+            openInternal(datapath, lang, PSM_SINGLE_LINE, single = true)
+
+        /**
+         * A second instance in PSM_SPARSE_TEXT for whole-band reading (the
+         * orientation adjudicator OCRs the top/bottom strips of a page to
+         * decide which way up it goes).  Lazily created because it is only
+         * needed when the lattice orientation is ambiguous.
+         */
+        fun openSparse(datapath: String, lang: String = "fas"): TextEngine? =
+            openInternal(datapath, lang, PSM_SPARSE_TEXT, single = false)
+
+        /**
+         * A third instance in PSM_SINGLE_CHAR with a Persian-digit whitelist,
+         * for the structural date reader: it finds the glyph boundaries
+         * itself, so Tesseract only answers "which digit is this".
+         */
+        fun openSingleChar(datapath: String, lang: String = "fas"): TextEngine? =
+            openInternal(datapath, lang, PSM_SINGLE_CHAR, single = false, charMode = true)
+
+        private fun openInternal(datapath: String, lang: String, psm: Int, single: Boolean, charMode: Boolean = false): TextEngine? {
+            val char = charMode
+            if (char) { charCached?.let { return it }; if (charFailure != null) return null }
+            else if (single) { cached?.let { return it }; if (failure != null) return null }
+            else { sparseCached?.let { return it }; if (sparseFailure != null) return null }
             synchronized(this) {
-                cached?.let { return it }
+                if (char) { charCached?.let { return it }; if (charFailure != null) return null }
+                else if (single) { cached?.let { return it }; if (failure != null) return null }
+                else { sparseCached?.let { return it }; if (sparseFailure != null) return null }
                 try {
                     val api = TessBaseAPI()
                     val ok = api.init(datapath, lang)
                     if (!ok) {
                         runCatching { api.recycle() }
-                        failure = "Tesseract could not load '$lang' from $datapath " +
+                        val why = "Tesseract could not load '$lang' from $datapath " +
                             "(expected $datapath/tessdata/$lang.traineddata)"
+                        if (char) charFailure = why else if (single) failure = why else sparseFailure = why
                         return null
                     }
-                    api.setPageSegMode(PSM_SINGLE_LINE)
-                    // Note: there is no setSourceResolution() on this wrapper.
-                    // The cells are rendered to a controlled pixel size before
-                    // recognition (TextReader resizes to ~40 px cap height), so
-                    // Tesseract's own resolution guess is not needed.
+                    api.setPageSegMode(psm)
+                    if (char) {
+                        // Only Persian digits: the structural reader asks for
+                        // exactly one glyph and must not get noise back.
+                        api.setVariable(TessBaseAPI.VAR_CHAR_WHITELIST, "۰۱۲۳۴۵۶۷۸۹")
+                    }
                     val e = TextEngine(api, lang)
-                    cached = e
+                    if (char) charCached = e else if (single) cached = e else sparseCached = e
                     return e
                 } catch (t: Throwable) {
-                    // UnsatisfiedLinkError lands here when the native library is
-                    // missing for this ABI, which is a real deployment failure
-                    // and must be visible rather than swallowed.
-                    failure = (t.message ?: t.javaClass.simpleName)
+                    val why = (t.message ?: t.javaClass.simpleName)
+                    if (char) charFailure = why else if (single) failure = why else sparseFailure = why
                     return null
                 }
             }
         }
+        // Note: there is no setSourceResolution() on this wrapper.  The cells
+        // are rendered to a controlled pixel size before recognition
+        // (TextReader resizes to ~40 px cap height), so Tesseract's own
+        // resolution guess is not needed.
     }
 
     /** @return recognised text, or null when nothing was read. */
+    @Synchronized
     fun readLine(gray: Gray): String? {
         return try {
             // Tesseract needs 8-bit greyscale with one byte per pixel, which is

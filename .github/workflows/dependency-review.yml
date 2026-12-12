@@ -1,0 +1,80 @@
+# Dependency gate — inspects what a pull request *changes* about dependencies.
+#
+# Two layers, because the GitHub-hosted one depends on a repository setting this
+# project cannot change from code:
+#
+#  1. `delta` — always available.  tools/agents/dependency_delta.py compares the
+#     manifests at the base commit with HEAD and fails on a new runtime
+#     coordinate or a toolchain major bump.  No entitlement, no dependency graph.
+#  2. `graph-review` — the official dependency-review-action, best effort.  It
+#     needs *Settings → Code security → Dependency graph* to be enabled; when it
+#     is off the action fails with "Dependency review is not supported on this
+#     repository", which says nothing about the change.  It therefore cannot
+#     block the pull request, and layer 1 is the gate.
+name: Dependency review
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  delta:
+    name: Dependency delta (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # The base revision has to be readable for the comparison.
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Compare the dependency manifests
+        run: |
+          set -euo pipefail
+          python3 tools/agents/dependency_delta.py \
+            --base "${{ github.event.pull_request.base.sha }}" \
+            --head "${{ github.sha }}"
+
+  graph-review:
+    name: Dependency graph review (best effort)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Dependency review
+        id: graph
+        # Step-level, not job-level: a job that fails is reported as a red check
+        # even when the workflow as a whole succeeds, and a missing entitlement
+        # must not look like a defect in the change.
+        continue-on-error: true
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
+          # The app ships two native OCR runtimes and a Compose BOM; allow the
+          # licences they actually use, and refuse anything copyleft that would
+          # change the distribution terms of the whole APK.
+          allow-licenses: >-
+            Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD,
+            MPL-2.0, EPL-2.0, Unlicense, Zlib, BSL-1.0
+
+      - name: Explain a skip
+        if: steps.graph.outcome == 'failure'
+        run: |
+          {
+            echo "::warning::dependency-review-action needs the repository's dependency graph."
+            echo "Enable it in Settings -> Code security; until then the offline"
+            echo "dependency delta job above is the gate."
+          } >> "$GITHUB_STEP_SUMMARY"

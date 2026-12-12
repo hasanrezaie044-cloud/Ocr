@@ -23,10 +23,10 @@ import ir.atieh.formocr.pipeline.PersianText.ParseResult.Ok
  */
 object FieldParser {
 
-    /** Digits of the Persian calendar are limited to this range on the form. */
-    private val YEAR_RANGE = 1300..1500
+    /** Plausible Jalali years for a modern printed form. */
+    private val YEAR_RANGE = 1300..1450
 
-    fun parse(column: Column, row: Int, raw: String): FieldValue {
+    fun parse(column: TableColumn, row: Int, raw: String): FieldValue {
         val norm = PersianText.normalize(raw)
         return when (column.kind) {
             ColumnKind.DATE -> parseDate(column, row, raw, norm)
@@ -39,7 +39,7 @@ object FieldParser {
         }
     }
 
-    private fun parseDate(column: Column, row: Int, raw: String, norm: String): FieldValue {
+    private fun parseDate(column: TableColumn, row: Int, raw: String, norm: String): FieldValue {
         val digits = PersianText.digitsToLatin(norm)
         val m = Regex("""(\d{4})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{1,2})""").find(digits)
         if (m == null) {
@@ -63,7 +63,7 @@ object FieldParser {
         )
     }
 
-    private fun parseInt(column: Column, row: Int, raw: String, norm: String): FieldValue {
+    private fun parseInt(column: TableColumn, row: Int, raw: String, norm: String): FieldValue {
         val p = PersianText.parseInt(norm)
         return when (p) {
             is ParseResult.Ok -> FieldValue(
@@ -82,7 +82,7 @@ object FieldParser {
         }
     }
 
-    private fun parseAmount(column: Column, row: Int, raw: String, norm: String): FieldValue {
+    private fun parseAmount(column: TableColumn, row: Int, raw: String, norm: String): FieldValue {
         val cleaned = norm.replace("٬", "").replace(",", "").replace("٫", ".").trim()
         val p = PersianText.parseInt(cleaned)
         val v = when (p) {
@@ -106,7 +106,7 @@ object FieldParser {
         )
     }
 
-    private fun invalid(column: Column, row: Int, raw: String, norm: String) = FieldValue(
+    private fun invalid(column: TableColumn, row: Int, raw: String, norm: String) = FieldValue(
         column, row, raw, norm, Confidence.LOW.threshold, uncertain = true, corrected = false,
         note = "unparseable date"
     )

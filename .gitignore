@@ -16,3 +16,14 @@ app/build/
 # Python bytecode from the offline training/eval mirror
 __pycache__/
 *.pyc
+
+# Local OCR conversion environment and source download; converted asset is tracked.
+/.cache/
+/.venv/
+/google_drive/
+/backup/
+
+# Scanner benchmark inputs: decoded from samples/ by tools/bench/prepare_images.py
+# at test time.  Multi-megabyte derivatives of files already tracked in samples/
+# do not belong in history.
+app/src/test/resources/bench/

@@ -8,6 +8,8 @@ import ir.atieh.formocr.pipeline.AppLog
 import ir.atieh.formocr.pipeline.DocumentDetector
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageOps
+import ir.atieh.formocr.pipeline.LiveDocumentGuard
+import ir.atieh.formocr.pipeline.ScanQuality
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -44,7 +46,20 @@ data class ScanOverlay(
     val tableQuad: FloatArray?,      // 8 floats, TL TR BR BL, or null
     val stage: ScanStage,
     val tableRows: Int = 0,
-    val tableCols: Int = 0
+    val tableCols: Int = 0,
+    /**
+     * The page quad in *analysis-frame* coordinates, together with that
+     * frame's size.  The camera converts it to capture coordinates and hands it
+     * to [ir.atieh.formocr.pipeline.ScanPipeline] as a hint, so the still is not
+     * detected from scratch after a lock the preview already had.
+     */
+    val frameQuad: FloatArray? = null,
+    val frameW: Int = 0,
+    val frameH: Int = 0,
+    /** Measured capture quality of this frame (blur, light, glare, shadow). */
+    val quality: ScanQuality.Quality? = null,
+    /** Mean frame-to-frame difference; a large value means the phone moves. */
+    val motion: Double = 0.0
 ) {
     /** True when the document outline has locked onto something stable. */
     val documentStable: Boolean get() = documentQuad != null
@@ -127,6 +142,14 @@ class DocumentAnalyzer(
     private var lastTableRows = 0
     private var lastTableCols = 0
 
+    /** Previous analysis frame, for the motion measurement. */
+    private var previousFrame: Gray? = null
+
+    /** Latest quality measurement, kept so the camera can read it on demand. */
+    @Volatile
+    var lastQuality: ScanQuality.Quality? = null
+        private set
+
     override fun analyze(image: ImageProxy) {
         val now = System.currentTimeMillis()
         if (now - lastRunAt < MIN_INTERVAL_MS) {
@@ -139,11 +162,17 @@ class DocumentAnalyzer(
         }
         lastRunAt = now
         try {
+            val rotation = image.imageInfo.rotationDegrees
             val gray = toGray(image) ?: run {
-                listener(ScanOverlay(smoothed, smoothedTable, lastStage))
+                listener(
+                    ScanOverlay(
+                        smoothed, smoothedTable, lastStage,
+                        quality = lastQuality
+                    )
+                )
                 return
             }
-            analyzeGray(gray)
+            analyzeGray(gray, rotation)
         } catch (t: Throwable) {
             // A crash here would take the preview down with it.  The analysis
             // path is best-effort by design: the shutter still works without it.
@@ -155,12 +184,28 @@ class DocumentAnalyzer(
         }
     }
 
-    private fun analyzeGray(gray: Gray) {
-        // Same two-stage cascade the still-image pipeline runs, so what the
+    private fun analyzeGray(gray: Gray, rotation: Int = 0) {
+        logMappingOnce(gray.w, gray.h, rotation)
+        // Measure the frame before looking for the page: a blurred or dark
+        // frame explains a detection failure, and the camera needs the numbers
+        // to tell the user what to change.
+        val quality = runCatching { ScanQuality.analyze(gray) }.getOrNull()
+        lastQuality = quality
+        val motion = previousFrame?.let { runCatching { ScanQuality.motionScore(it, gray) }.getOrDefault(0.0) }
+            ?: 0.0
+        previousFrame = gray
+        // Same cascade the still-image pipeline runs, so what the
         // outline promises and what the capture delivers cannot diverge.
         val docResult = DocumentDetector.locate(gray)
-        val docRaw = docResult.quad
-        lastReason = docResult.reason
+        // A bright-region bounding box can touch the analysis-frame edge, or
+        // lie outside CameraX's FILL_CENTER preview. Neither is a reliable lock:
+        // the user must be able to see all four edges before trusting it.
+        val docRaw = docResult.quad?.takeIf {
+            LiveDocumentGuard.isVisible(it, gray.w, gray.h, widgetWidth, widgetHeight)
+        }
+        val reason = if (docResult.quad != null && docRaw == null)
+            "همهٔ لبه‌های برگه را داخل کادر دوربین قرار دهید" else docResult.reason
+        lastReason = reason
         val doc = smoothDocument(docRaw)
 
         if (doc == null) {
@@ -169,9 +214,27 @@ class DocumentAnalyzer(
             smoothedTable = null
             agreement = 0
             lastStage = ScanStage.SEARCHING_DOCUMENT
-            logReasonThrottled(docResult.reason)
-            listener(ScanOverlay(null, null, lastStage))
+            logReasonThrottled(reason)
+            listener(
+                ScanOverlay(
+                    documentQuad = null, tableQuad = null, stage = lastStage,
+                    quality = quality, motion = motion
+                )
+            )
             return
+        }
+
+        // A fresh lock out of the lost state gets one log line with the four
+        // corner coordinates; while it stays locked the identical message is
+        // not repeated per frame (state-change logging, not frame logging).
+        if (lastStage == ScanStage.SEARCHING_DOCUMENT) {
+            AppLog.add(
+                "دوربین: برگه قفل شد — گوشه‌ها= " +
+                    "TL(${doc[0].toInt()},${doc[1].toInt()}) " +
+                    "TR(${doc[2].toInt()},${doc[3].toInt()}) " +
+                    "BR(${doc[4].toInt()},${doc[5].toInt()}) " +
+                    "BL(${doc[6].toInt()},${doc[7].toInt()})"
+            )
         }
 
         // ---- table inside the document -----------------------------------
@@ -183,7 +246,7 @@ class DocumentAnalyzer(
         val table = findTable(gray, doc)
         smoothedTable = if (table == null) null else smoothQuad(table, smoothedTable)
 
-        logReasonThrottled(docResult.reason)
+        logReasonThrottled(reason)
         val stage = when {
             smoothedTable != null && agreement >= STABLE_FRAMES -> ScanStage.READY
             smoothedTable != null -> ScanStage.TABLE_FOUND
@@ -196,7 +259,12 @@ class DocumentAnalyzer(
                 tableQuad = smoothedTable?.let { toWidget(it, gray.w, gray.h) },
                 stage = stage,
                 tableRows = lastTableRows,
-                tableCols = lastTableCols
+                tableCols = lastTableCols,
+                frameQuad = doc.copyOf(),
+                frameW = gray.w,
+                frameH = gray.h,
+                quality = quality,
+                motion = motion
             )
         )
     }
@@ -437,6 +505,30 @@ class DocumentAnalyzer(
         loggedReason = reason
         loggedAt = now
         AppLog.add("دوربین: $reason")
+    }
+
+    /**
+     * Log the preview-to-frame coordinate mapping once per distinct
+     * (frame, widget, rotation) tuple.  A stale scale factor draws the green
+     * box a few centimetres away from the paper; having the numbers in the
+     * event log is what makes a misaligned overlay diagnosable without the
+     * developer in the room.
+     */
+    private var loggedMapping: String = ""
+    private fun logMappingOnce(frameW: Int, frameH: Int, rotation: Int) {
+        val vw = widgetWidth
+        val vh = widgetHeight
+        if (vw <= 0 || vh <= 0 || frameW <= 0 || frameH <= 0) return
+        val key = "${frameW}x${frameH}-r$rotation->${vw}x${vh}"
+        if (key == loggedMapping) return
+        loggedMapping = key
+        val s = max(vw.toFloat() / frameW, vh.toFloat() / frameH)
+        val dx = (vw - frameW * s) / 2f
+        val dy = (vh - frameH * s) / 2f
+        AppLog.add(
+            "دوربین: نگاشت پیش‌نمایش — فریم=${frameW}x${frameH} چرخش=${rotation}° " +
+                "کادر=${vw}x${vh} مقیاس=${"%.2f".format(s)} جابه‌جایی=(${"%.0f".format(dx)},${"%.0f".format(dy)})"
+        )
     }
 
     @Volatile

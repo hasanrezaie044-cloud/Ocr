@@ -1,0 +1,79 @@
+{
+  "model": {
+    "row_f1": 0.5912617394855042,
+    "col_f1": 0.8645962732919255,
+    "cell_accuracy": 0.2996987951807229,
+    "table_precision": 0.4222222222222222,
+    "row_precision": 0.6182749786507259,
+    "row_recall": 0.5665101721439749,
+    "col_precision": 0.8877551020408163,
+    "col_recall": 0.8426150121065376
+  },
+  "baseline": {
+    "row_f1": 0.5815307820299501,
+    "col_f1": 0.843788437884379,
+    "cell_accuracy": 0.29307228915662653,
+    "table_precision": 0.4,
+    "row_precision": 0.6207815275310835,
+    "row_recall": 0.5469483568075117,
+    "col_precision": 0.8575,
+    "col_recall": 0.8305084745762712
+  },
+  "validation": {
+    "model": {
+      "pages": 45,
+      "row_precision": 0.6385442514474773,
+      "row_recall": 0.597061098221191,
+      "row_f1": 0.6171063149480416,
+      "col_precision": 0.8641686182669789,
+      "col_recall": 0.8367346938775511,
+      "col_f1": 0.8502304147465438,
+      "row_boundaries": 1293,
+      "col_boundaries": 441,
+      "cell_accuracy": 0.28863841298467086,
+      "cells_total": 11090,
+      "table_precision": 0.4444444444444444,
+      "table_recall": 0.4444444444444444,
+      "merged_precision": 0.9540229885057471,
+      "tolerance": 0.005
+    },
+    "baseline": {
+      "pages": 45,
+      "row_precision": 0.6639857015192135,
+      "row_recall": 0.5746326372776489,
+      "row_f1": 0.6160862354892207,
+      "col_precision": 0.851508120649652,
+      "col_recall": 0.8321995464852607,
+      "col_f1": 0.8417431192660549,
+      "row_boundaries": 1293,
+      "col_boundaries": 441,
+      "cell_accuracy": 0.27971145175834083,
+      "cells_total": 11090,
+      "table_precision": 0.4444444444444444,
+      "table_recall": 0.4444444444444444,
+      "merged_precision": 0.9540229885057471,
+      "tolerance": 0.005
+    }
+  },
+  "test_pages": 45,
+  "train_pages": 210,
+  "thresholds": {
+    "cols": 0.7,
+    "rows": 0.7,
+    "baseline": 0.5,
+    "hybrid": true
+  },
+  "tolerance": 0.005,
+  "onnx": {
+    "input": [
+      1,
+      8
+    ],
+    "output": [
+      1,
+      2
+    ],
+    "bytes": 7662,
+    "params": 1682
+  }
+}

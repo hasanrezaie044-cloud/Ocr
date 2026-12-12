@@ -1,5 +1,8 @@
 package ir.atieh.formocr.ui
 
+import androidx.compose.material.icons.filled.PictureAsPdf
+import ir.atieh.formocr.ui.theme.OutlinePillButton
+import ir.atieh.formocr.ui.theme.PillButton
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,6 +31,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,6 +51,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.background
 import ir.atieh.formocr.pipeline.PersianText
 import androidx.compose.foundation.layout.fillMaxWidth
 
@@ -90,10 +97,10 @@ fun ImportScreen(
     var pdfUri by remember { mutableStateOf<Uri?>(null) }
     var pageIndex by remember { mutableStateOf(0) }
 
-    fun handle(uri: Uri, page: Int = 0) {
+    fun handle(uri: Uri, page: Int? = null) {
         AppLog.add(
             "گالری: فایل انتخاب شد ${uri.scheme}://${uri.authority}" +
-                if (page > 0) " (صفحهٔ ${page + 1})" else ""
+                if (page != null) " (صفحهٔ ${page + 1})" else ""
         )
         scope.launch {
             loading = true
@@ -108,18 +115,20 @@ fun ImportScreen(
                     pdfPages = pages
                     pdfUri = uri
                     AppLog.add("گالری: فایل PDF با $pages صفحه")
+                    // Do not navigate away before the user selects a page.
+                    if (page == null) return@launch
                 } else {
                     pdfPages = 0
                     pdfUri = null
                 }
-                pageIndex = page
+                pageIndex = page ?: 0
                 val result = withContext(Dispatchers.IO) {
-                    ImageLoader.fromUriDetailed(ctx, uri, pageIndex = page)
+                    ImageLoader.fromUriDetailed(ctx, uri, pageIndex = pageIndex)
                 }
                 result.fold(
                     onSuccess = { loaded ->
                         val base = uri.lastPathSegment?.substringAfterLast('/') ?: "گالری"
-                        val name = if (pages > 1) "$base ص${page + 1}" else base
+                        val name = if (pages > 1) "$base ص${pageIndex + 1}" else base
                         onPicked(loaded.gray, name)
                     },
                     onFailure = { t ->
@@ -168,7 +177,10 @@ fun ImportScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("انتخاب تصویر از گالری") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
+                title = { Text("ورود تصویر یا PDF") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.Default.ArrowForward, contentDescription = "بازگشت")
@@ -182,18 +194,35 @@ fun ImportScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.padding(28.dp)
             ) {
-                Icon(
-                    Icons.Default.PhotoLibrary,
-                    contentDescription = null,
-                    modifier = Modifier.size(72.dp),
-                    tint = MaterialTheme.colorScheme.primary
+                Box(
+                    Modifier
+                        .size(104.dp)
+                        .background(
+                            MaterialTheme.colorScheme.primaryContainer,
+                            androidx.compose.foundation.shape.RoundedCornerShape(34.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.PhotoLibrary,
+                        contentDescription = null,
+                        modifier = Modifier.size(44.dp),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+                Spacer(Modifier.height(22.dp))
+                Text(
+                    "فرم را وارد کنید",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     "تصویری از فرم را انتخاب کنید. تصویر باید کامل و خوانا باشد؛ " +
                         "تصاویر کج یا ناقص باعث می‌شوند جدول درست تشخیص داده نشود.",
                     textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodyLarge
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(24.dp))
                 if (loading) {
@@ -203,20 +232,26 @@ fun ImportScreen(
                         Text("در حال خواندن تصویر…")
                     }
                 } else {
-                    Button(onClick = {
-                        // "image/*" plus PDF: a scanned form is very often a PDF,
-                        // and the picker must not hide that case.
-                        AppLog.add("گالری: باز کردن انتخاب‌گر فایل")
-                        picker.launch(
-                            arrayOf("image/*", "application/pdf")
-                        )
-                    }) {
-                        Text("انتخاب فایل تصویری یا PDF")
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(onClick = { imagePicker.launch("image/*") }) {
-                        Text("فقط از گالری تصاویر")
-                    }
+                    PillButton(
+                        text = "انتخاب فایل تصویری یا PDF",
+                        onClick = {
+                            // "image/*" plus PDF: a scanned form is very often a PDF,
+                            // and the picker must not hide that case.
+                            AppLog.add("گالری: باز کردن انتخاب‌گر فایل")
+                            picker.launch(
+                                arrayOf("image/*", "application/pdf")
+                            )
+                        },
+                        icon = Icons.Default.PictureAsPdf,
+                        height = 56.dp
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinePillButton(
+                        text = "فقط از گالری تصاویر",
+                        onClick = { imagePicker.launch("image/*") },
+                        icon = Icons.Default.PhotoLibrary,
+                        height = 48.dp
+                    )
                 }
                 if (pdfPages > 1) {
                     Spacer(Modifier.height(12.dp))
@@ -227,10 +262,10 @@ fun ImportScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        for (p in 0 until minOf(pdfPages, 8)) {
+                        for (p in 0 until pdfPages) {
                             OutlinedButton(
                                 onClick = { pdfUri?.let { handle(it, p) } },
                                 enabled = !loading,

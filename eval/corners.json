@@ -1,0 +1,297 @@
+{
+  "measured_by": "CornerBenchTest",
+  "note": "paper polygon per fixture from tools/bench/prepare_images.py; cornerErrorPct is mean corner distance / frame diagonal; paperCoverage below ~0.9 means the crop found the printed table, not the sheet",
+  "fixtures": [
+    {
+      "file": "scan0.pgm",
+      "w": 1700,
+      "h": 2410,
+      "expect": "no-crop",
+      "source": "OUTLINE",
+      "turn": 0,
+      "reason": "برگه: چهار خط لبه بدون کانتور بسته (پهنا=82٪)؛ گوشه‌ها با گرادیان لبه تنظیم شدند (45.9px)",
+      "elapsedMs": 517,
+      "quad": [
+        [
+          75.045067,
+          86.676422
+        ],
+        [
+          1603.533447,
+          93.331268
+        ],
+        [
+          1612.581787,
+          2205.093018
+        ],
+        [
+          72.654938,
+          2205.837646
+        ]
+      ],
+      "cornerErrorPct": 5.8,
+      "iou": 0.792,
+      "paperCoverage": 0.792,
+      "tableCoverage": null,
+      "cropOfTable": null
+    },
+    {
+      "file": "scan1.pgm",
+      "w": 1700,
+      "h": 2397,
+      "expect": "no-crop",
+      "source": "NONE",
+      "turn": 0,
+      "reason": "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه",
+      "elapsedMs": 849,
+      "quad": null,
+      "cornerErrorPct": null,
+      "iou": null,
+      "paperCoverage": null,
+      "tableCoverage": null
+    },
+    {
+      "file": "scan2.pgm",
+      "w": 1700,
+      "h": 2373,
+      "expect": "no-crop",
+      "source": "NONE",
+      "turn": 0,
+      "reason": "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه",
+      "elapsedMs": 480,
+      "quad": null,
+      "cornerErrorPct": null,
+      "iou": null,
+      "paperCoverage": null,
+      "tableCoverage": null
+    },
+    {
+      "file": "scan3.pgm",
+      "w": 1104,
+      "h": 2066,
+      "expect": "no-crop",
+      "source": "NONE",
+      "turn": 0,
+      "reason": "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه",
+      "elapsedMs": 415,
+      "quad": null,
+      "cornerErrorPct": null,
+      "iou": null,
+      "paperCoverage": null,
+      "tableCoverage": null
+    },
+    {
+      "file": "real_table.pgm",
+      "w": 1100,
+      "h": 1100,
+      "expect": "crop",
+      "source": "LATTICE",
+      "turn": 0,
+      "reason": "برگه: شبکهٔ جدول (80733 پیکسل خط، روشنایی کادر 150) — کاغذ پیدا نشد، جدول لنگر شد",
+      "elapsedMs": 177,
+      "quad": [
+        [
+          61.562939,
+          210.155777
+        ],
+        [
+          1022.54834,
+          204.85495
+        ],
+        [
+          1026.437134,
+          909.844238
+        ],
+        [
+          65.451683,
+          915.145081
+        ]
+      ],
+      "cornerErrorPct": 3.1,
+      "iou": 0.878,
+      "paperCoverage": 0.878,
+      "tableCoverage": null,
+      "cropOfTable": null
+    },
+    {
+      "file": "real_sofa.pgm",
+      "w": 700,
+      "h": 874,
+      "expect": "crop",
+      "source": "LATTICE",
+      "turn": 0,
+      "reason": "برگه: شبکهٔ جدول (124516 پیکسل خط، روشنایی کادر 236) — کاغذ پیدا نشد، جدول لنگر شد",
+      "elapsedMs": 154,
+      "quad": [
+        [
+          181.75061,
+          181.302719
+        ],
+        [
+          538.750366,
+          181.69754
+        ],
+        [
+          538.24939,
+          634.697266
+        ],
+        [
+          181.249603,
+          634.30249
+        ]
+      ],
+      "cornerErrorPct": 1.8,
+      "iou": 0.882,
+      "paperCoverage": 0.887,
+      "tableCoverage": null,
+      "cropOfTable": null
+    },
+    {
+      "file": "capture-cloth-2400x1800.pgm",
+      "w": 2400,
+      "h": 1800,
+      "expect": "table",
+      "source": "LATTICE",
+      "turn": 0,
+      "reason": "برگه: شبکهٔ جدول (39972 پیکسل خط، روشنایی کادر 109) — کاغذ پیدا نشد، جدول لنگر شد",
+      "elapsedMs": 154,
+      "quad": [
+        [
+          609.778137,
+          459.935425
+        ],
+        [
+          1815.70105,
+          473.559601
+        ],
+        [
+          1803.936035,
+          1514.921753
+        ],
+        [
+          598.013123,
+          1501.297485
+        ]
+      ],
+      "cornerErrorPct": 3.1,
+      "iou": 0.818,
+      "paperCoverage": 0.908,
+      "tableCoverage": 0.999,
+      "cropOfTable": 1.217
+    },
+    {
+      "file": "cloth-dark.pgm",
+      "w": 2400,
+      "h": 1800,
+      "expect": "measure",
+      "source": "LATTICE",
+      "turn": 0,
+      "reason": "برگه: شبکهٔ جدول (39917 پیکسل خط، روشنایی کادر 71) — کاغذ پیدا نشد، جدول لنگر شد",
+      "elapsedMs": 138,
+      "quad": [
+        [
+          609.778137,
+          459.935425
+        ],
+        [
+          1815.70105,
+          473.559601
+        ],
+        [
+          1803.936035,
+          1514.921753
+        ],
+        [
+          598.013123,
+          1501.297485
+        ]
+      ],
+      "cornerErrorPct": 3.1,
+      "iou": 0.818,
+      "paperCoverage": 0.908,
+      "tableCoverage": 0.999,
+      "cropOfTable": 1.217
+    },
+    {
+      "file": "cloth-rot90.pgm",
+      "w": 1800,
+      "h": 2400,
+      "expect": "table",
+      "source": "LATTICE",
+      "turn": 90,
+      "reason": "برگه: شبکهٔ جدول (41211 پیکسل خط، روشنایی کادر 108) — کاغذ پیدا نشد، جدول لنگر شد — با چرخش 90°",
+      "elapsedMs": 341,
+      "quad": [
+        [
+          463.403229,
+          1792.74231
+        ],
+        [
+          470.038818,
+          614.189575
+        ],
+        [
+          1319.453979,
+          618.971924
+        ],
+        [
+          1312.818359,
+          1797.524658
+        ]
+      ],
+      "cornerErrorPct": 35.4,
+      "iou": 0.811,
+      "paperCoverage": 0.811,
+      "tableCoverage": 0.949,
+      "cropOfTable": 0.97
+    },
+    {
+      "file": "form-page-2130x3007.pgm",
+      "w": 2130,
+      "h": 3007,
+      "expect": "no-crop",
+      "source": "OUTLINE",
+      "turn": 0,
+      "reason": "برگه: چهار خط لبه بدون کانتور بسته (پهنا=82٪)؛ گوشه‌ها با گرادیان لبه تنظیم شدند (17.9px)",
+      "elapsedMs": 207,
+      "quad": [
+        [
+          77.355171,
+          92.451317
+        ],
+        [
+          2013.249146,
+          90.300285
+        ],
+        [
+          2013.095825,
+          2757.300049
+        ],
+        [
+          75.739433,
+          2760.361084
+        ]
+      ],
+      "cornerErrorPct": 5.4,
+      "iou": 0.807,
+      "paperCoverage": 0.807,
+      "tableCoverage": null,
+      "cropOfTable": null
+    },
+    {
+      "file": "photo_capture.pgm",
+      "w": 1848,
+      "h": 4000,
+      "expect": "no-crop",
+      "source": "NONE",
+      "turn": 0,
+      "reason": "برگه: لبه پیدا شد ولی نه چهارگوشهٔ معتبر بود نه چهار خط لبه",
+      "elapsedMs": 527,
+      "quad": null,
+      "cornerErrorPct": null,
+      "iou": null,
+      "paperCoverage": null,
+      "tableCoverage": null
+    }
+  ]
+}

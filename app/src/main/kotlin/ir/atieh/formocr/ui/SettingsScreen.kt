@@ -18,8 +18,14 @@ import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material3.Switch
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Divider
@@ -30,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -38,6 +45,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import ir.atieh.formocr.FormOcrApp
+import ir.atieh.formocr.ui.theme.FormOcrRadius
 import ir.atieh.formocr.ui.theme.ReviewColors
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +78,9 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
                 title = { Text("تنظیمات و درباره") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -83,9 +94,13 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
             Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Card {
+            Card(shape = RoundedCornerShape(FormOcrRadius.cardSmall), elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("حریم خصوصی", style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Lock, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("حریم خصوصی", style = MaterialTheme.typography.titleMedium)
+                    }
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "این برنامه هیچ مجوز دسترسی به اینترنت ندارد. تصاویر فرم‌ها و " +
@@ -96,7 +111,11 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
                 }
             }
 
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
+            Card(
+                shape = RoundedCornerShape(FormOcrRadius.cardSmall),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
+            ) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Info, contentDescription = null, Modifier.size(20.dp))
@@ -106,23 +125,58 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "هدف این پروژه دقت ۹۹٪ است، اما این عدد یک هدف است و ادعای " +
-                            "عملکرد نیست. عددهای اندازه‌گیری‌شده روی چهار تصویر مرجع " +
-                            "در فایل eval/REPORT.md آمده است.",
+                            "عملکرد نیست. عددهای اندازه‌گیری‌شده روی پنج تصویر مرجع " +
+                            "در فایل eval/results.json آمده است.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "• خواندن ارقام با یک شبکهٔ CRNN آموزش‌دیده روی همین فرم‌ها انجام می‌شود.\n" +
-                            "• متن مقصد/مبداء با Tesseract فارسی و سپس تطبیق با فهرست بستهٔ مکان‌ها.\n" +
+                            "• متن مقصد/مبداء با PaddleOCR آزمایشی (یا Tesseract جایگزین) و تطبیق با فهرست مکان‌ها؛ نتیجه باید بازبینی شود.\n" +
                             "• هر مقداری که مطمئن نباشد در صفحهٔ بازبینی با رنگ کهربایی نشان داده می‌شود.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
             }
 
-            Card {
+            var autoProcess by remember {
+                mutableStateOf(app.prefs.getBoolean(ir.atieh.formocr.FormOcrApp.PREF_AUTO_PROCESS, true))
+            }
+            Card(shape = RoundedCornerShape(FormOcrRadius.cardSmall), elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)) {
+                Row(
+                    Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.AutoFixHigh, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("پردازش خودکار", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "بعد از شاتر یا انتخاب فایل، بدون صفحهٔ برش، خواندن شروع شود " +
+                                "(«خودش اسکن کنه و بخونه»). خاموش کنید تا اول کادر را تنظیم کنید.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = autoProcess,
+                        onCheckedChange = {
+                            autoProcess = it
+                            app.prefs.edit().putBoolean(ir.atieh.formocr.FormOcrApp.PREF_AUTO_PROCESS, it).apply()
+                        }
+                    )
+                }
+            }
+
+            Card(shape = RoundedCornerShape(FormOcrRadius.cardSmall), elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("پشتیبان‌گیری", style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Backup, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("پشتیبان‌گیری", style = MaterialTheme.typography.titleMedium)
+                    }
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "از صفحهٔ اصلی، پس از انتخاب یک فرم، می‌توانید خروجی Excel، CSV و PDF بگیرید. " +
@@ -134,9 +188,13 @@ fun SettingsScreen(onBack: () -> Unit, onDiagnostics: () -> Unit) {
                 }
             }
 
-            Card {
+            Card(shape = RoundedCornerShape(FormOcrRadius.cardSmall), elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)) {
                 Column(Modifier.padding(16.dp)) {
-                    Text("موتور OCR", style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Memory, contentDescription = null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("موتور OCR", style = MaterialTheme.typography.titleMedium)
+                    }
                     Spacer(Modifier.height(6.dp))
                     Text(
                         app.engineError ?: "موتور در حال آماده‌سازی است.",
@@ -169,9 +227,36 @@ private fun BackupButtons(app: FormOcrApp) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     val dao = app.database.formDao()
                     val recs = dao.allRecords()
-                    val map = recs.associate { it.id to dao.cellsSync(it.id) }
+                    val map = recs.associate { it.id to dao.cells(it.id) }
+                    // Training samples and confirmed geometries travel with the
+                    // records: a restore that only replayed documents left the
+                    // training screen empty, because the crops are files and the
+                    // lattices live outside the database.
+                    val samples = app.database.trainingDao().all()
+                    val payload = ir.atieh.formocr.data.Backup.Training(
+                        samples = samples.map { s ->
+                            ir.atieh.formocr.data.Backup.Sample(
+                                text = s.text,
+                                category = s.category,
+                                groupId = s.groupId,
+                                verified = s.verified,
+                                source = s.source,
+                                note = s.note,
+                                createdAt = s.createdAt,
+                                contentHash = s.contentHash,
+                                cropBase64 = s.imagePath?.let { p ->
+                                    runCatching {
+                                        java.io.File(app.filesDir, p).readBytes()
+                                    }.getOrNull()?.let { bytes ->
+                                        android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                                    }
+                                }
+                            )
+                        },
+                        geometries = ir.atieh.formocr.data.TableGeometryStore.exportText(app.filesDir)
+                    )
                     ctx.contentResolver.openOutputStream(uri)?.use { out ->
-                        ir.atieh.formocr.data.Backup.write(recs, map, out)
+                        ir.atieh.formocr.data.Backup.write(recs, map, out, payload)
                     }
                 }
             }
@@ -185,9 +270,37 @@ private fun BackupButtons(app: FormOcrApp) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     val dao = app.database.formDao()
                     ctx.contentResolver.openInputStream(uri)?.use { input ->
-                        ir.atieh.formocr.data.Backup.restore(input) { rec, cells ->
-                            dao.save(rec, cells)
-                        }
+                        ir.atieh.formocr.data.Backup.restore(
+                            input,
+                            sink = { rec, cells -> dao.save(rec, cells) },
+                            onTraining = { t ->
+                                val tdao = app.database.trainingDao()
+                                for (s in t.samples) {
+                                    val path = s.cropBase64?.let { b64 ->
+                                        runCatching {
+                                            val bytes = android.util.Base64.decode(b64, android.util.Base64.NO_WRAP)
+                                            ir.atieh.formocr.pipeline.training.SampleStorage
+                                                .saveBytes(app.filesDir, bytes, "restored-" + System.nanoTime())
+                                        }.getOrNull()
+                                    }
+                                    tdao.insert(
+                                        ir.atieh.formocr.data.TrainingSampleEntity(
+                                            text = s.text,
+                                            category = s.category,
+                                            groupId = s.groupId,
+                                            imagePath = path,
+                                            verified = s.verified,
+                                            createdAt = s.createdAt,
+                                            contentHash = s.contentHash,
+                                            note = s.note,
+                                            source = s.source
+                                        )
+                                    )
+                                }
+                                ir.atieh.formocr.data.TableGeometryStore
+                                    .importText(app.filesDir, t.geometries)
+                            }
+                        )
                     }
                 }
             }
@@ -242,20 +355,63 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     var testing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
+    // ---- environment + memory, captured once per composition ---------------
+    //
+    // "It crashed" without "on what memory pressure" is undiagnosable on low-RAM
+    // phones.  These lines cost three syscalls and answer the two questions
+    // every crash report ends with: how much room did the app have, and which
+    // version dies.
+    val env = remember {
+        val pm = ctx.packageManager
+        val info = runCatching { pm.getPackageInfo(ctx.packageName, 0) }.getOrNull()
+        val versionCode = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 28) info?.longVersionCode else info?.versionCode?.toLong()
+        }.getOrNull()
+        val rt = Runtime.getRuntime()
+        val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val mi = android.app.ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
+        val statFs = runCatching { android.os.StatFs(ctx.filesDir.absolutePath) }.getOrNull()
+        val storageFree = statFs?.availableBlocksLong?.times(statFs.blockSizeLong) ?: -1L
+        mapOf(
+            "نسخهٔ کد" to (versionCode?.toString() ?: "?"),
+            "هیپ — مصرفی/حداکثر (مگابایت)" to "${(rt.totalMemory() - rt.freeMemory()) / 1048576} / ${rt.maxMemory() / 1048576}",
+            "رم آزاد سیستم (مگابایت)" to (if (mi.availMem > 0) (mi.availMem / 1048576).toString() else "?") ,
+            "کم‌بود رم؟" to (if (mi.lowMemory) "بله" else "خیر"),
+            "فضای آزاد حافظهٔ داخلی (مگابایت)" to (if (storageFree >= 0) (storageFree / 1048576).toString() else "?")
+        )
+    }
+    // Crash evidence from disk: survives the process dying.  Re-read on refresh.
+    var crashSummary by remember { mutableStateOf(ir.atieh.formocr.pipeline.CrashLog.lastCrashSummary()) }
+    var crashTrail by remember { mutableStateOf(ir.atieh.formocr.pipeline.CrashLog.recent()) }
+    // Frozen-UI evidence: the stall guard writes the stack of every thread when
+    // the main one stops answering, so "the app hung" arrives with a frame name.
+    var stallTrail by remember { mutableStateOf(ir.atieh.formocr.pipeline.MainThreadGuard.recent()) }
+
     val report = buildString {
         appendLine("=== فرم‌خوان آتیه — گزارش تشخیص ===")
         appendLine("بسته: ${ctx.packageName}")
         appendLine("نسخه: ${runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"}")
         appendLine("اندروید: ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
-        appendLine("گوشی: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+        appendLine("گوشی: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} (${android.os.Build.DEVICE})")
         appendLine("معماری: ${android.os.Build.SUPPORTED_ABIS.joinToString(", ")}")
+        env.forEach { (k, v) -> appendLine("$k: $v") }
         appendLine()
         appendLine("--- وضعیت موتور ---")
         status.forEach { (k, v) -> appendLine("$k: $v") }
         appendLine("مدل ارقام: ${model.length()} بایت (${model.absolutePath})")
         appendLine("دادهٔ آموزش فارسی: ${tessdata.length()} بایت (${tessdata.absolutePath})")
         appendLine()
+        appendLine("--- آخرین خرابی (crash-log.txt) ---")
+        appendLine(crashTrail)
+        appendLine()
+        appendLine("--- قفل‌شدن رابط کاربری (anr-log.txt) ---")
+        appendLine(stallTrail)
+        appendLine()
         appendLine("--- گزارش رویدادها ---")
+        appendLine(
+            "(شروع این فهرست از اجرای قبلی است: اگر برنامه را بستید، خط‌های پیش از " +
+                "«اجرای فعلی» متعلق به همان اجرا است.)"
+        )
         if (log.isEmpty()) appendLine("(خالی)")
         log.forEach { appendLine(it) }
     }
@@ -263,6 +419,9 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
                 title = { Text("تشخیص فنی") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -292,6 +451,9 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                     onClick = {
                         status = engineStatus(app)
                         log = AppLog.snapshot()
+                        crashSummary = ir.atieh.formocr.pipeline.CrashLog.lastCrashSummary()
+                        crashTrail = ir.atieh.formocr.pipeline.CrashLog.recent()
+                        stallTrail = ir.atieh.formocr.pipeline.MainThreadGuard.recent()
                         copied = false
                     }
                 ) {
@@ -313,6 +475,18 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                         style = MaterialTheme.typography.labelMedium,
                         textAlign = TextAlign.End,
                         modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+            }
+            env.forEach { (k, v) ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(k, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        v,
+                        style = MaterialTheme.typography.labelSmall,
+                        textAlign = TextAlign.End,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -358,7 +532,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                     Icon(
                         if (line.ok) Icons.Default.CheckCircle else Icons.Default.Warning,
                         contentDescription = null,
-                        tint = if (line.ok) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error
+                        tint = if (line.ok) ReviewColors.confident else MaterialTheme.colorScheme.error
                     )
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
@@ -379,10 +553,41 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
 
             Divider()
 
+            // ---- crash evidence survives the process ------------------------
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("خرابی‌های ثبت‌شده (crash-log.txt)", style = MaterialTheme.typography.titleSmall)
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        ir.atieh.formocr.pipeline.CrashLog.clear()
+                        crashSummary = null
+                        crashTrail = ir.atieh.formocr.pipeline.CrashLog.recent()
+                        stallTrail = ir.atieh.formocr.pipeline.MainThreadGuard.recent()
+                    }
+                ) { Text("پاک کردن") }
+            }
+            Text(
+                if (crashSummary != null) "آخرین خروج غیرعادی: $crashSummary"
+                else "هیچ خروج غیرعادی‌ای ثبت نشده (یا پاک شده است).",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (crashSummary != null) MaterialTheme.colorScheme.error
+                       else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            SelectionContainer {
+                Text(
+                    crashTrail,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+
             Text("گزارش رویدادها", style = MaterialTheme.typography.titleSmall)
             Text(
-                "این گزارش فقط در حافظهٔ همین برنامه است و جایی فرستاده نمی‌شود؛ " +
-                    "فقط وقتی خودتان کپی کنید از گوشی خارج می‌شود.",
+                "این گزارش فقط در حافظهٔ همین گوشی و در پوشهٔ خصوصی برنامه ذخیره می‌شود؛ " +
+                    "هیچ‌جا فرستاده نمی‌شود مگر وقتی خودتان آن را کپی و ارسال کنید. «شروع نشست» مرز بین هر اجرا را نشان می‌دهد.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

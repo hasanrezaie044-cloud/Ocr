@@ -1,37 +1,35 @@
 {
  "model": "app/src/main/assets/models/digits_crnn.onnx",
- "dataset": "four supplied reference scans (C and D are the same page)",
- "numeric_cells": 332,
- "numeric_exact": 0.7741,
- "digit_exact": 0.8704,
+ "dataset": "five supplied reference scans (A, C, D and E are the same page)",
+ "numeric_cells": 329,
+ "numeric_exact": 0.8784,
+ "digit_exact": 0.9292,
+ "rownum_derived": {
+  "n": 142,
+  "correct": 142
+ },
  "per_column": {
   "serial": {
-   "n": 71,
-   "correct": 51,
-   "exact": 0.7183,
-   "digit_accuracy": 0.8696
+   "n": 109,
+   "correct": 76,
+   "exact": 0.6972,
+   "digit_accuracy": 0.8582
   },
   "km": {
-   "n": 104,
-   "correct": 101,
-   "exact": 0.9712,
-   "digit_accuracy": 0.9884
-  },
-  "rownum": {
-   "n": 104,
-   "correct": 57,
-   "exact": 0.5481,
-   "digit_accuracy": 0.6464
+   "n": 142,
+   "correct": 139,
+   "exact": 0.9789,
+   "digit_accuracy": 0.9915
   },
   "highway": {
-   "n": 7,
-   "correct": 2,
-   "exact": 0.2857,
-   "digit_accuracy": 0.8393
+   "n": 14,
+   "correct": 10,
+   "exact": 0.7143,
+   "digit_accuracy": 0.9196
   },
   "hours": {
-   "n": 46,
-   "correct": 46,
+   "n": 64,
+   "correct": 64,
    "exact": 1.0,
    "digit_accuracy": 1.0
   }
@@ -39,21 +37,26 @@
  "per_form": {
   "A": {
    "rows": 38,
-   "cells": 304
+   "cells": 266
   },
   "C": {
    "rows": 33,
-   "cells": 132
+   "cells": 99
   },
   "D": {
    "rows": 33,
-   "cells": 264
+   "cells": 231
+  },
+  "E": {
+   "rows": 38,
+   "cells": 266
   }
  },
  "caveats": [
-  "C and D are two photographs of the same document; treat them as one session.",
-  "A is the only independent session in the set.",
+  "A, C, D and E are four photographs of the same document; treat them as one session.",
+  "A is the reference session in the set; C, D and E are re-photographs of it.",
   "Figures are within-dataset only and are not a claim of general accuracy.",
-  "Text columns are read by Tesseract + closed-vocabulary snapping and are reported separately; see eval/REPORT.md."
+  "Text columns are read by Tesseract + closed-vocabulary snapping and are reported separately; see eval/REPORT.md.",
+  "rownum is derived from layout order (the printed form numbers its rows 1..N), not recognised; it is reported under rownum_derived and excluded from the recognition figures."
  ]
 }
