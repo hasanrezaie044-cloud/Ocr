@@ -41,12 +41,13 @@ jobs:
       - name: Install the test runner the QA agent uses
         # Deliberately minimal: the agent system itself is standard-library only,
         # so a failure to install here degrades the QA agent to its static
-        # fallback instead of breaking the job.
+        # fallback instead of breaking the job.  numpy is what the fast training
+        # tests import; torch/onnx stay out (the slow half is the build job's).
         continue-on-error: true
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
-          python -m pip install pytest pillow
+          python -m pip install pytest pillow numpy
 
       - name: Self-test the agent system
         run: python3 -m unittest discover -s tools/agents/tests -t . -v

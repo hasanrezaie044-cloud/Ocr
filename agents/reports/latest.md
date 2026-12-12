@@ -1,16 +1,16 @@
 # Agent run report
 
-- When: `2026-12-12 09:36:25Z`
-- Ref: `arena/759ac913-ocr` @ `565b80d`
+- When: `2026-12-12 09:40:54Z`
+- Ref: `arena/759ac913-ocr` @ `edaa53d`
 - Python 3.11.2, CI: `false`
-- Totals: 0 error, 9 warn, 22 info across 6 agents (1 fallback, 0 unavailable)
+- Totals: 0 error, 9 warn, 25 info across 6 agents (0 fallback, 0 unavailable)
 
 | # | Agent | Responsibility | Status | Performed by | E | W | I |
 |---|---|---|---|---|---|---|---|
 | 1 | `code-analyst` | structure, duplication, dependencies, identity invariants | ⚠️ warn | code-analyst | 0 | 6 | 2 |
 | 2 | `ocr-specialist` | Persian/digit rules, shipped models, offline guarantee, measured accuracy | ✅ pass | ocr-specialist | 0 | 0 | 5 |
 | 3 | `ui-ux-designer` | RTL, tokens, touch targets, icon labels, untranslated text | ⚠️ warn | ui-ux-designer | 0 | 2 | 9 |
-| 4 | `qa-testing` | unit tests, training tests, agent self-tests | ↩️ fallback | main-agent (coordinator) | 0 | 1 | 1 |
+| 4 | `qa-testing` | unit tests, training tests, agent self-tests | ⚠️ warn | qa-testing | 0 | 1 | 4 |
 | 5 | `code-reviewer` | secrets, exported components, release hardening, dependency sourcing | ✅ pass | code-reviewer | 0 | 0 | 2 |
 | 6 | `build-release` | toolchain, signing, CI gates, artifact evidence | ✅ pass | build-release | 0 | 0 | 3 |
 
@@ -46,13 +46,14 @@
 - **warn** `UI-SMALL-TARGET`: 18dp control near a clickable region (floor is 48dp) — `app/src/main/kotlin/ir/atieh/formocr/ui/TrainingScreens.kt`:471
 - _… 9 more informational finding(s) in the JSON report_
 
-## `qa-testing` — fallback
+## `qa-testing` — warn
 
-- fallback reason: required tool or service is not available here
-- static inventory only; no test was executed
+- python: pytest exit 0
+- kotlin: no JDK
+- kotlin deferred to CI
 
-- **warn** `QA-NOT-EXECUTED`: tests were not executed here (required tool or service is not available here); the CI `build` job is the runner of record
-- _… 1 more informational finding(s) in the JSON report_
+- **warn** `QA-NO-JDK`: no JDK here, so Kotlin unit tests were not executed; CI runs them
+- _… 4 more informational finding(s) in the JSON report_
 
 ## `code-reviewer` — pass
 

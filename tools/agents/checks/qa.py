@@ -15,6 +15,8 @@ The agent never invents a result: a missing toolchain becomes
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 
 from agentlib import Finding, StageResult, have, rel, run
@@ -44,9 +46,12 @@ def _python_tests(repo: Path) -> tuple[list[Finding], str]:
     training = repo / "tools/training"
     if not training.exists():
         return out, "training tool chain absent"
-    code, output = run(["python3", "-m", "pytest", "-q", "-m", "not slow", "--maxfail=3"], cwd=training, timeout=600)
-    if code == 127:
-        return [Finding("warn", "QA-PYTEST-MISSING", "pytest is not installed here; training tests were not executed")], "pytest unavailable"
+    # sys.executable, not "python3": the interpreter running this agent is the
+    # one whose packages were installed, and a different `python3` on PATH is
+    # how a green local run turns into a red CI run.
+    code, output = run([sys.executable, "-m", "pytest", "-q", "-m", "not slow", "--maxfail=3"], cwd=training, timeout=600)
+    if code == 127 or "No module named pytest" in output:
+        return [Finding("warn", "QA-PYTEST-MISSING", "pytest is not installed for this interpreter; training tests were not executed")], "pytest unavailable"
     out.append(Finding("info" if code == 0 else "error", "QA-PYTHON-TESTS", f"pytest exit {code}"))
     tail = "\n".join(output.strip().splitlines()[-3:])
     out.append(Finding("info", "QA-PYTHON-TAIL", tail.replace("\n", " | ")[:300]))
@@ -54,14 +59,40 @@ def _python_tests(repo: Path) -> tuple[list[Finding], str]:
 
 
 def _agent_tests(repo: Path) -> list[Finding]:
-    code, output = run(["python3", "-m", "unittest", "discover", "-s", "tools/agents/tests", "-t", "."], timeout=300)
+    code, output = run([sys.executable, "-m", "unittest", "discover", "-s", "tools/agents/tests", "-t", "."], timeout=300)
     return [Finding("error" if code else "info", "QA-AGENT-TESTS", f"agent-system self tests exit {code}: " + output.strip().splitlines()[-1] if output.strip() else f"exit {code}")]
+
+
+def _android_sdk(repo: Path) -> str | None:
+    """Where the Android SDK is, if it is where Gradle will look for it."""
+    for name in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        value = os.environ.get(name)
+        if value and Path(value).is_dir():
+            return value
+    local = repo / "local.properties"
+    if local.exists():
+        for line in local.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("sdk.dir="):
+                candidate = Path(line.split("=", 1)[1].strip())
+                if candidate.is_dir():
+                    return str(candidate)
+    for guess in (Path.home() / "Android/Sdk", Path("/usr/local/lib/android/sdk")):
+        if guess.is_dir():
+            return str(guess)
+    return None
 
 
 def _kotlin_tests(repo: Path) -> tuple[list[Finding], bool, str]:
     if not have("java"):
         return [Finding("warn", "QA-NO-JDK", "no JDK here, so Kotlin unit tests were not executed; CI runs them")], False, "no JDK"
-    code, output = run([GWT, "--no-daemon", "-q", "testDebugUnitTest"], timeout=1500)
+    sdk = _android_sdk(repo)
+    if sdk is None:
+        # A Gradle run without an SDK fails at configuration time with
+        # "SDK location not found", which is not a test failure -- and calling it
+        # one would turn this agent into a false alarm on every runner without
+        # an Android toolchain.
+        return [Finding("warn", "QA-NO-SDK", "no Android SDK for Gradle to use, so the Kotlin suite was deferred to the Android CI job")], False, "no Android SDK"
+    code, output = run([GWT, "--no-daemon", "-q", "testDebugUnitTest"], timeout=1500, env={"ANDROID_HOME": sdk, "ANDROID_SDK_ROOT": sdk})
     if code != 0:
         tail = "\n".join(output.strip().splitlines()[-5:])
         return [Finding("error", "QA-KOTLIN-TESTS", f"gradle exit {code}: {tail[:400]}")], True, f"gradle exit {code}"
