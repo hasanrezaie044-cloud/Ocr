@@ -431,6 +431,7 @@ jobs:
           # its own assertions: committing it on success is how the measurements
           # reach the repository instead of dying in a log nobody can read.
           [ -f eval/SCANNER-BENCHMARK.md ] && git add -f eval/SCANNER-BENCHMARK.md
+          [ -f eval/LIVE-SCENE.md ] && git add -f eval/LIVE-SCENE.md
           # Same for the corner measurement: where the page locator lands on the
           # labelled paper of each fixture is the number the page-detection work
           # is judged by, so it has to reach the repository, not a log.
@@ -469,7 +470,7 @@ jobs:
           # The corner measurement is written before its own assertions, so a
           # failing gate still has the numbers next to it; without this it only
           # reaches the repository on success, which is exactly backwards.
-          git add -f CI-FAILURE-LOG.md eval/SCANNER-BENCHMARK.md eval/corners.json 2>/dev/null \
+          git add -f CI-FAILURE-LOG.md eval/SCANNER-BENCHMARK.md eval/corners.json eval/LIVE-SCENE.md 2>/dev/null \
             || git add -f CI-FAILURE-LOG.md eval/SCANNER-BENCHMARK.md 2>/dev/null \
             || git add -f CI-FAILURE-LOG.md
           git commit -m "ci: failure log for run $GITHUB_RUN_ID"
