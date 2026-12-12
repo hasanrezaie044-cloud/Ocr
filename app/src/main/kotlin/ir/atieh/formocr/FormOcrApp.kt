@@ -40,6 +40,15 @@ class FormOcrApp : Application() {
          * crop/confirm screen first and processing starts only from there.
          */
         const val PREF_AUTO_PROCESS = "auto_process"
+
+        /**
+         * How the display/PDF copy of a page is enhanced: ORIGINAL, SMART,
+         * HIGH_CONTRAST, DOCUMENT or BLACK_WHITE.
+         *
+         * Read by the pipeline itself (see `ScanPipeline.run(presentMode=)`), so
+         * the choice changes the stored page, not just a label in the UI.
+         */
+        const val PREF_ENHANCE_MODE = "enhance_mode"
     }
 
     /**

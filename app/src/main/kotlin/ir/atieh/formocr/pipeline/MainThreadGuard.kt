@@ -171,6 +171,11 @@ object MainThreadGuard {
     // -------------------------------------------------------- diagnostics UI
 
     /** Tail of the stall log, for the copyable diagnostics report. */
+    /** Deletes the stall trail; the diagnostics screen offers this with a confirm. */
+    fun clear() {
+        runCatching { dir?.let { java.io.File(it, FILE).delete() } }
+    }
+
     fun recent(maxBytes: Int = 12 * 1024): String = runCatching {
         val d = dir ?: return "(نگهبان رابط کاربری شروع نشده است)"
         val f = File(d, FILE)

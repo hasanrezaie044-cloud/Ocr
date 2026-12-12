@@ -51,6 +51,7 @@ fun FormOcrNavHost(
     val pendingRotation by vm.pendingRotation.collectAsStateWithLifecycle()
     val scanning by vm.scanning.collectAsStateWithLifecycle()
     val sessionPages by vm.sessionPages.collectAsStateWithLifecycle()
+    val lastScanTrace by vm.lastScanTrace.collectAsStateWithLifecycle()
     // Exporting writes to a content:// Uri through the ContentResolver, so it
     // needs a Context -- and it is suspend, because the write is IO.  The
     // handlers below are click callbacks, which are not coroutines, so they
@@ -282,13 +283,28 @@ fun FormOcrNavHost(
             )
         }
         composable(Routes.SETTINGS) {
-            SettingsScreen(
+            val mode by androidx.compose.runtime.remember {
+                androidx.compose.runtime.mutableStateOf(vm.scanPresentMode())
+            }
+            SettingsV5(
+                records = records,
+                lastScanTrace = lastScanTrace,
+                presentMode = mode,
+                onPresentMode = { chosen ->
+                    vm.setPresentMode(chosen)
+                    mode = chosen
+                },
+                modeOptions = vm.presentModeOptions,
                 onBack = { nav.popBackStack() },
-                onDiagnostics = { nav.navigate(Routes.DIAGNOSTICS) }
+                onDiagnostics = { nav.navigate(Routes.DIAGNOSTICS) },
+                onModels = { nav.navigate(Routes.MODELS) },
+                onHome = { nav.navigate(Routes.HOME) { popUpTo(Routes.HOME) { inclusive = false } } },
+                onScans = { nav.navigate(Routes.SCANS) },
+                onTraining = { nav.navigate(Routes.TRAINING) }
             )
         }
         composable(Routes.DIAGNOSTICS) {
-            DiagnosticsScreen(onBack = { nav.popBackStack() })
+            DiagnosticsV5(onBack = { nav.popBackStack() })
         }
         composable(Routes.TRAINING) {
             val version = remember {

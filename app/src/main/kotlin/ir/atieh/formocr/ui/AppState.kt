@@ -60,6 +60,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val error: String? = null
     )
 
+    private val _lastScanTrace = MutableStateFlow<List<Pair<String, String>>>(emptyList())
+
+    /** Real stages/numbers of the most recent scan, for the settings screen. */
+    val lastScanTrace: StateFlow<List<Pair<String, String>>> = _lastScanTrace.asStateFlow()
+
     private val _progress = MutableStateFlow<Progress?>(null)
     val progress: StateFlow<Progress?> = _progress.asStateFlow()
 
@@ -158,6 +163,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** The running scan, so «لغو» can actually cancel it rather than ignore it. */
     private var scanJob: Job? = null
 
+    /**
+     * The enhancement the user picked in processing settings.
+     *
+     * Unknown or missing values fall back to SMART, which is what every build
+     * before this setting did, so an upgraded install behaves exactly as before
+     * until the user changes it.
+     */
+    /** Modes that make sense as a stored page; AUTO belongs to the live preview. */
+    private val presentModes = listOf(
+        ScanMode.ORIGINAL, ScanMode.SMART, ScanMode.HIGH_CONTRAST,
+        ScanMode.DOCUMENT, ScanMode.BLACK_WHITE
+    )
+
+    /** Options offered by the processing settings sheet, with their Persian names. */
+    val presentModeOptions: List<ScanMode> get() = presentModes
+
+    fun scanPresentMode(): ScanMode {
+        val raw = appCtx.prefs.getString(FormOcrApp.PREF_ENHANCE_MODE, ScanMode.SMART.name)
+        return runCatching { ScanMode.valueOf(raw ?: ScanMode.SMART.name) }.getOrDefault(ScanMode.SMART)
+            .takeIf { it in presentModes } ?: ScanMode.SMART
+    }
+
+    fun setPresentMode(mode: ScanMode) {
+        appCtx.prefs.edit().putString(FormOcrApp.PREF_ENHANCE_MODE, mode.name).apply()
+        ir.atieh.formocr.pipeline.AppLog.add("تنظیمات: حالت نمایش/PDF = ${mode.labelFa}")
+    }
+
     fun beginScan(gray: Gray, label: String, hint: DocumentDetector.Quad? = null, allowExtent: Boolean = true): Boolean {
         if (!scanBusy.compareAndSet(false, true)) {
             // Refusing silently is what made this look like a dead button: the
@@ -179,7 +211,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             var timedOut = false
             val result = withTimeoutOrNull(SCAN_TIMEOUT_MS) {
                 withContext(Dispatchers.Default) {
-                    runCatching { ScanPipeline.run(gray, hint = hint, allowExtent = allowExtent) }
+                    runCatching {
+                        ScanPipeline.run(
+                            gray,
+                            hint = hint,
+                            allowExtent = allowExtent,
+                            presentMode = scanPresentMode()
+                        )
+                    }
                         .getOrElse { t ->
                             ir.atieh.formocr.pipeline.CrashLog.record("خط لولهٔ اسکن شکست خورد", t)
                             null
@@ -203,6 +242,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             _pendingRotation.value = result.displayRotation
             _pendingScan.value = result
+            // The trace is what the settings screen shows as evidence: the
+            // stages this exact page went through, with their real numbers.
+            _lastScanTrace.value = buildList {
+                add("برگه" to "پیدا شد (${result.quadSource.labelFa})")
+                add("برش و پرسپکتیو" to "${result.rectified.w}×${result.rectified.h}")
+                add("چرخش نمایش" to if (result.displayRotation == 0) "۰ درجه" else "${result.displayRotation} درجه")
+                add("ورودی OCR" to result.ocrLabel)
+                add("کادر بریده" to if (result.clipped) "بله — لبه بیرون کادر بود" else "خیر")
+                add("زمان" to "${result.elapsedMs} میلی‌ثانیه")
+            }
             _pendingMode.value = ScanMode.SMART
             renderPending()
             } finally {
