@@ -100,9 +100,9 @@ fun FormOcrNavHost(
      * Google ML Kit Document Scanner — the capture stage for «اسکن تازه».
      *
      * The scanner hands back enhanced, already-rectified JPEG pages (plus a PDF
-     * copy of the same document).  Each page is decoded here at the pipeline's
-     * working width, immediately recognised, and the decoded pixels are dropped
-     * before the next page is read, so the peak is one page at a time.
+     * copy of the same document).  The pages are handed to AppState as URIs — see
+     * `processScannerUris` — which decodes one page at a time, recognises it and
+     * releases it before the next, so the peak is one page of pixels.
      *
      * Nothing leaves the phone: the scanner runs inside Google Play Services on
      * the device, the result is a local file, and the app itself has no network
@@ -134,32 +134,14 @@ fun FormOcrNavHost(
                         )
                     }
                 }
-                // Decode page by page; only the current page's pixels are alive
-                // when its recognition starts.
-                val images = mutableListOf<ir.atieh.formocr.pipeline.Gray>()
-                var unreadable = 0
-                for (uri in pages) {
-                    val loaded = withContext(Dispatchers.IO) {
-                        ir.atieh.formocr.pipeline.ImageLoader.fromUriDetailed(context, uri)
-                    }
-                    loaded.onSuccess { images += it.gray }.onFailure { t ->
-                        unreadable += 1
-                        ir.atieh.formocr.pipeline.AppLog.add("اسکنر ML Kit: صفحه خوانده نشد ($uri)", t)
-                    }
-                }
-                if (images.isEmpty()) {
-                    vm.reportError(
-                        "صفحه‌های اسکنر باز نشدند" +
-                            (if (unreadable > 0) " ($unreadable صفحه)" else "") +
-                            "؛ دوباره اسکن کنید یا از گالری استفاده کنید."
-                    )
-                    return@launch
-                }
-                vm.processScannerPages(images, "اسکن") { ids ->
+                // The pages are handed over as URIs: AppState decodes one page,
+                // recognises it, and drops it before reading the next, so a
+                // ten-page scan never holds ten pages of pixels at once.
+                vm.processScannerUris(pages, "اسکن") { ids ->
                     val first = ids.firstOrNull()
                     if (first == null) {
                         vm.reportError(
-                            "صفحه‌های اسکنر گرفته شد، ولی جدول فرم در آن‌ها پیدا نشد. " +
+                            "صفحه‌های اسکنر گرفته شد، ولی جدول فرم در هیچ‌کدام پیدا نشد. " +
                                 "صفحه را صاف، با نور یکنواخت و با کل جدول داخل کادر اسکن کنید."
                         )
                     } else {

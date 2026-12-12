@@ -676,30 +676,58 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * the table inside the page.  Recognition is untouched — the same engine
      * stack, the same confidence, the same review screen as a photo.
      *
-     * Pages are recognised one at a time and the caller's `Gray` images can be
-     * dropped between steps, so a ten-page scan never holds ten pages in the
-     * heap.  A page that fails does not stop the rest; the summary says how many
-     * were stored.
+     * The *URIs* are passed in, not decoded images: each page is decoded inside
+     * the loop, recognised, and its pixels become garbage before the next page
+     * is read.  A ten-page scan therefore peaks at one page of pixels instead of
+     * ten (a 2000x3000 page is 6 MB in this format; ten of them is a low-memory
+     * kill on a mid-range phone).  A page that cannot be read does not stop the
+     * rest, and the summary says how many were stored.
      */
-    fun processScannerPages(pages: List<Gray>, label: String, onDone: (List<Long>) -> Unit) {
+    fun processScannerUris(
+        uris: List<android.net.Uri>,
+        label: String,
+        onDone: (List<Long>) -> Unit
+    ) {
         val ids = mutableListOf<Long>()
         var failures = 0
+
+        fun finish() {
+            ir.atieh.formocr.pipeline.AppLog.add(
+                "اسکنر ML Kit: " + (if (failures == 0) {
+                    "هر ${uris.size} صفحه ذخیره شد"
+                } else {
+                    "${ids.size} از ${uris.size} صفحه ذخیره شد؛ $failures صفحه خوانده نشد"
+                })
+            )
+            onDone(ids.toList())
+        }
+
         fun step(i: Int) {
-            if (i >= pages.size) {
-                ir.atieh.formocr.pipeline.AppLog.add(
-                    "اسکنر ML Kit: " + (if (failures == 0) {
-                        "هر ${pages.size} صفحه ذخیره شد"
-                    } else {
-                        "${ids.size} از ${pages.size} صفحه ذخیره شد؛ $failures صفحه خوانده نشد"
-                    })
+            if (i >= uris.size) { finish(); return }
+            viewModelScope.launch {
+                _progress.value = Progress(
+                    stage = "صفحهٔ ${i + 1} از ${uris.size} — آماده‌سازی",
+                    index = i + 1,
+                    total = uris.size
                 )
-                onDone(ids.toList())
-                return
-            }
-            _progress.value = Progress(stage = "صفحهٔ ${i + 1} از ${pages.size} — خواندن جدول")
-            process(pages[i], "$label ${i + 1}/${pages.size}", alreadyRectified = true) { id ->
-                if (id != null) ids += id else failures += 1
-                step(i + 1)
+                val loaded = withContext(Dispatchers.IO) {
+                    ImageLoader.fromUriDetailed(appCtx, uris[i])
+                }
+                val gray = loaded.getOrNull()?.gray
+                if (gray == null) {
+                    failures += 1
+                    loaded.onFailure { t ->
+                        ir.atieh.formocr.pipeline.AppLog.add(
+                            "اسکنر ML Kit: صفحهٔ ${i + 1} خوانده نشد", t
+                        )
+                    }
+                    step(i + 1)
+                    return@launch
+                }
+                process(gray, "$label ${i + 1}/${uris.size}", alreadyRectified = true) { id ->
+                    if (id != null) ids += id else failures += 1
+                    step(i + 1)
+                }
             }
         }
         step(0)
