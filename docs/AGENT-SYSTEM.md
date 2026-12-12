@@ -82,6 +82,28 @@ and CI has run it; "requires action" names exactly what is missing.
 Nothing in this table is a hard dependency of the build or of the offline agent
 pipeline.
 
+## 3a. Verified runs (evidence, not intent)
+
+All three workflows were executed on branch `arena/759ac913-ocr` before this
+document was finished:
+
+| Run | Workflow | Commit | Result |
+|---|---|---|---|
+| [48959309371](https://github.com/hasanrezaie044-cloud/Ocr/actions/runs/48959309371) | Agent workflow (offline, no secrets) | `7bc885d` | success |
+| 48958632411 | CodeQL `java-kotlin` (manual Gradle build + SARIF upload) | `edaa53d` | success |
+| [48959309388](https://github.com/hasanrezaie044-cloud/Ocr/actions/runs/48959309388) | Android CI (tests, release APK, benchmark, training gates) | `7bc885d` | success |
+
+Two defects were found by running the pipeline rather than by writing it, and
+both were fixed in the same branch:
+
+- the QA agent ran `python3` instead of the interpreter that owned the packages,
+  so a green local run became a red CI run (`b9a33c8`);
+- the QA agent then invoked Gradle on a runner that has no generated benchmark
+  inputs, and reported a missing CI artifact as a test failure (`7bc885d`).
+
+That is the intended behaviour of the system: the agent found the problem, the
+report named the stage, and the fix is a commit with a test.
+
 ## 4. Fallback architecture
 
 ```
