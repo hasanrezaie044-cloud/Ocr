@@ -119,3 +119,24 @@ That is pre-existing (identical before this change) and is the mirror image of
 the clipped-border bug: on a rotated capture a *false* rule is admitted into the
 ladder. The recovery added here is deliberately capped so it cannot be the cause
 of that.
+
+## Second mechanism, found after the device still reported 37 (1.16.2)
+
+The first fix (1.16.1) made the *grid* able to keep a clipped border, but the
+device still showed one row fewer than the sheet has. The second place a row can
+disappear is `CellExtractor.extract`'s trailing-blank-band drop: a band is called
+blank when `grey < 100` over 0.15 % of its pixels. That is the grey of a printed
+rule. Handwriting in pencil, faded thermal print or a row inside a shadow sits at
+130-190, so such a row looked **blank**, was treated as a band below the table and
+was dropped — one row short, every other row correct, no error: the same symptom
+from a different stage.
+
+The test is now relative to the band's own paper: paper is the band's 90th
+percentile grey, ink is 28 levels below it, and the drop threshold is 0.12 %.
+Paper grain moves a few levels and never registers; pencil at 205 on 245 paper
+does. `FaintRowKeptTest` pins both directions (38 faint rows survive; two truly
+blank trailing bands are still dropped and are now named by index in the log).
+
+Both mechanisms are logged:
+`باند خالی: N ردیف بی‌جوهر پایین جدول حذف شد (باندهای …)` and
+`مرز پایین از امتداد خطوط عمودی بازیابی شد …`.
