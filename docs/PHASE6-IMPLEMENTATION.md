@@ -110,3 +110,79 @@ errors in this phase were found and fixed.
   model that passes both can still read Persian worse than the bundled one; that
   is what the promotion gate and its metrics are for, and the gate still refuses
   unmeasured models.
+
+---
+
+# Round 2 — the device reports of 2026-12-12 (v1.13.1 / 20)
+
+Four things came back from a real SM-S711B running 1.13.0: the eye on row 1
+highlighted row 3, an imported ONNX was refused with a wire-type error, the
+buttons sat under the navigation bar, and a training run needed cell-by-cell
+correction. Each is fixed at its cause.
+
+## A. Row → image mapping (the reported bug)
+
+**Cause.** Cell rectangles are stored in the *page's* pixel space (the rectified
+page as analysed). Reopening a record decodes that JPEG at `CaptureBudget`'s
+working width, so the viewer draws a page that is smaller than the coordinates it
+is given. The overlay multiplied by the pane's `contain` scale only, so every box
+drifted down the page — row 1's box landed on row 3. Nothing was hardcoded, but
+nothing converted the two spaces either.
+
+**Fix.** `ImageLoader.Loaded` already knows the file's real size, so
+`AppState.open()` now publishes `openImageScale = decodedWidth / pageWidth` and
+the viewer multiplies every rectangle by it (`CellOverlayMath.project`). The
+factor is measured per record, at every decode width, and needs no schema change.
+`ReviewScreen` carries it as `pageScale`; `drawCellOverlay` no longer touches raw
+coordinates.
+
+**Test.** `CellOverlayMathTest` builds a 38-row sheet at 2400×3200, decodes it at
+1800, 2400 and 1000 px and asserts, **for every row**, that the projected box is
+inside that row's own band — plus a regression test that the *unscaled*
+projection is what moves a box down the page. Green in CI job 48975186065.
+
+Merged cells still draw their union rectangle (one box over the slots they span);
+that is the geometry, not a mapping error, and it is why the eye outlines every
+cell of the row.
+
+## B. ONNX import
+
+**Cause.** `OnnxInspector` parsed `ModelProto` by hand and desynchronised on a real
+export, reporting `wire type 4 پشتیبانی نمیشود` and refusing a valid model.
+
+**Fix.** The graph is now read with **ONNX Runtime itself** (`OrtSession` +
+`inputInfo`/`outputInfo`), which is the same library that will execute it: no
+hand-rolled protobuf, real error messages, and the same shapes the reader sees.
+The contract check and the trial execution stay as they were; a bare `.onnx` and a
+zip are both accepted, and a zip without a graph now reports the file names it did
+contain instead of a bare "no .onnx".
+
+## C. Layout at the edges
+
+* `AppNavBar` gained `navigationBarsPadding()` and screens use `navContentInset()`
+  (nav height + margin + system bar), so nothing hides under the three-button bar.
+* `statusBarInset()` insets the paper screens' headers; the title no longer sits
+  under the clock.
+* Viewer: mode chips moved *below* the page (they covered the last printed rows),
+  and the four exports became stacked icon+word tiles (the horizontal labels
+  wrapped to "CS / V").
+* Model manager: the two actions are full-width and the import steps are stacked,
+  so «بازگشت به نسخهٔ قبل» no longer wraps to four clipped lines.
+
+## D. Training by tapping the table
+
+The structure editor («ساختار جدول») now opens in **«برچسبگذاری خانهها»** mode:
+pick a page, the app detects the table, and a tap on any cell opens that cell's
+crop with a text field, the category chips (text, table, digits, date, time,
+amount, code, other) and a «خواندن با موتور» button that runs the shipped engine
+on the crop. «ذخیرهٔ نمونه» writes the crop, the transcript, the category and the
+page's group id as a training sample. The boundary-editing gestures (drag a rule,
+tap two cells to merge, split, undo) stay available in «اصلاح مرزها».
+
+## Still open
+
+* Not exercised on a device in this session (compile + unit tests + packaging
+  only). The mapping fix is covered by a JVM test, not by a tap on the phone.
+* Zoom and whole-cell dragging in the structure editor.
+* A model whose input is RGB (`[1,3,H,W]`, e.g. a PaddleOCR export) is refused by
+  the contract check with that reason; there is no channel adapter yet.
