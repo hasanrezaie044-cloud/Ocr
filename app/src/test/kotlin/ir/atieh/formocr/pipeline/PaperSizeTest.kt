@@ -93,9 +93,12 @@ class PaperSizeTest {
 
     @Test
     fun `quadRatioUsesTheSidesNotTheBoundingBox`() {
-        // A rectangle skewed in x: the bounding box would be wider than the page.
-        val q = floatArrayOf(120f, 80f, 520f, 60f, 500f, 760f, 140f, 780f)
+        // A page whose left and right edges are pulled inward at the bottom: the
+        // bounding box is still 400x600 (ratio 1.50) while the page itself is
+        // 320 wide and 605 tall (ratio 1.89).  Measuring the box would call this
+        // A4-shaped; measuring the sides does not.
+        val q = floatArrayOf(100f, 100f, 500f, 100f, 420f, 700f, 180f, 700f)
         val r = PaperSize.quadRatio(q)
-        assertTrue("ratio comes from the side lengths: $r", r > 1.3 && r < 1.5)
+        assertTrue("side-based ratio, not the bounding box: $r", r > 1.8 && r < 2.0)
     }
 }

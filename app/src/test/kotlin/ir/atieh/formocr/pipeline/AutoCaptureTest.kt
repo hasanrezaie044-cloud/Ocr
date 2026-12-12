@@ -40,23 +40,19 @@ class AutoCaptureTest {
         val engine = AutoCapture(good)
         var t = 0L
         var fires = 0
-        var last: AutoCapture.Status? = null
-        // Frame 1 is the reference frame; five *consecutive* stable frames follow.
-        repeat(9) {
+        // Frame 1 is the reference; the streak then needs 5 more frames (t=500),
+        // after which the 900 ms countdown runs to t=1400.  Twenty frames cover
+        // the fire and several frames of cooldown.
+        repeat(20) {
             val s = engine.update(t, quad(), 200.0, 150.0, 0.1)
             if (s.shouldCapture) fires++
-            last = s
             t += 100
         }
-        assertTrue("after five stable frames and 900 ms the shutter fires", fires >= 1)
-        assertEquals("and only once", 1, fires)
-        // More frames in the cooldown window must not fire again.
-        repeat(5) {
-            val s = engine.update(t, quad(), 200.0, 150.0, 0.1)
-            assertFalse("cooldown must refuse", s.shouldCapture)
-            t += 100
-        }
-        assertEquals(AutoCapture.Blocker.COOLDOWN, last?.blocker ?: AutoCapture.Blocker.COOLDOWN)
+        assertEquals("the shutter fires once, after the countdown", 1, fires)
+        // And a later frame inside the cooldown must not fire again.
+        val after = engine.update(t, quad(), 200.0, 150.0, 0.1)
+        assertFalse("cooldown must refuse", after.shouldCapture)
+        assertEquals(AutoCapture.Blocker.COOLDOWN, after.blocker)
     }
 
     @Test
