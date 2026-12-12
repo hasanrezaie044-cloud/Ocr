@@ -54,6 +54,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -643,7 +644,11 @@ fun CameraScreen(
             val quality = frame.quality
             val status = autoEngine.update(
                 now = android.os.SystemClock.elapsedRealtime(),
-                quad = frame.frameQuad,
+                // An estimated outline is not evidence of a page edge, so the
+                // engine is told "no document" and cannot auto-capture on it.
+                // The user can still press the shutter: the estimate is a
+                // guide, the decision stays theirs.
+                quad = if (frame.documentEstimated) null else frame.frameQuad,
                 sharpness = quality?.laplacianVariance ?: 0.0,
                 mean = quality?.mean ?: 0.0,
                 darkFraction = quality?.darkFraction ?: 1.0
@@ -786,16 +791,28 @@ fun CameraScreen(
                     lineTo(quad[6], quad[7])
                     close()
                 }
+                // A measured edge is drawn solid; an outline inferred from the
+                // printed table is drawn dashed, because the two are different
+                // claims and the user must be able to tell them apart without
+                // reading anything.
+                val estimated = overlay.documentEstimated
                 drawPath(
                     path = path,
-                    color = OverlayColors.ready,
-                    style = Stroke(width = 4f)
+                    color = if (estimated) OverlayColors.caution else OverlayColors.ready,
+                    style = Stroke(
+                        width = 4f,
+                        pathEffect = if (estimated) {
+                            PathEffect.dashPathEffect(floatArrayOf(16f, 11f))
+                        } else {
+                            null
+                        }
+                    )
                 )
                 // Corner ticks: a bare quad reads as a rectangle someone drew;
                 // marked corners read as a measurement.
                 for (i in 0 until 4) {
                     drawCircle(
-                        color = OverlayColors.ready,
+                        color = if (overlay.documentEstimated) OverlayColors.caution else OverlayColors.ready,
                         radius = 7f,
                         center = Offset(quad[i * 2], quad[i * 2 + 1])
                     )
@@ -882,6 +899,16 @@ fun CameraScreen(
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 52.dp, start = 24.dp, end = 24.dp)
         )
+        if (overlay.documentEstimated) {
+            Text(
+                "کادر خط‌چین: لبهٔ برگه دیده نشد؛ از روی جدول تخمین زده شد",
+                color = OverlayColors.caution,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .padding(top = 126.dp, start = 20.dp, end = 20.dp)
+            )
+        }
         if (overlay.stage == ScanStage.READY && overlay.tableRows > 0) {
             // The column count is only shown when the preview could actually
             // establish it.  Printing a number that came from counting every

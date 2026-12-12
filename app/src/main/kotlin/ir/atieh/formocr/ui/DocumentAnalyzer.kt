@@ -6,7 +6,9 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import ir.atieh.formocr.pipeline.AppLog
 import ir.atieh.formocr.pipeline.DocumentDetector
+import ir.atieh.formocr.pipeline.FormGridDetector
 import ir.atieh.formocr.pipeline.PageColorMask
+import ir.atieh.formocr.pipeline.TableAnchoredPage
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageOps
 import ir.atieh.formocr.pipeline.LiveDocumentGuard
@@ -57,6 +59,13 @@ data class ScanOverlay(
     val frameQuad: FloatArray? = null,
     val frameW: Int = 0,
     val frameH: Int = 0,
+    /**
+     * The page outline was *inferred from the printed table*, not measured on
+     * the sheet's own edge ([ir.atieh.formocr.pipeline.TableAnchoredPage]).
+     * Drawn dashed and described as an estimate: on a white sheet on a white
+     * floor this is the only evidence available, but it is not the page edge.
+     */
+    val documentEstimated: Boolean = false,
     /** Measured capture quality of this frame (blur, light, glare, shadow). */
     val quality: ScanQuality.Quality? = null,
     /** Mean frame-to-frame difference; a large value means the phone moves. */
@@ -247,16 +256,44 @@ class DocumentAnalyzer(
                 }
             }
         }
+        // Still nothing: infer the page from the printed table.
+        //
+        // The table is a high-contrast, precisely ruled object even when the
+        // sheet's edge is invisible, which is exactly the user's scene.  This
+        // produces an *estimated* outline, flagged as such all the way to the
+        // overlay, and only when the grey and colour paths both failed.
+        var anchored: TableAnchoredPage.Page? = null
+        if (docResult.quad == null) {
+            anchored = runCatching { FormGridDetector().hint(gray) }
+                .getOrNull()
+                ?.let { TableAnchoredPage.fromTable(it, gray.w, gray.h) }
+            if (anchored != null) {
+                AppLog.add("تشخیص زنده: ${anchored.note}")
+            }
+        }
         // A bright-region bounding box can touch the analysis-frame edge, or
         // lie outside CameraX's FILL_CENTER preview. Neither is a reliable lock:
         // the user must be able to see all four edges before trusting it.
         val docRaw = docResult.quad?.takeIf {
             LiveDocumentGuard.isVisible(it, gray.w, gray.h, widgetWidth, widgetHeight)
         }
+        val anchoredRaw = anchored?.quad?.takeIf {
+            LiveDocumentGuard.isVisible(
+                DocumentDetector.Quad(
+                    floatArrayOf(it[0], it[2], it[4], it[6]),
+                    floatArrayOf(it[1], it[3], it[5], it[7])
+                ),
+                gray.w, gray.h, widgetWidth, widgetHeight
+            )
+        }
         val reason = if (docResult.quad != null && docRaw == null)
             "همهٔ لبه‌های برگه را داخل کادر دوربین قرار دهید" else docResult.reason
         lastReason = reason
-        val doc = smoothDocument(docRaw)
+        val doc = smoothDocument(docRaw) ?: anchoredRaw?.let { q ->
+            // The estimate is passed through the same smoothing as a measured
+            // quad so the overlay does not jump between the two sources.
+            smoothDocument(q)
+        }
 
         if (doc == null) {
             // Document lost: the table inside it cannot be trusted either, so
@@ -314,7 +351,11 @@ class DocumentAnalyzer(
                 frameW = gray.w,
                 frameH = gray.h,
                 quality = quality,
-                motion = motion
+                motion = motion,
+                // Only an *unmeasured* outline is described as an estimate: if
+                // the sheet's own edge was found, this stays false even though
+                // an anchored candidate was also available.
+                documentEstimated = docRaw == null && anchoredRaw != null
             )
         )
     }

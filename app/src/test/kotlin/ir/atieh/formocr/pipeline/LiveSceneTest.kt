@@ -82,6 +82,21 @@ class LiveSceneTest {
         }
     }
 
+    /**
+     * The table-anchored estimate: does the printed table get found on a frame
+     * where the sheet's edge cannot be seen, and does the inferred page land
+     * somewhere sane?
+     */
+    private fun anchored(luma: Gray): String {
+        val hint = runCatching { FormGridDetector().hint(luma) }.getOrNull()
+            ?: return "no table"
+        val page = runCatching { TableAnchoredPage.fromTable(hint, luma.w, luma.h) }.getOrNull()
+            ?: return "table ${hint.rows}x${hint.columns}, page refused"
+        return "table ${hint.rows}x${hint.columns}, page " +
+            page.quad.joinToString(",") { it.toInt().toString() } +
+            " (${"%.2f".format(page.confidence)})"
+    }
+
     private fun writeReport(rows: List<String>) {
         val root = sequenceOf("..", ".", "../..").map { File(it) }.firstOrNull {
             File(it, "eval").isDirectory
@@ -98,8 +113,8 @@ class LiveSceneTest {
             "colour" is the same cascade on the saturation mask, which is the
             fallback that runs when the grey path finds nothing.
 
-            | frame | size | grey quad | colour mask share | colour quad |
-            |---|---|---|---|---|
+            | frame | size | grey quad | colour mask share | colour quad | table-anchored page |
+            |---|---|---|---|---|---|
             ${rows.joinToString("\n") { "| $it |" }}
             """.trimIndent()
         )
@@ -126,7 +141,7 @@ class LiveSceneTest {
             val share = mask.data.count { it.toInt() != 0 }.toDouble() / (f.w * f.h)
             val colour = DocumentDetector.locate(mask)
             rows += "${f.name} | ${f.w}x${f.h} | ${describe(grey.quad)} | " +
-                "${"%.1f".format(share * 100)}% | ${describe(colour.quad)}"
+                "${"%.1f".format(share * 100)}% | ${describe(colour.quad)} | ${anchored(f.luma)}"
             println(rows.last())
 
             assertTrue(

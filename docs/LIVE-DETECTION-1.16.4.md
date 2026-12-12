@@ -67,3 +67,18 @@ success it does not have.
 The next step that the measurement points to is **anchoring on the printed
 table** — high contrast even when the sheet's edge is invisible — and inferring
 the page around it.  That is not in this release.
+
+## 1.16.5 — the page inferred from the table
+
+`pipeline/TableAnchoredPage.kt` reconstructs the page around a *measured* table
+when the sheet's own edge cannot be seen: the table is found on the frame itself
+(`FormGridDetector.hint`), the page is expanded around it by 5.5 % of the table's
+short side, and the result is flagged `estimated` from the pipeline through to the
+overlay — solid line for a measured edge, dashed amber line for an estimate, plus
+the sentence «کادر خط‌چین: لبهٔ برگه دیده نشد؛ از روی جدول تخمین زده شد».
+
+Two refusals keep it honest: a table covering less than 12 % of the frame is not
+a page, and one covering more than 96 % means the sheet runs off the frame, so
+the page's extent is unknown. Auto capture is *told* the estimate is not a page
+edge (it receives no quad), so the shutter never fires on an inference — the user
+can still press it.
