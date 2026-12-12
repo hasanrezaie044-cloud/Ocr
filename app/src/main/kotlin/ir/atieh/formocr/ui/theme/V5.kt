@@ -16,8 +16,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -337,10 +342,10 @@ fun StateBlock(
             Surface(shape = CircleShape, color = tint, modifier = Modifier.size(64.dp)) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     val icon = when (kind) {
-                        StateKind.Success -> androidx.compose.material.icons.Icons.Default.Check
-                        StateKind.Error -> androidx.compose.material.icons.Icons.Default.Warning
-                        StateKind.Loading -> androidx.compose.material.icons.Icons.Default.Refresh
-                        StateKind.Empty -> androidx.compose.material.icons.Icons.Default.History
+                        StateKind.Success -> Icons.Default.Check
+                        StateKind.Error -> Icons.Default.Warning
+                        StateKind.Loading -> Icons.Default.Refresh
+                        StateKind.Empty -> Icons.Default.History
                     }
                     Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(28.dp))
                 }

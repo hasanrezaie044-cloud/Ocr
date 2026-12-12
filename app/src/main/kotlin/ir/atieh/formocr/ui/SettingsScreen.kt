@@ -151,7 +151,7 @@ internal fun BackupButtons(app: FormOcrApp) {
             ) { Text("بازگردانی") }
         }
         if (message != null) {
-            androidx.compose.foundation.layout.Spacer(androidx.compose.foundation.layout.height(6.dp))
+            androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(6.dp))
             Text(
                 message!!,
                 style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
