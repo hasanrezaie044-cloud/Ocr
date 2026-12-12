@@ -153,11 +153,19 @@ def main(argv=None) -> int:
     by_split = {}
     for s in samples:
         by_split[s.split] = by_split.get(s.split, 0) + 1
+    # Per-model counts, the key the app and the dispatcher use to decide which
+    # model a dataset should train (`manifest.targets`, added in 1.14.0).
+    target_counts: dict[str, int] = {}
+    for s in samples:
+        key = dsmod.TARGET_OF.get(s.category, "text")
+        target_counts[key] = target_counts.get(key, 0) + 1
+
     manifest = {
         "schema": 1,
         "source": "synthetic",
         "created_at": 0,
-        "target": "mixed",
+        "target": max(target_counts, key=target_counts.get) if target_counts else "text",
+        "targets": target_counts,
         "seed": args.seed,
         "groups": args.docs,
         "counts": by_split,

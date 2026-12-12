@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -38,6 +39,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -66,6 +70,7 @@ import ir.atieh.formocr.ui.theme.AppNavBar
 import ir.atieh.formocr.ui.theme.FormOcrColors
 import ir.atieh.formocr.ui.theme.FormOcrRadius
 import ir.atieh.formocr.ui.theme.FormOcrSpacing
+import ir.atieh.formocr.net.AccountStore
 import ir.atieh.formocr.ui.theme.GlassIconButton
 import ir.atieh.formocr.ui.theme.PrimaryPill
 import ir.atieh.formocr.ui.theme.SectionRow
@@ -278,6 +283,10 @@ fun SettingsV5(
                 }
             }
 
+            // ---- training sync ---------------------------------------------
+            item { SectionRow("همگام‌سازی آموزش (اختیاری)") }
+            item { TrainingSyncSettingsCard() }
+
             // ---- backup -----------------------------------------------------
             item { SectionRow("پشتیبان‌گیری") }
             item {
@@ -297,8 +306,12 @@ fun SettingsV5(
             item {
                 SettingsCard(icon = Icons.Default.Lock, title = "حریم خصوصی") {
                     Text(
-                        "این برنامه هیچ مجوز دسترسی به اینترنت ندارد. تصاویر فرم‌ها و " +
-                            "مقادیر استخراج‌شده فقط روی همین گوشی ذخیره می‌شوند.",
+                        "خواندن فرم‌ها، اسکن، ذخیره و خروجی‌ها کاملاً روی همین گوشی انجام " +
+                            "می‌شود؛ هیچ تصویری برای OCR به هیچ سروری نمی‌رود. " +
+                            "دسترسی اینترنت فقط برای دو کار اختیاری است: بارگذاری مجموعهٔ " +
+                            "آموزشی که خودتان تأیید کرده‌اید، و دریافت مدل تازهٔ تأییدشده از " +
+                            "مخزن GitHub خودتان. اگر میزبان را در بالا خالی بگذارید، " +
+                            "برنامه هیچ اتصالی برقرار نمی‌کند.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -793,4 +806,105 @@ private fun engineStatus(app: FormOcrApp): List<Pair<String, String>> = runCatch
         "موتور OCR" to "بارگذاری نشد",
         "خطا" to (t.message ?: t.javaClass.simpleName)
     )
+}
+
+/**
+ * GitHub repository + token for the automatic training lane.
+ *
+ * The card is explicit about the three things a user needs to know before typing
+ * a secret into a phone: what the token is for, which permissions it must have,
+ * and how it is stored.  The token field is masked, the stored value is never
+ * shown back, and «پاک کردن توکن» leaves every collected sample untouched.
+ */
+@Composable
+private fun TrainingSyncSettingsCard() {
+    val context = LocalContext.current
+    var loaded by remember { mutableStateOf(AccountStore.load(context)) }
+    var owner by remember { mutableStateOf(loaded.owner) }
+    var repo by remember { mutableStateOf(loaded.repo) }
+    var branch by remember { mutableStateOf(loaded.branch.ifBlank { "main" }) }
+    var token by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    SettingsCard(icon = Icons.Default.Sync, title = "مخزن GitHub") {
+        Text(
+            "برای آموزش خودکار، مجموعهٔ تأییدشده به این مخزن فرستاده می‌شود و مدل تازه از " +
+                "همان‌جا برمی‌گردد. توکن را از GitHub بسازید (Fine-grained) و فقط این مجوزها را " +
+                "بدهید: Contents: read/write، Actions: read/write، Metadata: read — روی همین مخزن.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = owner,
+            onValueChange = { owner = it },
+            label = { Text("نام کاربری یا سازمان") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = repo,
+            onValueChange = { repo = it },
+            label = { Text("نام مخزن") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = branch,
+            onValueChange = { branch = it },
+            label = { Text("شاخه") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = token,
+            onValueChange = { token = it },
+            label = { Text(if (loaded.canWrite) "توکن (ذخیره شده — برای تعویض وارد کنید)" else "توکن دسترسی") },
+            singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    AccountStore.save(context, owner, repo, branch, token.ifBlank { null })
+                    loaded = AccountStore.load(context)
+                    token = ""
+                    message = if (loaded.canWrite) "ذخیره شد؛ توکن رمزنگاری‌شده روی همین گوشی نگه داشته می‌شود."
+                    else "نام مخزن ذخیره شد؛ برای بارگذاری، توکن هم لازم است."
+                },
+                modifier = Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) { Text("ذخیره", maxLines = 1) }
+            OutlinedButton(
+                onClick = {
+                    AccountStore.clearToken(context)
+                    loaded = AccountStore.load(context)
+                    message = "توکن پاک شد؛ نمونه‌ها دست‌نخورده روی گوشی مانده‌اند."
+                },
+                modifier = Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) { Text("پاک کردن توکن", maxLines = 1) }
+        }
+        message?.let {
+            Spacer(Modifier.height(6.dp))
+            Text(it, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            if (loaded.configured) {
+                "مخزن: ${loaded.slug} · شاخه ${loaded.branch} · " +
+                    (if (loaded.canWrite) "توکن ذخیره شده" else "بدون توکن")
+            } else {
+                "مخزن تنظیم نشده است؛ بارگذاری و به‌روزرسانی مدل غیرفعال می‌مانند."
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
 }

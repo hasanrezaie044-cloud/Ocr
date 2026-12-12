@@ -110,6 +110,17 @@ fun FormOcrNavHost(
      */
     val scanner = rememberMlKitScanner(
         onMessage = { message -> vm.reportError(message) },
+        // A scanner fault never leaves the user on a dead screen: the message
+        // says which fault it was in Persian, and the app's own camera opens so
+        // the scan can still happen.  The retry is the same pill on the home
+        // screen — no hidden state, no "try again" that does nothing.
+        onFailure = { failure ->
+            vm.reportError(
+                failure.messageFa() +
+                    (if (failure.kind.needsNetwork) "" else "\n(دوربین خود برنامه باز شد.)")
+            )
+            runCatching { nav.navigate(Routes.CAMERA) { launchSingleTop = true } }
+        },
         onPages = { pages, pdf ->
             scope.launch {
                 if (pdf != null) {

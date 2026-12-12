@@ -8,23 +8,56 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
 
-    <!-- The ML Kit Document Scanner library declares network permissions for its
-         module download.  The app itself must stay unable to reach the network
-         (that is the promise on the first screen and an assertion in CI), and the
-         scanner UI runs inside Google Play Services, which has its own network
-         access.  Removing the merged nodes keeps the APK offline while the
-         scanner still works. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <!-- Network access, and exactly what it is for.
+
+         Until 1.14.0 this app had no INTERNET permission at all, which made the
+         promise "your forms never leave the phone" easy to keep and impossible to
+         extend: a model that is trained in CI can only reach the phone over the
+         network.  The permission is back, with the promise re-stated as a
+         property of the code rather than of the manifest:
+
+           * recognition, scanning, storage, review and exports never open a
+             socket; `docs/TRAINING.md` and a unit test record that the pipeline
+             has no network references;
+           * both network lanes are opt-in and user-configured — uploading a
+             dataset the user explicitly exported, and downloading a model from
+             the user's own repository;
+           * the only hosts that may be contacted are pinned in
+             `network_security_config.xml` (GitHub), cleartext is refused, and
+             nothing else is reachable even if a dependency tries.
+
+         The ML Kit scanner library's own merged PERMISSION nodes are left as the
+         library declares them, because the scanner UI runs inside Play Services
+         and only the module download uses them. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
+    <!--
+      Package visibility (Android 11+).  Two things need to be *visible*:
+
+      * `com.google.android.gms`, so the scanner preflight can read the Play
+        Services version instead of guessing, and so the document-scanner
+        module download is allowed to be resolved by Play Services;
+      * the training/model-update lanes talk to one host only (GitHub), which
+        the network security config pins.
+
+      Without the first entry the preflight silently reported «نامشخص» on
+      Android 13 and up, which is exactly the sort of blind error report this
+      release is fixing.
+    -->
+    <queries>
+        <package android:name="com.google.android.gms" />
+    </queries>
+
     <application
         android:name=".FormOcrApp"
         android:allowBackup="false"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"

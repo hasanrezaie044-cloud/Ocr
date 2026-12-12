@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The app's entire network surface, written down in one file.
+
+  Recognition never goes online: the OCR engines are local, the scanner runs in
+  Play Services, and no image is ever uploaded.  The only two things that use
+  the network are opt-in and user-configured:
+
+   * dataset upload  — a zip the user explicitly exported, PUT to their own
+     repository (api.github.com), and
+   * model delivery  — a zip the CI published on that repository, downloaded
+     over HTTPS.
+
+  So the allow-list is exactly GitHub:
+
+  * `api.github.com`            — repository, actions and release metadata;
+  * `github.com`                — release redirects;
+  * `objects.githubusercontent.com` — where release assets are actually served
+                                  from (the documented redirect target).
+
+  The app's code only ever builds URLs for those hosts (see `net/GitHubApi.kt`),
+  cleartext is refused everywhere, and only system CAs are trusted — a
+  user-installed CA would let any installed profile read the token in transit.
+  Android's config cannot "deny every other host"; the enforcement of that is the
+  single-host rule in the code, the base-config refusal of cleartext, and a unit
+  test that no other host is referenced anywhere in the app.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">api.github.com</domain>
+        <domain includeSubdomains="false">github.com</domain>
+        <domain includeSubdomains="true">githubusercontent.com</domain>
+    </domain-config>
+
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>

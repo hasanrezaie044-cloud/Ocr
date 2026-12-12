@@ -22,6 +22,13 @@ import ir.atieh.formocr.pipeline.PersianText
 import ir.atieh.formocr.pipeline.layout.LayoutScorer
 import ir.atieh.formocr.pipeline.training.DatasetBuilder
 import ir.atieh.formocr.pipeline.training.DatasetExporter
+import ir.atieh.formocr.pipeline.training.DatasetPackage
+import ir.atieh.formocr.pipeline.training.DatasetUploader
+import ir.atieh.formocr.pipeline.training.ModelIndex
+import ir.atieh.formocr.pipeline.training.ModelStatus
+import ir.atieh.formocr.pipeline.training.ModelUpdater
+import ir.atieh.formocr.net.AccountStore
+import ir.atieh.formocr.net.GitHubApi
 import ir.atieh.formocr.pipeline.training.LayoutAnnotator
 import ir.atieh.formocr.pipeline.training.LayoutAnnotationStore
 import ir.atieh.formocr.pipeline.training.ModelCategory
@@ -689,6 +696,225 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------------------------------------- dataset lane (import)
+    //
+    // A dataset zip and a model zip are different objects and travel different
+    // roads.  This section is the dataset road: it never installs anything, it
+    // never touches the model registry, and it exists because 1.13.1 sent an
+    // exported dataset into the ONNX installer and produced
+    // "IllegalStateException: No .onnx file found in package".
+
+    private val _datasetReport = MutableStateFlow<DatasetPackage.Report?>(null)
+    val datasetReport: StateFlow<DatasetPackage.Report?> = _datasetReport.asStateFlow()
+
+    /** Reads and validates a dataset zip.  Nothing is installed, nothing is copied. */
+    fun inspectDataset(uri: Uri) {
+        viewModelScope.launch {
+            _editorBusy.value = true
+            val outcome = withContext(Dispatchers.IO) {
+                val name = queryName(uri) ?: "dataset.zip"
+                val tmp = File(appCtx.cacheDir, "inspect-${System.currentTimeMillis()}.zip")
+                runCatching {
+                    appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                        tmp.outputStream().use { input.copyTo(it) }
+                    } ?: error("فایل باز نشد")
+                    val kind = DatasetPackage.sniff(tmp)
+                    when (kind) {
+                        DatasetPackage.Kind.DATASET -> {
+                            val report = DatasetPackage.read(tmp)
+                            AppLog.add("مجموعه: ${report.summaryFa()}")
+                            report.problems.forEach { AppLog.add("مجموعه: ایراد — $it") }
+                            Result.success(report)
+                        }
+                        DatasetPackage.Kind.MODEL -> Result.failure(
+                            IllegalStateException(
+                                "این بسته یک «مدل» است، نه مجموعهٔ آموزش. برای نصب آن از " +
+                                    "«نصب مدل ONNX» استفاده کنید."
+                            )
+                        )
+                        DatasetPackage.Kind.UNKNOWN -> Result.failure(
+                            IllegalStateException(
+                                "این بسته نه مجموعهٔ آموزش است و نه مدل: نه manifest.json و " +
+                                    "samples.jsonl دارد، نه فایل .onnx. محتوای آن: " +
+                                    DatasetPackage.entryNames(tmp).joinToString("، ").ifBlank { "(خالی)" }
+                            )
+                        )
+                    }
+                }.also { runCatching { tmp.delete() } }
+            }
+            _editorBusy.value = false
+            outcome.fold(
+                onSuccess = { report ->
+                    _datasetReport.value = report
+                    _message.value = when {
+                        !report.trainable -> "این مجموعه برای آموزش آماده نیست: " + report.problems.first()
+                        report.small -> "مجموعه معتبر است ولی کوچک: ${report.summaryFa()}. " +
+                            "آموزش اجرا می‌شود، ولی اعداد آزمون شاهد نیستند."
+                        else -> "مجموعه معتبر است: ${report.summaryFa()}"
+                    }
+                },
+                onFailure = { t ->
+                    _datasetReport.value = null
+                    _message.value = t.message ?: "بستهٔ مجموعه خوانده نشد."
+                    AppLog.add("مجموعه: بررسی بسته ناموفق بود")
+                }
+            )
+        }
+    }
+
+    fun clearDatasetReport() {
+        _datasetReport.value = null
+    }
+
+    // ------------------------------------------- dataset lane (upload+train)
+
+    private val uploader by lazy { DatasetUploader(appCtx) }
+    private val _upload = MutableStateFlow<DatasetUploader.State?>(null)
+    val upload: StateFlow<DatasetUploader.State?> = _upload.asStateFlow()
+    private val _uploadSteps = MutableStateFlow<List<DatasetUploader.Step>>(emptyList())
+    val uploadSteps: StateFlow<List<DatasetUploader.Step>> = _uploadSteps.asStateFlow()
+
+    fun refreshUploadState() {
+        viewModelScope.launch {
+            _upload.value = withContext(Dispatchers.IO) { uploader.state() }
+        }
+    }
+
+    fun uploadReadiness(): Pair<Boolean, String> = uploader.readiness()
+
+    /**
+     * The whole automatic lane, from the phone's side: build the dataset, zip it,
+     * upload it, and start the training workflow.
+     *
+     * The samples are never removed — not after a success, and certainly not
+     * before one.
+     */
+    fun uploadDataset(appVersion: String) {
+        viewModelScope.launch {
+            _editorBusy.value = true
+            _uploadSteps.value = emptyList()
+            val rows = withContext(Dispatchers.IO) { dao.all() }
+            val samples = rows.map { it.toSample() }
+            val hasImage: (TrainingSample) -> Boolean = { SampleStorage.exists(root, it.imagePath) }
+            val result = withContext(Dispatchers.Default) {
+                DatasetBuilder.build(samples, SplitConfig(), hasImage)
+            }
+            _dataset.value = result
+            if (!result.ready) {
+                _editorBusy.value = false
+                _message.value = "هیچ نمونهٔ تأییدشده‌ای برای آموزش نیست."
+                return@launch
+            }
+            val outcome = withContext(Dispatchers.IO) {
+                uploader.upload(result, appVersion, { s -> SampleStorage.readBytes(root, s.imagePath ?: "") }) { step ->
+                    _uploadSteps.value = _uploadSteps.value + step
+                }
+            }
+            _editorBusy.value = false
+            when (outcome) {
+                is DatasetUploader.Outcome.Done -> {
+                    _upload.value = outcome.state
+                    _message.value = "مجموعه بارگذاری شد و آموزش در GitHub شروع شد. " +
+                        "پس از پایان، در «مدیریت مدل‌ها» مدل تازه را بررسی کنید."
+                }
+                is DatasetUploader.Outcome.Failed -> {
+                    _upload.value = outcome.state
+                    _message.value = outcome.messageFa
+                }
+            }
+            _upload.value = withContext(Dispatchers.IO) { uploader.state() }
+        }
+    }
+
+    // --------------------------------------------- model delivery (updates)
+
+    private val updater by lazy { ModelUpdater(appCtx) }
+
+    sealed class UpdateState {
+        object Idle : UpdateState()
+        data class Checking(val message: String) : UpdateState()
+        data class Available(
+            val entry: ModelIndex.Entry,
+            val installed: String?,
+            val messageFa: String
+        ) : UpdateState()
+        data class UpToDate(val messageFa: String) : UpdateState()
+        data class Working(val steps: List<ModelUpdater.Step>) : UpdateState()
+        data class Done(
+            val messageFa: String,
+            val promoted: Boolean,
+            val reasons: List<String>
+        ) : UpdateState()
+        data class Failed(val messageFa: String) : UpdateState()
+    }
+
+    private val _update = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    val update: StateFlow<UpdateState> = _update.asStateFlow()
+
+    /** Asks GitHub whether a newer *validated* model exists.  Read-only. */
+    fun checkModelUpdate(silent: Boolean = false) {
+        viewModelScope.launch {
+            if (!silent) _update.value = UpdateState.Checking("در حال خواندن فهرست مدل‌ها…")
+            val result = withContext(Dispatchers.IO) { runCatching { updater.check() } }
+            result.fold(
+                onSuccess = { check ->
+                    _update.value = if (check.updateAvailable && check.latest != null) {
+                        UpdateState.Available(
+                            entry = check.latest,
+                            installed = check.installed?.version,
+                            messageFa = check.messageFa
+                        )
+                    } else {
+                        UpdateState.UpToDate(check.messageFa)
+                    }
+                    if (!silent) _message.value = check.messageFa
+                },
+                onFailure = { t ->
+                    val text = t.message ?: "بررسی به‌روزرسانی ناموفق بود."
+                    _update.value = UpdateState.Failed(text)
+                    if (!silent) _message.value = text
+                    AppLog.add("مدل: بررسی به‌روزرسانی ناموفق", t)
+                }
+            )
+        }
+    }
+
+    /** Downloads, verifies and installs the model the last check found. */
+    fun installLatestModel() {
+        val available = _update.value as? UpdateState.Available ?: run {
+            _message.value = "اول به‌روزرسانی را بررسی کنید."
+            return
+        }
+        viewModelScope.launch {
+            _update.value = UpdateState.Working(emptyList())
+            val outcome = withContext(Dispatchers.IO) {
+                updater.install(available.entry) { step ->
+                    val current = (_update.value as? UpdateState.Working)?.steps.orEmpty()
+                    _update.value = UpdateState.Working(current + step)
+                }
+            }
+            when (outcome) {
+                is ModelUpdater.Outcome.Installed -> {
+                    _update.value = UpdateState.Done(
+                        messageFa = if (outcome.promoted) {
+                            "مدل «${outcome.card.name}» نصب و فعال شد."
+                        } else {
+                            "مدل «${outcome.card.name}» نصب شد ولی دروازهٔ ارتقا آن را فعال نکرد."
+                        },
+                        promoted = outcome.promoted,
+                        reasons = outcome.reasonsFa
+                    )
+                    _message.value = (_update.value as UpdateState.Done).messageFa
+                }
+                is ModelUpdater.Outcome.Failed -> {
+                    _update.value = UpdateState.Failed(outcome.messageFa)
+                    _message.value = outcome.messageFa
+                }
+            }
+            refreshModels()
+        }
+    }
+
     // -------------------------------------------------------------- models
 
     private val _importReport = MutableStateFlow(ModelImportReport())
@@ -777,6 +1003,30 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val tmpDir = File(appCtx.cacheDir, "model-import-${System.currentTimeMillis()}").apply { mkdirs() }
                     val name = queryName(uri) ?: "model.onnx"
+                    // ---- what is this, before anything is unpacked ----------
+                    // A dataset exported by this very app is a zip without an
+                    // .onnx in it.  Until 1.14.0 this lane unpacked all of it and
+                    // then threw "No .onnx file found in package", which told the
+                    // user their dataset was a broken model.  Read the central
+                    // directory first and refuse by name.
+                    if (name.endsWith(".zip", ignoreCase = true) || looksZipped(uri)) {
+                        val probe = File(appCtx.cacheDir, "probe-${System.currentTimeMillis()}.zip")
+                        appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                            probe.outputStream().use { input.copyTo(it) }
+                        }
+                        val kind = DatasetPackage.sniff(probe)
+                        if (kind == DatasetPackage.Kind.DATASET) {
+                            val report = DatasetPackage.read(probe)
+                            probe.delete()
+                            AppLog.add("مدل: بستهٔ مجموعه به مسیر نصب مدل داده شد — رد شد")
+                            error(
+                                "این بسته یک «مجموعهٔ آموزش» است، نه مدل ONNX — " + report.summaryFa() +
+                                    ". نصب مدل فقط از بستهٔ حاوی model.onnx انجام می‌شود. " +
+                                    "برای آموزش خودکار، همین مجموعه را از «بارگذاری مجموعه» بفرستید."
+                            )
+                        }
+                        probe.delete()
+                    }
                     var onnx: File
                     var charset: File? = null
                     var cardFile: File? = null

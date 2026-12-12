@@ -86,6 +86,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.Image
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.atieh.formocr.data.TrainingSampleEntity
 import ir.atieh.formocr.pipeline.Gray
@@ -208,6 +210,8 @@ fun TrainingCenterScreen(
                         canExport = dataset != null
                     )
                 }
+                item { DatasetImportCard(vm) }
+                item { TrainingSyncCard(vm, appVersion) }
                 dataset?.let { d ->
                     item { DatasetCard(d) }
                 }
@@ -855,6 +859,211 @@ private fun RegionPicker(
 }
 
 // ===========================================================================
+// Dataset lane and model delivery
+// ===========================================================================
+
+/**
+ * «بررسی بستهٔ مجموعه» — the dataset lane.
+ *
+ * A dataset zip arrives from another phone, a backup or a colleague, and it is
+ * checked here: manifest, images, labels, categories, splits, per-model counts,
+ * and whether anything would leak from training into the test set.  Nothing is
+ * installed and nothing is copied into the app; the report is the whole product
+ * of this button, which is why the button does not say «وارد کردن».
+ */
+@Composable
+private fun DatasetImportCard(vm: TrainingViewModel) {
+    val report by vm.datasetReport.collectAsStateWithLifecycle()
+    val busy by vm.editorBusy.collectAsStateWithLifecycle()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        uri?.let { vm.inspectDataset(it) }
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("مجموعهٔ آموزش (بستهٔ زیپ)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "این مسیر فقط مجموعه را می‌خواند و بررسی می‌کند: manifest، فایل‌های تصویر، متن‌ها، " +
+                    "دسته‌ها و بخش‌های آموزش/اعتبارسنجی/آزمون. هیچ مدلی اینجا نصب نمی‌شود و هیچ " +
+                    "چیزی بیرون از گوشی نمی‌رود.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedButton(
+                onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("بررسی بستهٔ مجموعه", maxLines = 1)
+            }
+            report?.let { r ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(r.summaryFa(), style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "هدف: ${r.target} · برگه: ${TrainingViewModel.fa(r.groups)} · دسته‌ها: " +
+                            r.categories.entries.joinToString("، ") { "${it.key}=${TrainingViewModel.fa(it.value)}" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (r.trainable) {
+                        Text(
+                            "برای آموزش پذیرفتنی است" + (if (r.small) " (کوچک)" else ""),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    r.problems.forEach {
+                        Text("• $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    r.warnings.forEach {
+                        Text("• $it", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * «بارگذاری و آموزش خودکار» — the lane that replaces shipping an APK for every
+ * model.
+ *
+ * The samples stay on the phone until GitHub has definitely received the zip; the
+ * workflow then trains, evaluates against the production model, verifies the ONNX
+ * with ONNX Runtime and publishes the result, which arrives back through
+ * [ModelUpdateCard] without any new APK.
+ */
+@Composable
+private fun TrainingSyncCard(vm: TrainingViewModel, appVersion: String) {
+    val steps by vm.uploadSteps.collectAsStateWithLifecycle()
+    val upload by vm.upload.collectAsStateWithLifecycle()
+    val busy by vm.editorBusy.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var readiness by remember { mutableStateOf(false to "در حال خواندن تنظیمات…") }
+    LaunchedEffect(upload) { readiness = vm.uploadReadiness() }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("آموزش خودکار (GitHub Actions)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "مجموعهٔ تأییدشده به مخزن GitHub فرستاده می‌شود؛ آنجا آموزش، ارزیابی و بسته‌بندی " +
+                    "انجام می‌شود و مدل تأییدشده بدون نصب APK تازه به گوشی می‌آید. " +
+                    "نمونه‌ها تا تأیید بارگذاری روی گوشی می‌مانند.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                readiness.second,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (readiness.first) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(
+                onClick = { vm.uploadDataset(appVersion) },
+                enabled = readiness.first && !busy,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (busy) "در حال بارگذاری…" else "بارگذاری مجموعه و شروع آموزش", maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = { vm.refreshUploadState() },
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) { Text("تازه‌سازی وضعیت بارگذاری", maxLines = 1) }
+            upload?.let {
+                Text(it.describeFa(), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (steps.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    steps.forEach { st ->
+                        Text("• ${st.name}: ${st.detail}", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            Text(
+                "تنظیمات مخزن و توکن: تنظیمات ← همگام‌سازی آموزش" +
+                    if (readiness.first) "" else " (اکنون: ${context.applicationContext.packageName})",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/**
+ * «به‌روزرسانی مدل» — the delivery half of the loop.
+ *
+ * Check → download → SHA-256 → ONNX Runtime trial run → install as trial →
+ * promotion gate.  A model that fails any step never replaces the one that is
+ * running, and the previous model stays available as the rollback.
+ */
+@Composable
+private fun ModelUpdateCard(vm: TrainingViewModel) {
+    val state by vm.update.collectAsStateWithLifecycle()
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("به‌روزرسانی مدل OCR", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "مدل تازه با نصب APK نمی‌آید: از GitHub دانلود می‌شود، اثر انگشت SHA-256 آن بررسی " +
+                    "می‌شود، با ONNX Runtime روی همین گوشی اجرا می‌شود و تنها اگر از دروازهٔ ارتقا " +
+                    "بگذرد فعال می‌شود؛ در غیر این صورت نسخهٔ فعلی سر جایش می‌ماند.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            when (val s = state) {
+                is TrainingViewModel.UpdateState.Checking -> Text(s.message, style = MaterialTheme.typography.labelMedium)
+                is TrainingViewModel.UpdateState.Available -> {
+                    Text(s.messageFa, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "نصب‌شده: ${s.installed ?: "—"} · منتشرشده: ${s.entry.version}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = { vm.installLatestModel() },
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        shape = RoundedCornerShape(16.dp)
+                    ) { Text("دانلود، بررسی و نصب", maxLines = 1) }
+                }
+                is TrainingViewModel.UpdateState.UpToDate ->
+                    Text(s.messageFa, style = MaterialTheme.typography.labelMedium)
+                is TrainingViewModel.UpdateState.Working -> {
+                    Text("در حال کار…", style = MaterialTheme.typography.labelMedium)
+                    s.steps.takeLast(6).forEach {
+                        Text("• ${it.name}: ${it.detail}", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                is TrainingViewModel.UpdateState.Done -> {
+                    Text(s.messageFa, style = MaterialTheme.typography.labelMedium,
+                        color = if (s.promoted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    s.reasons.forEach {
+                        Text("• $it", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                is TrainingViewModel.UpdateState.Failed -> {
+                    Text(s.messageFa, style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error)
+                }
+                TrainingViewModel.UpdateState.Idle -> {}
+            }
+            OutlinedButton(
+                onClick = { vm.checkModelUpdate() },
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) { Text("بررسی به‌روزرسانی", maxLines = 1) }
+        }
+    }
+}
+
+// ===========================================================================
 // Model manager
 // ===========================================================================
 
@@ -918,6 +1127,7 @@ fun ModelManagerScreen(vm: TrainingViewModel, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item { MessageCard(message, onDismiss = { vm.dismissMessage() }) }
+            item { ModelUpdateCard(vm) }
             item {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
