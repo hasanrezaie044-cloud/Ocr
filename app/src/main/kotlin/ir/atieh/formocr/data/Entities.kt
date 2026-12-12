@@ -31,6 +31,15 @@ data class Record(
     /** Sheet/page number printed on the form, kept verbatim. */
     val pageLabel: String? = null,
 
+    /**
+     * User-given name for this scan ("بیمهٔ درمان — آذر").
+     *
+     * Separate from [pageLabel] on purpose: the printed label is OCR output and
+     * must stay reproducible, while the title is the user's own word and is
+     * what the list shows first.
+     */
+    val title: String? = null,
+
     /** Driver name as printed, if read. */
     val account: String? = null,
 

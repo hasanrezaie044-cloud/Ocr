@@ -15,8 +15,8 @@ import androidx.navigation.compose.rememberNavController
 
 object Routes {
     const val HOME = "home"
+    const val SCANS = "scans"
     const val CAMERA = "camera"
-    const val IMPORT = "import"
     const val CROP = "crop"
     const val SCAN_REVIEW = "scan-review"
     const val REVIEW = "review/{id}"
@@ -91,38 +91,84 @@ fun FormOcrNavHost(
         }
     }
 
+    // One set of system pickers for the whole host.  Home and the camera both
+    // open them directly: there is no «ورود تصویر» page in between any more.
+    val importer = rememberFormImport(
+        onImage = { gray, label -> start(gray, label, null, fromCamera = false) },
+        onError = { message -> vm.reportError(message) }
+    )
+
+    if (importer.pdfPages > 1) {
+        PdfPageSheet(
+            pages = importer.pdfPages,
+            fileName = importer.pdfName,
+            onPick = { page -> importer.choosePage(page) },
+            onDismiss = { importer.dismissPages() }
+        )
+    }
+
     NavHost(navController = nav, startDestination = Routes.HOME) {
         composable(Routes.HOME) {
-            HomeScreen(
+            val app = context.applicationContext as ir.atieh.formocr.FormOcrApp
+            var autoProcess by androidx.compose.runtime.remember {
+                androidx.compose.runtime.mutableStateOf(
+                    app.prefs.getBoolean(ir.atieh.formocr.FormOcrApp.PREF_AUTO_PROCESS, true)
+                )
+            }
+            HomeV5(
                 records = records,
                 progress = progress,
+                autoProcess = autoProcess,
+                busy = importer.busy,
                 onOpen = { id ->
                     vm.open(id)
                     nav.navigate(Routes.review(id))
                 },
                 onCamera = { nav.navigate(Routes.CAMERA) },
-                onImport = { nav.navigate(Routes.IMPORT) },
+                onGallery = { importer.pickImage() },
+                onPdf = { importer.pickDocument() },
+                onScans = { nav.navigate(Routes.SCANS) },
                 onSettings = { nav.navigate(Routes.SETTINGS) },
                 onTraining = { nav.navigate(Routes.TRAINING) },
-                onDelete = { vm.deleteRecord(it) },
-                onSearch = { q -> vm.search(q) },
+                onError = { vm.reportError(it) },
                 onDismissProgress = { vm.clearProgress() },
-                sessionCount = sessionPages.size,
-                onSessionShare = { export("PDF اسکن") { vm.shareSessionPdf() } },
-                onSessionClear = { vm.clearSessionPages() }
+                onToggleAutoProcess = {
+                    val next = !autoProcess
+                    app.prefs.edit()
+                        .putBoolean(ir.atieh.formocr.FormOcrApp.PREF_AUTO_PROCESS, next)
+                        .apply()
+                    autoProcess = next
+                    ir.atieh.formocr.pipeline.AppLog.add(
+                        "پردازش: حالت " + (if (next) "خودکار" else "دستی") + " از خانه"
+                    )
+                }
+            )
+        }
+        composable(Routes.SCANS) {
+            ScansV5(
+                records = records,
+                onOpen = { id ->
+                    vm.open(id)
+                    nav.navigate(Routes.review(id))
+                },
+                onDelete = { vm.deleteRecord(it) },
+                onRename = { id, title -> vm.rename(id, title) },
+                onShare = { id ->
+                    scope.launch {
+                        val ok = vm.sharePage(context, id)
+                        if (!ok) vm.reportError("تصویر این اسکن پیدا نشد و اشتراک گذاشته نشد.")
+                    }
+                },
+                onHome = { nav.navigate(Routes.HOME) { popUpTo(Routes.HOME) { inclusive = false } } },
+                onTraining = { nav.navigate(Routes.TRAINING) },
+                onSettings = { nav.navigate(Routes.SETTINGS) }
             )
         }
         composable(Routes.CAMERA) {
             CameraScreen(
                 onCaptured = { gray, hint -> start(gray, "دوربین", hint, fromCamera = true) },
                 onError = { message -> vm.reportError(message) },
-                onImport = { nav.navigate(Routes.IMPORT) },
-                onBack = { nav.popBackStack() }
-            )
-        }
-        composable(Routes.IMPORT) {
-            ImportScreen(
-                onPicked = { gray, label -> start(gray, label, null, fromCamera = false) },
+                onImport = { importer.pickImage() },
                 onBack = { nav.popBackStack() }
             )
         }

@@ -669,6 +669,47 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** User-given name for a scan; null clears it and falls back to the label. */
+    fun rename(id: Long, title: String?) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                dao.rename(id, title?.trim()?.takeIf { it.isNotBlank() })
+                _openRecord.value = _openRecord.value?.takeIf { it.id != id } ?: dao.record(id)
+            }
+        }
+    }
+
+    /**
+     * Shares one scan's page image through the system share sheet.
+     *
+     * The file is copied into cache/scans (the only directory FileProvider is
+     * configured for) and sent as a content:// Uri, so the receiving app needs no
+     * storage permission of its own.
+     */
+    suspend fun sharePage(context: android.content.Context, id: Long): Boolean =
+        withContext(Dispatchers.IO) {
+            val rec = dao.record(id) ?: return@withContext false
+            val name = rec.imagePath ?: return@withContext false
+            val src = java.io.File(java.io.File(context.filesDir, "pages"), name)
+            if (!src.isFile) return@withContext false
+            val dir = java.io.File(context.cacheDir, "scans").apply { mkdirs() }
+            val out = java.io.File(dir, "scan_${id}_${System.currentTimeMillis()}.jpg")
+            src.copyTo(out, overwrite = true)
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                context, "ir.atieh.formocr.fileprovider", out
+            )
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "image/jpeg"
+                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(
+                android.content.Intent.createChooser(send, "اشتراک تصویر اسکن")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            true
+        }
+
     fun deleteRecord(id: Long) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { dao.deleteRecord(id) }

@@ -38,6 +38,7 @@ interface FormDao {
               OR c.normalizedText LIKE '%' || :q || '%'
               OR IFNULL(c.correctedText,'') LIKE '%' || :q || '%'
               OR IFNULL(r.account,'') LIKE '%' || :q || '%'
+              OR IFNULL(r.title,'') LIKE '%' || :q || '%'
               OR IFNULL(r.monthKey,'') LIKE '%' || :q || '%'
            ORDER BY r.capturedAt DESC"""
     )
@@ -45,6 +46,9 @@ interface FormDao {
 
     @Query("UPDATE cells SET correctedText = :value, correctedAt = :at WHERE id = :cellId")
     suspend fun correct(cellId: Long, value: String?, at: Long)
+
+    @Query("UPDATE records SET title = :title WHERE id = :id")
+    suspend fun rename(id: Long, title: String?)
 
     @Query("UPDATE records SET corrections = :json WHERE id = :id")
     suspend fun updateCorrections(id: Long, json: String)
