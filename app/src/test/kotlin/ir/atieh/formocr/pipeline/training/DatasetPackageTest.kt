@@ -185,7 +185,13 @@ class DatasetPackageTest {
 
     @Test
     fun `a document on both sides of the split is refused`() {
-        val rows = goodRows().map { if (it.id == 6) it.copy(split = "test") else it }
+        // One photograph, two of its cells: row 5 stays in training, row 6 goes to
+        // the test split.  That is the leak the reader must refuse.  The shared
+        // group is taken from row 5 rather than guessed, because goodRows assigns
+        // groups as it goes.
+        val base = goodRows()
+        val sharedGroup = base.first { it.id == 5 }.group
+        val rows = base.map { if (it.id == 6) it.copy(split = "test", group = sharedGroup) else it }
         val report = DatasetPackage.read(datasetZip(rows))
         assertFalse(report.trainable)
         assertTrue(report.problems.any { it.contains("آموزش و هم در آزمون") })
@@ -269,7 +275,7 @@ class DatasetPackageTest {
         val rows = goodRows().map { it.copy(text = "۱۴۰۵/۰۷/۰۵", category = "date") }
         val report = DatasetPackage.read(datasetZip(rows, target = "digits"))
         assertEquals(52, report.targets["digits"])
-        assertEquals(0, report.targets["text"])
+        assertEquals("no text samples in a date-only set", 0, report.targets["text"] ?: 0)
     }
 
     @Test
