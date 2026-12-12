@@ -467,7 +467,21 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val text = _editorText.value
-        val category = _editorCategory.value
+        var category = _editorCategory.value
+        // Categorise by what was typed, not only by the chip that happened to be
+        // selected.  Every cell of an auto-tabulated form opened with the TABLE
+        // chip, so a hand-written date was filed as table text and trained the
+        // wrong model — the date column is exactly the part the CRNN and the
+        // structural reader need samples for.  The human's chip still wins for
+        // everything that is not unmistakably a date.
+        if (category == ir.atieh.formocr.pipeline.training.SampleCategory.TABLE ||
+            category == ir.atieh.formocr.pipeline.training.SampleCategory.TEXT
+        ) {
+            val latin = PersianNormalizer.toLatinDigits(PersianNormalizer.normalize(text))
+            if (Regex("""\d{4}/\d{2}/\d{2}""").matches(latin)) {
+                category = ir.atieh.formocr.pipeline.training.SampleCategory.DATE
+            }
+        }
         val check = PersianNormalizer.check(text, category)
         if (!check.ok) {
             _message.value = check.problem
