@@ -1,6 +1,6 @@
 # Build log (failure)
 
-Commit ac2a16498c16619307626de64da2fc87615bd646, run 48968354974.
+Commit c26bfad223b9a5b15c690783c877c3d645d024a6, run 48968636646.
 
 ```
 
@@ -27,8 +27,8 @@ Daemon will be stopped at the end of the build
 > Task :app:mergeDebugResources
 > Task :app:createDebugCompatibleScreenManifests
 > Task :app:extractDeepLinksDebug FROM-CACHE
-> Task :app:processDebugMainManifest FROM-CACHE
 > Task :app:parseDebugLocalResources
+> Task :app:processDebugMainManifest FROM-CACHE
 > Task :app:processDebugManifest FROM-CACHE
 > Task :app:processDebugManifestForPackage FROM-CACHE
 > Task :app:javaPreCompileDebug FROM-CACHE
@@ -55,82 +55,26 @@ Daemon will be stopped at the end of the build
 > Task :app:javaPreCompileReleaseUnitTest FROM-CACHE
 > Task :app:processReleaseResources
 
-> Task :app:kspReleaseKotlin
-w: [ksp] /home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/data/FormDatabase.kt:15: Schema export directory was not provided to the annotation processor so Room cannot export the schema. You can either provide `room.schemaLocation` annotation processor argument by applying the Room Gradle plugin (id 'androidx.room') OR set exportSchema to false.
-
 > Task :app:kspDebugKotlin
 w: [ksp] /home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/data/FormDatabase.kt:15: Schema export directory was not provided to the annotation processor so Room cannot export the schema. You can either provide `room.schemaLocation` annotation processor argument by applying the Room Gradle plugin (id 'androidx.room') OR set exportSchema to false.
 
+> Task :app:kspReleaseKotlin
+w: [ksp] /home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/data/FormDatabase.kt:15: Schema export directory was not provided to the annotation processor so Room cannot export the schema. You can either provide `room.schemaLocation` annotation processor argument by applying the Room Gradle plugin (id 'androidx.room') OR set exportSchema to false.
+
 > Task :app:compileDebugKotlin FAILED
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/SettingsScreen.kt:153:84 Unresolved reference 'height'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:765:33 Unresolved reference 'OnnxInspector'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:772:34 Unresolved reference 'inputs'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:772:62 Unresolved reference 'outputs'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:772:91 Unresolved reference 'nodeCount'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:773:30 Argument type mismatch: actual type is 'R?', but 'K?' was expected.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:773:30 Argument type mismatch: actual type is 'K', but 'kotlin.Any?' was expected.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:773:36 Unresolved reference 'opset'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:773:43 Cannot infer type for this parameter. Please specify it explicitly.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:773:47 Cannot infer type for this parameter. Please specify it explicitly.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:773:68 Argument type mismatch: actual type is 'kotlin.String', but 'K' was expected.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:780:25 Argument type mismatch: actual type is 'kotlin.String', but 'kotlin.String' was expected.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:25 Argument type mismatch: actual type is 'R?', but 'K?' was expected.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:25 Argument type mismatch: actual type is 'K', but 'kotlin.String' was expected.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:31 Unresolved reference 'inputs'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:53 Cannot infer type for this parameter. Please specify it explicitly.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:53 Unresolved reference. None of the following candidates is applicable because of a receiver type mismatch:
-fun <T, R> T.let(block: (T) -> R): R
-    [R|Contract description]
-     <
-        CallsInPlace(block, EXACTLY_ONCE)
-    >
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:57 Cannot infer type for this parameter. Please specify it explicitly.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:65 Unresolved reference 'name'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:76 Unresolved reference 'shapeFa'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:90 Unresolved reference 'typeFa'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:104 Argument type mismatch: actual type is 'kotlin.String', but 'K' was expected.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:783:36 Unresolved reference 'OnnxInspector'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:805:63 Unresolved reference 'it'.
+e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/SettingsScreen.kt:154:90 Unresolved reference 'height'.
 e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/theme/V5.kt:340:92 Unresolved reference 'Check'.
 e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/theme/V5.kt:341:90 Unresolved reference 'Warning'.
 e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/theme/V5.kt:342:92 Unresolved reference 'Refresh'.
 e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/theme/V5.kt:343:90 Unresolved reference 'History'.
 
 > Task :app:compileReleaseKotlin FAILED
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/SettingsScreen.kt:153:84 Unresolved reference 'height'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:765:33 Unresolved reference 'OnnxInspector'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:772:34 Unresolved reference 'inputs'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:772:62 Unresolved reference 'outputs'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:772:91 Unresolved reference 'nodeCount'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:773:30 Argument type mismatch: actual type is 'R?', but 'K?' was expected.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:773:30 Argument type mismatch: actual type is 'K', but 'kotlin.Any?' was expected.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:773:36 Unresolved reference 'opset'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:773:43 Cannot infer type for this parameter. Please specify it explicitly.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:773:47 Cannot infer type for this parameter. Please specify it explicitly.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:773:68 Argument type mismatch: actual type is 'kotlin.String', but 'K' was expected.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:780:25 Argument type mismatch: actual type is 'kotlin.String', but 'kotlin.String' was expected.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:25 Argument type mismatch: actual type is 'R?', but 'K?' was expected.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:25 Argument type mismatch: actual type is 'K', but 'kotlin.String' was expected.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:31 Unresolved reference 'inputs'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:53 Cannot infer type for this parameter. Please specify it explicitly.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:53 Unresolved reference. None of the following candidates is applicable because of a receiver type mismatch:
-fun <T, R> T.let(block: (T) -> R): R
-    [R|Contract description]
-     <
-        CallsInPlace(block, EXACTLY_ONCE)
-    >
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:57 Cannot infer type for this parameter. Please specify it explicitly.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:65 Unresolved reference 'name'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:76 Unresolved reference 'shapeFa'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:90 Unresolved reference 'typeFa'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:781:104 Argument type mismatch: actual type is 'kotlin.String', but 'K' was expected.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:783:36 Unresolved reference 'OnnxInspector'.
-e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt:805:63 Unresolved reference 'it'.
+e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/SettingsScreen.kt:154:90 Unresolved reference 'height'.
 e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/theme/V5.kt:340:92 Unresolved reference 'Check'.
 e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/theme/V5.kt:341:90 Unresolved reference 'Warning'.
 e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/theme/V5.kt:342:92 Unresolved reference 'Refresh'.
 e: file:///home/runner/work/Ocr/Ocr/app/src/main/kotlin/ir/atieh/formocr/ui/theme/V5.kt:343:90 Unresolved reference 'History'.
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_7-1797074680208.json
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_7-1797074855067.json
 
 FAILURE: Build completed with 2 failures.
 
@@ -622,6 +566,6 @@ Caused by: org.jetbrains.kotlin.gradle.tasks.CompilationErrorException: Compilat
 
 ==============================================================================
 
-BUILD FAILED in 58s
+BUILD FAILED in 57s
 37 actionable tasks: 20 executed, 17 from cache
 ```
