@@ -82,3 +82,30 @@ a page, and one covering more than 96 % means the sheet runs off the frame, so
 the page's extent is unknown. Auto capture is *told* the estimate is not a page
 edge (it receives no quad), so the shutter never fires on an inference — the user
 can still press it.
+
+
+## 1.16.6 — the lattice crop, measured and *not* "fixed" blindly
+
+The user's failing export came from `PageLocator.Source.LATTICE`: the sheet's
+outline was not found, so the **table's printed border** was used as the page.
+That export carried **37 rows (one header band lost above the table), 11 columns
+instead of 13 (outer columns clipped) and an empty date in every row** — all three
+symptoms explained by one crop.
+
+The obvious repair — grow the lattice quad outward by the sheet's printed margin
+(5 % of the lattice) — was implemented, and **our own benchmark rejected it**:
+`CornerBenchTest` measured the resulting crop on
+`capture-cloth-2400x1800.pgm` at **1.47× the table's area**, which is a crop of
+the photograph rather than of the form.  Shipping it would have replaced one
+mis-crop with another, on the very fixture that was added to catch that mistake.
+So it is reverted, and what remains from this release is the measurement:
+
+* `samples/live-capture-lattice-2158.jpg` — the review screen's own rectified
+  page, cropped out of the user's screenshot at 980×1280;
+* `LiveCaptureTest` — runs the grid detector on exactly that page and writes
+  `eval/LIVE-CAPTURE.md` (rows, columns, template match, pitch, confidence).
+
+The next attempt at the margin has to be **derived**, not assumed: the lattice's
+own rule pitch says how big a printed cell is, and the header band's height above
+the table's top rule can be estimated from it; that is measurable on this fixture
+and can be checked against the 38-row truth before it is allowed to change a crop.

@@ -38,47 +38,6 @@ import kotlin.math.roundToInt
 object PageLocator {
 
     /** Where the returned quad came from.  Ordered by how much it is trusted. */
-    /**
-     * How far the sheet's printed margin is from the table's border, as a
-     * fraction of the lattice's own size.
-     */
-    private const val LATTICE_MARGIN = 0.05f
-
-    /** A quad grown outward, and whether the frame stopped it growing. */
-    class Expanded(val quad: DocumentDetector.Quad, val clamped: Boolean)
-
-    /**
-     * Grow [q] outward by [fraction] of its own width and height.
-     *
-     * Each vertex moves diagonally outward from the quad's centre, which keeps
-     * the shape rectangular under perspective instead of shearing it.  The
-     * result is clamped to the frame and reported as clamped, because "the
-     * margin did not fit" is the case that loses the header band.
-     */
-    fun expandQuad(
-        q: DocumentDetector.Quad,
-        fraction: Float,
-        frameW: Int,
-        frameH: Int
-    ): Expanded {
-        val cx = (q.x[0] + q.x[1] + q.x[2] + q.x[3]) / 4f
-        val cy = (q.y[0] + q.y[1] + q.y[2] + q.y[3]) / 4f
-        val fx = 1f + fraction * 2f
-        var clamped = false
-        val xs = FloatArray(4)
-        val ys = FloatArray(4)
-        for (i in 0 until 4) {
-            val nx = cx + (q.x[i] - cx) * fx
-            val ny = cy + (q.y[i] - cy) * fx
-            val bx = nx.coerceIn(0f, frameW.toFloat())
-            val by = ny.coerceIn(0f, frameH.toFloat())
-            if (bx != nx || by != ny) clamped = true
-            xs[i] = bx
-            ys[i] = by
-        }
-        return Expanded(DocumentDetector.Quad(xs, ys), clamped)
-    }
-
     enum class Source(val labelFa: String) {
         HINT("از پیش‌نمایش دوربین"),
         OUTLINE("از لبهٔ برگه"),
@@ -280,33 +239,11 @@ object PageLocator {
                 AppLog.add("شبکهٔ جدول: پیدا نشد")
             }
             if (lattice != null) {
-                // The lattice is the table's *printed border*, not the sheet.
-                // Returning it unchanged makes the table the whole page, so the
-                // sheet's margins, the header band above the table's top rule
-                // and the outermost columns fall outside the crop.  Measured on
-                // the user's own export of that path: **37 rows instead of 38,
-                // 11 columns instead of 13, every date empty** — one header band
-                // lost above and two columns clipped at the sides.
-                //
-                // The margin below is the sheet's printed margin, measured from
-                // this form: the table's border sits about 5 % of the paper's
-                // width and height inside the paper edge.  It is applied only
-                // when the frame allows it; when the lattice already touches the
-                // frame, the expansion is clamped and the log says so, because a
-                // clamped crop is exactly the case that loses a band.
-                val expanded = expandQuad(lattice.quad, LATTICE_MARGIN, gray.w, gray.h)
-                val clamped = expanded.clamped
-                AppLog.add(
-                    "برگه: شبکهٔ جدول با حاشیهٔ ${(LATTICE_MARGIN * 100).toInt()}٪ گسترده شد" +
-                        (if (clamped) " (به لبهٔ کادر محدود شد)" else "") +
-                        " — بدون این حاشیه، باند سرستون و ستون‌های کناری از برش بیرون می‌افتند"
-                )
                 return Page(
-                    expanded.quad, Source.LATTICE,
+                    lattice.quad, Source.LATTICE,
                     "برگه: شبکهٔ جدول (${lattice.rules} پیکسل خط، " +
                         "روشنایی کادر ${lattice.borderMedian.roundToInt()}) — " +
-                        "کاغذ پیدا نشد، جدول لنگر شد" +
-                        (if (clamped) " و به لبهٔ کادر چسبیده" else "")
+                        "کاغذ پیدا نشد، جدول لنگر شد"
                 )
             }
         }
