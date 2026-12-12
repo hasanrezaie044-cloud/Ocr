@@ -1,7 +1,7 @@
 # Agent run report
 
-- When: `2026-12-12 09:40:54Z`
-- Ref: `arena/759ac913-ocr` @ `edaa53d`
+- When: `2026-12-12 09:44:12Z`
+- Ref: `arena/759ac913-ocr` @ `ba6ad7a`
 - Python 3.11.2, CI: `false`
 - Totals: 0 error, 9 warn, 25 info across 6 agents (0 fallback, 0 unavailable)
 
