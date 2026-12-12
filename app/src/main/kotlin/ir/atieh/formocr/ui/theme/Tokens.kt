@@ -8,7 +8,7 @@ import androidx.compose.ui.unit.dp
  * Design tokens for the v3 look (see `design/android-spec.md`).
  *
  * The screens are laid out for a 360dp-wide phone, so every number here is the
- * value that appears in `design/ui-preview/*.png`.  Keeping them in one object
+ * value that appears in the PNG previews under `design/ui-preview`.  Keeping them in one object
  * means a screen never invents its own padding or corner radius.
  */
 object FormOcrSpacing {
