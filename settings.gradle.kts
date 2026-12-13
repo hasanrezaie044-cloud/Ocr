@@ -15,14 +15,11 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
     repositories {
         // Try JitPack first for the dependencies published there.
-        // Restrict JitPack to Tesseract, the document scanner and its
-        // Tiny-OpenCV / permission dependencies.
+        // Only the existing Tesseract OCR dependency uses JitPack.
         maven {
             url = uri("https://jitpack.io")
             content {
                 includeGroup("cz.adaptech.tesseract4android")
-                includeGroup("com.github.zynkware")
-                includeGroup("com.github.fondesa")
             }
         }
         google()
@@ -31,3 +28,6 @@ dependencyResolutionManagement {
 }
 rootProject.name = "AtiehFormOcr"
 include(":app")
+
+include(":DocumentScanner")
+project(":DocumentScanner").projectDir = file("document-scanner-sdk/DocumentScanner")

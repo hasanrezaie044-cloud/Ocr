@@ -27,3 +27,6 @@ __pycache__/
 # at test time.  Multi-megabyte derivatives of files already tracked in samples/
 # do not belong in history.
 app/src/test/resources/bench/
+
+# Vendored scanner build outputs (source is tracked).
+document-scanner-sdk/DocumentScanner/build/

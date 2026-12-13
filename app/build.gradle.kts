@@ -13,8 +13,8 @@ android {
         applicationId = "ir.atieh.formocr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 40
-        versionName = "1.17.1"
+        versionCode = 41
+        versionName = "1.17.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -191,7 +191,7 @@ dependencies {
     ksp("androidx.room:room-compiler:2.6.1")
 
     // Offline scanner UI, capture and correction are owned by the SDK.
-    implementation("com.github.zynkware:Document-Scanning-Android-SDK:1.1.1")
+    implementation(project(":DocumentScanner"))
     implementation("androidx.appcompat:appcompat:1.7.0")
 
     // Document file access + export

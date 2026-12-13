@@ -21,7 +21,8 @@ gate ask again should the dependency be re-added.
 
 ## Accepted
 
-- `com.github.zynkware:Document-Scanning-Android-SDK` 1.1.1 - product-owner requested replacement for the Google scanner. MIT-licensed embedded capture/crop UI with on-device Tiny-OpenCV; no Play Services module. JitPack is scoped to its group and the transitive permission wrapper group. Android 16 device compatibility and native 16 KB page-size support remain unverified; acceptance of the dependency is not a claim of runtime validation.
+- `org.opencv:opencv` 4.10.0 - official Maven Central OpenCV runtime for the vendored MIT zynkware scanner, replacing JitPack-only Tiny-OpenCV. Camera-only geometry; OCR engines/models are unchanged. Device compatibility remains subject to testing.
+- `plugin:com.android.library` 8.7.3 - builds the vendored scanner with the host app's existing AGP version.
 - `cz.adaptech.tesseract4android:tesseract4android` 4.8.0 - the Tesseract wrapper behind the shipped `fas.traineddata`. It covers what the CRNN digit model cannot, and both run on the device: the end-to-end accuracy harness measures it with the network down, and `ocr-specialist` fails the build if a cloud endpoint ever appears next to it.
 - `com.microsoft.onnxruntime:onnxruntime-android` 1.19.2 - on-device inference for `digits_crnn.onnx` and the Paddle recogniser. Listed in `TOOLCHAIN` as well, so a major bump needs a new decision rather than a version bump in a diff.
 - `com.android.tools:desugar_jdk_libs` 2.1.2 - `java.time` on the project's minimum SDK. Compile-time only; it adds no code that can reach the network.

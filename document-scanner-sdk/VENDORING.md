@@ -1,0 +1,22 @@
+# Vendored zynkware document scanner
+
+Source: https://github.com/zynkware/Document-Scanning-Android-SDK
+Upstream commit: f6e20370deb5ad30aa5742cf8e9f4838926067d3
+License: MIT; original notices are retained in source and upstream README.md.
+
+Only the DocumentScanner library and upstream README are vendored. Demo APK,
+GIFs, Gradle wrapper, publishing configuration and nested Git history are excluded.
+This is tracked source, not a Git submodule; CI needs no recursive checkout.
+
+Integration changes:
+- AGP 8.7.3 / Kotlin 2.0.21 build configuration and namespace, Java 17.
+- Replace obsolete Kotlin synthetic properties with uncached view lookups.
+- Replace JitPack-only Tiny-OpenCV with official org.opencv:opencv:4.10.0.
+- Replace JitPack-only kpermissions with AndroidX Activity Result permissions.
+- CameraX 1.4.0 and arm64 only, matching the host app.
+- Capture, corner detection, crop and perspective algorithms remain upstream.
+
+The scanner module has no JitPack dependencies. The host app still uses JitPack
+for its existing Tesseract dependency; that OCR engine is outside this migration.
+Android 16/device behavior must be tested on hardware; compilation is not proof
+of detection quality or device compatibility.
