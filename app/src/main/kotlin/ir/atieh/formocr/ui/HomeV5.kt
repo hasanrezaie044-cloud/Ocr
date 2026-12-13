@@ -100,9 +100,9 @@ fun HomeV5(
     onCamera: () -> Unit,
     onGallery: () -> Unit,
     onPdf: () -> Unit,
-    /** Opens the Google ML Kit Document Scanner (capture only). */
+    /** Opens the Offline document SDK Document Scanner (capture only). */
     onScanner: () -> Unit = {},
-    /** False when Google Play Services — and so the scanner — is not on this phone. */
+    /** Whether the embedded scanner can be launched. */
     scannerAvailable: Boolean = true,
     onScans: () -> Unit,
     onTraining: () -> Unit,
@@ -317,9 +317,9 @@ private fun HeroCard(
             Spacer(Modifier.height(6.dp))
             Text(
                 if (scannerAvailable) {
-                    "تشخیص لبه، برش و بهبود تصویر با اسکنر گوگل — خواندن متن روی همین گوشی"
+                    "تشخیص لبه، برش و بهبود تصویر با اسکنر سند — خواندن متن روی همین گوشی"
                 } else {
-                    "اسکن فرم به سرویس‌های Google Play نیاز دارد"
+                    "اسکن فرم روی همین گوشی انجام می‌شود"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = Color(0xFFB6DCCF)
@@ -346,8 +346,8 @@ private fun HeroCard(
             if (!scannerAvailable) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "اسکنر گوگل روی این گوشی در دسترس نیست (سرویس‌های Google Play). " +
-                        "سرویس‌های Google Play را نصب یا به‌روز کنید.",
+                    "اسکنر سند روی این گوشی در دسترس نیست (اسکنر آفلاین). " +
+                        "دوباره تلاش کنید.",
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFFB6DCCF)
                 )

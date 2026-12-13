@@ -16,7 +16,7 @@ class ScannerBitmapTest {
         bitmap.eraseColor(android.graphics.Color.WHITE)
         try {
             val result = ScanPipeline.run(bitmap)
-            assertEquals(PageLocator.Source.GOOGLE_SCANNER, result.quadSource)
+            assertEquals(PageLocator.Source.DOCUMENT_SCANNER, result.quadSource)
             assertNull(result.quad)
             assertFalse(result.clipped)
             assertEquals(600, result.rectified.w)

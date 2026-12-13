@@ -39,7 +39,7 @@ object PageLocator {
 
     /** Where the returned quad came from.  Ordered by how much it is trusted. */
     enum class Source(val labelFa: String) {
-        GOOGLE_SCANNER("اسکنر گوگل"),
+        DOCUMENT_SCANNER("اسکنر سند"),
         HINT("از پیش‌نمایش دوربین"),
         OUTLINE("از لبهٔ برگه"),
         EXTENT("از ناحیهٔ روشن برگه"),

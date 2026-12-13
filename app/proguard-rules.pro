@@ -28,3 +28,6 @@
 # dropped, which is what makes the mapping recoverable only through mapping.txt.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# The offline document SDK's OpenCV JNI resolves Java classes by their names.
+-keep class org.opencv.** { *; }

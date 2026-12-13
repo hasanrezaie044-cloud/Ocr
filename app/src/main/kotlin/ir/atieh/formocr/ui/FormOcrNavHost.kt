@@ -101,53 +101,16 @@ fun FormOcrNavHost(
         }
     }
 
-    /**
-     * Google ML Kit Document Scanner — the capture stage for «اسکن تازه».
-     *
-     * The scanner hands back enhanced, already-rectified JPEG pages (plus a PDF
-     * copy of the same document).  The pages are handed to AppState as URIs — see
-     * `processScannerUris` — which decodes one page at a time, recognises it and
-     * releases it before the next, so the peak is one page of pixels.
-     *
-     * Nothing leaves the phone: the scanner runs inside Google Play Services on
-     * the device, the result is a local file, and the app itself has no network
-     * permission (the library's merged INTERNET node is removed in the manifest).
-     */
-    val scanner = rememberMlKitScanner(
+    // The offline SDK returns a corrected local image; OCR remains in this app.
+    val scanner = rememberDocumentScanner(
         onMessage = { message -> vm.reportError(message) },
-        onFailure = { failure -> vm.reportError(failure.messageFa()) },
         onCancelled = {
             // Backing out is a decision: nothing to report, nothing to fall back
             // to, and the scanner must be usable again immediately.
             vm.reportError("اسکن لغو شد؛ هر وقت خواستید دوباره بزنید.")
         },
-        onPages = { pages, pdf ->
+        onPages = { pages ->
             scope.launch {
-                if (pdf != null) {
-                    // The scanner's own PDF of the very same pages is kept next to
-                    // the images: it is what the user gets if a page fails to read.
-                    val kept = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val dir = java.io.File(context.filesDir, "scanner").apply { mkdirs() }
-                            val out = java.io.File(dir, "scan_${System.currentTimeMillis()}.pdf")
-                            context.contentResolver.openInputStream(pdf)?.use { input ->
-                                out.outputStream().use { input.copyTo(it, 64 * 1024) }
-                            } ?: error("cannot open scanner PDF")
-                            out
-                        }.getOrElse { t ->
-                            ir.atieh.formocr.pipeline.AppLog.add("اسکنر ML Kit: PDF ذخیره نشد", t)
-                            null
-                        }
-                    }
-                    if (kept != null) {
-                        ir.atieh.formocr.pipeline.AppLog.add(
-                            "اسکنر ML Kit: PDF در ${kept.absolutePath} نگه داشته شد (${kept.length()} بایت)"
-                        )
-                    }
-                }
-                // The pages are handed over as URIs: AppState decodes one page,
-                // recognises it, and drops it before reading the next, so a
-                // ten-page scan never holds ten pages of pixels at once.
                 vm.processScannerUris(pages, "اسکن") { ids ->
                     val first = ids.firstOrNull()
                     if (first == null) {
@@ -200,7 +163,7 @@ fun FormOcrNavHost(
                 onCamera = { nav.navigate(Routes.CAMERA) },
                 // The Play Services check touches the package manager, so it is
                 // done once per visit to the home screen, not per recomposition.
-                onScanner = { scanner.scan(10) },
+                onScanner = { scanner.scan() },
                 scannerAvailable = remember { scanner.isAvailable() },
                 onGallery = { importer.pickImage() },
                 onPdf = { importer.pickDocument() },
@@ -242,10 +205,10 @@ fun FormOcrNavHost(
             )
         }
         composable(Routes.CAMERA) {
-            // Legacy navigation entry: capture is exclusively Google's scanner.
+            // Legacy navigation entry: capture is exclusively the offline scanner SDK.
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 nav.popBackStack()
-                scanner.scan(10)
+                scanner.scan()
             }
         }
         composable(Routes.SCAN_REVIEW) {

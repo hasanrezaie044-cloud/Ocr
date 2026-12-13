@@ -7,7 +7,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 
-/** Decode Google's upright, perspective-corrected JPEG as software pixels. */
+/** Decode the SDK’s upright, perspective-corrected JPEG as software pixels. */
 fun loadScannerBitmap(context: Context, uri: Uri): Bitmap {
     if (Build.VERSION.SDK_INT >= 28) {
         return ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
@@ -33,7 +33,7 @@ fun loadScannerBitmap(context: Context, uri: Uri): Bitmap {
 }
 
 /**
- * Entry for ML Kit output only. Google already located and rectified the page:
+ * Entry for document SDK output only. The SDK already located and rectified the page:
  * never run PageLocator, custom corner refinement or perspective warping again.
  * The Gray entry and the existing OCR/table algorithms remain unchanged.
  * Caller owns the bitmap and may recycle it after this synchronous call.
@@ -52,11 +52,11 @@ fun ScanPipeline.run(bitmap: Bitmap): ScanPipeline.Result {
     }
     val choice = OcrPrep.choose(gray)
     return ScanPipeline.Result(
-        source = gray, quad = null, quadSource = PageLocator.Source.GOOGLE_SCANNER,
+        source = gray, quad = null, quadSource = PageLocator.Source.DOCUMENT_SCANNER,
         clipped = false, rectified = gray, corrected = gray,
         ocr = choice.image, ocrLabel = choice.labelFa,
         quality = ScanQuality.analyze(gray), displayRotation = 0,
-        notes = listOf("برش و اصلاح پرسپکتیو توسط اسکنر گوگل"),
+        notes = listOf("برش و اصلاح پرسپکتیو توسط اسکنر سند"),
         elapsedMs = System.currentTimeMillis() - started
     )
 }

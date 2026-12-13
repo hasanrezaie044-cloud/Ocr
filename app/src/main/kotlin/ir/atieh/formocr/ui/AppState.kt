@@ -550,7 +550,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 id = recognizeAndStore(gray, sourceLabel, alreadyRectified)
             } finally {
                 // The gate is released *before* the callback runs, so a caller
-                // that chains another page from inside `onDone` (the ML Kit
+                // that chains another page from inside `onDone` (the document SDK
                 // multi-page import does exactly that) is not refused as a
                 // "duplicate request".
                 scanBusy.set(false)
@@ -674,7 +674,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * A multi-page result from the ML Kit Document Scanner.
+     * A multi-page result from the document SDK Document Scanner.
      *
      * The scanner has already found every sheet, cut it out, straightened the
      * perspective and applied its own enhancement, so the pages go in with
@@ -700,7 +700,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         fun finish() {
             ir.atieh.formocr.pipeline.AppLog.add(
-                "اسکنر ML Kit: " + (if (failures == 0) {
+                "اسکنر document SDK: " + (if (failures == 0) {
                     "هر ${uris.size} صفحه ذخیره شد"
                 } else {
                     "${ids.size} از ${uris.size} صفحه ذخیره شد؛ $failures صفحه خوانده نشد"
@@ -732,7 +732,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     failures += 1
                     loaded.onFailure { t ->
                         ir.atieh.formocr.pipeline.AppLog.add(
-                            "اسکنر ML Kit: صفحهٔ ${i + 1} خوانده نشد", t
+                            "اسکنر document SDK: صفحهٔ ${i + 1} خوانده نشد", t
                         )
                     }
                     step(i + 1)
