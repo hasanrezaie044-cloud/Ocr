@@ -40,6 +40,10 @@ object AppLog {
      */
     private const val CAPACITY = 1200
 
+    /** How much of the previous run's tail is restored into the ring. */
+    private const val SEED_BYTES = 24 * 1024
+    private const val SEED_LINES = 300
+
     private val entries = ArrayDeque<String>(CAPACITY)
     private val stamp = SimpleDateFormat("HH:mm:ss", Locale.US)
 
@@ -50,6 +54,30 @@ object AppLog {
     fun init(dir: java.io.File) {
         synchronized(lock) {
             val f = java.io.File(dir, "diagnostics.log")
+            // Seed the in-memory ring from the previous run *before* this run
+            // appends anything.
+            //
+            // The report that started this work ended with a frozen camera
+            // screen and no events at all, because the ring lived in the
+            // process the user had to kill.  The disk mirror had survived --
+            // it just was never read back.  Now the first thing a report shows
+            // is how the previous run died, and a later marker separates the
+            // two.
+            if (entries.isEmpty() && f.exists() && f.length() > 0L) {
+                runCatching {
+                    val bytes = f.readBytes()
+                    val from = maxOf(0, bytes.size - SEED_BYTES)
+                    // takeLast on a *Sequence* is an error-level deprecation in
+                    // this Kotlin version; the list overload is the supported one.
+                    val lines = String(bytes, from, bytes.size - from, Charsets.UTF_8)
+                        .lineSequence()
+                        .filter { it.isNotBlank() }
+                        .toList()
+                    lines.subList(maxOf(0, lines.size - SEED_LINES), lines.size)
+                        .forEach { entries.addLast(it.trimEnd()) }
+                    entries.addLast("---- اجرای قبلی ناگهانی تمام شد (بسته‌شدن اجباری یا کرش) ----")
+                }
+            }
             // Keep the previous session's tail when it is small, but never
             // let the file grow without bound across sessions.
             val maxKeep = 192 * 1024L
@@ -109,6 +137,24 @@ object AppLog {
     fun since(start: Long): String = "${android.os.SystemClock.elapsedRealtime() - start}ms"
 
     fun snapshot(): List<String> = synchronized(lock) { entries.toList() }
+
+    /**
+     * Clears the in-memory ring **and** the on-disk mirror.
+     *
+     * Clearing only memory was a real bug: the ring is seeded from
+     * `diagnostics.log` on the next launch, so everything the user had just
+     * deleted came back after a restart — the "reports clear themselves back"
+     * report.  One marker line is written afterwards so the new log starts with
+     * a visible boundary instead of looking truncated.
+     */
+    fun clearAll() {
+        synchronized(lock) {
+            entries.clear()
+            val f = sink
+            if (f != null) runCatching { f.writeBytes(ByteArray(0)) }
+        }
+        add("گزارش رویدادها پاک شد")
+    }
 
     fun clear() = synchronized(lock) { entries.clear() }
 

@@ -11,10 +11,15 @@ import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.DocumentDetector
 import ir.atieh.formocr.pipeline.ImageLoader
 import ir.atieh.formocr.pipeline.Enhancer
+import ir.atieh.formocr.data.TableGeometryStore
 import ir.atieh.formocr.pipeline.OcrEngine
+import ir.atieh.formocr.pipeline.ImageOps
 import ir.atieh.formocr.pipeline.Perspective
 import ir.atieh.formocr.pipeline.ScanMode
+import ir.atieh.formocr.pipeline.ScanPipeline
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +60,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val error: String? = null
     )
 
+    private val _lastScanTrace = MutableStateFlow<List<Pair<String, String>>>(emptyList())
+
+    /** Real stages/numbers of the most recent scan, for the settings screen. */
+    val lastScanTrace: StateFlow<List<Pair<String, String>>> = _lastScanTrace.asStateFlow()
+
     private val _progress = MutableStateFlow<Progress?>(null)
     val progress: StateFlow<Progress?> = _progress.asStateFlow()
 
@@ -81,6 +91,309 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val _scanMode = MutableStateFlow(ScanMode.SMART)
     val scanMode: StateFlow<ScanMode> = _scanMode.asStateFlow()
+
+    // =====================================================================
+    //  Scanner session (v1.5.0)
+    // =====================================================================
+    //
+    //  The capture no longer goes straight to OCR.  It goes through
+    //  [ScanPipeline] — measure, locate, snap corners, rectify at full
+    //  resolution, choose the OCR input by measurement — and the user then
+    //  sees *that result* before anything is recognised.  This is the whole
+    //  point: on the device report, the camera photo that failed was a photo
+    //  in which no page outline was found, and the app silently read the desk
+    //  around the form.  A review step that shows the corrected page makes
+    //  that failure visible instead of exporting it.
+
+    /** One page of the current multi-page scan. */
+    data class SessionPage(
+        val index: Int,
+        val file: java.io.File,
+        val recordId: Long?,
+        val label: String,
+        val note: String
+    )
+
+    private val _pendingScan = MutableStateFlow<ScanPipeline.Result?>(null)
+    val pendingScan: StateFlow<ScanPipeline.Result?> = _pendingScan.asStateFlow()
+
+    /** Presentation mode for the pending page (never the OCR input). */
+    private val _pendingMode = MutableStateFlow(ScanMode.SMART)
+    val pendingMode: StateFlow<ScanMode> = _pendingMode.asStateFlow()
+
+    /** The pending page rendered in [pendingMode], rotated for display. */
+    private val _pendingDisplay = MutableStateFlow<Gray?>(null)
+    val pendingDisplay: StateFlow<Gray?> = _pendingDisplay.asStateFlow()
+
+    /** 0/90/180/270 applied on top of the pipeline's own upright decision. */
+    private val _pendingRotation = MutableStateFlow(0)
+    val pendingRotation: StateFlow<Int> = _pendingRotation.asStateFlow()
+
+    /** Non-null while the pipeline runs; the Persian stage text. */
+    private val _scanning = MutableStateFlow<String?>(null)
+    val scanning: StateFlow<String?> = _scanning.asStateFlow()
+
+    private val _sessionPages = MutableStateFlow<List<SessionPage>>(emptyList())
+    val sessionPages: StateFlow<List<SessionPage>> = _sessionPages.asStateFlow()
+
+    /** Where the pending page came from; also the record label. */
+    private var pendingLabel: String = ""
+    private var pendingAllowExtent: Boolean = true
+
+    /**
+     * Run the scan pipeline on a capture and show the result for review.
+     *
+     * @param hint the quad the live preview was tracking, in [gray] coordinates
+     */
+    /**
+     * Guard that admits one scan at a time.
+     *
+     * Two presses, or a press and a gallery pick, used to start two pipelines
+     * that each held a full-size page (the source, the rectified, the corrected
+     * and the OCR copy -- 30 MB or more) at the same time.  On the phone that is
+     * what turns a slow scan into a dead one: the heap fills, the collector runs
+     * between every row, and the app looks frozen until it is killed.  A second
+     * request is now refused with a log line rather than queued.
+     */
+    private val scanBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** How long a page may spend in the pipeline before the gate is released. */
+    private val SCAN_TIMEOUT_MS = 60_000L
+
+    /** The running scan, so «لغو» can actually cancel it rather than ignore it. */
+    private var scanJob: Job? = null
+
+    /**
+     * The enhancement the user picked in processing settings.
+     *
+     * Unknown or missing values fall back to SMART, which is what every build
+     * before this setting did, so an upgraded install behaves exactly as before
+     * until the user changes it.
+     */
+    /** Modes that make sense as a stored page; AUTO belongs to the live preview. */
+    private val presentModes = listOf(
+        ScanMode.ORIGINAL, ScanMode.SMART, ScanMode.HIGH_CONTRAST,
+        ScanMode.DOCUMENT, ScanMode.BLACK_WHITE
+    )
+
+    /** Options offered by the processing settings sheet, with their Persian names. */
+    val presentModeOptions: List<ScanMode> get() = presentModes
+
+    fun scanPresentMode(): ScanMode {
+        val raw = appCtx.prefs.getString(FormOcrApp.PREF_ENHANCE_MODE, ScanMode.SMART.name)
+        return runCatching { ScanMode.valueOf(raw ?: ScanMode.SMART.name) }.getOrDefault(ScanMode.SMART)
+            .takeIf { it in presentModes } ?: ScanMode.SMART
+    }
+
+    fun setPresentMode(mode: ScanMode) {
+        appCtx.prefs.edit().putString(FormOcrApp.PREF_ENHANCE_MODE, mode.name).apply()
+        ir.atieh.formocr.pipeline.AppLog.add("تنظیمات: حالت نمایش/PDF = ${mode.labelFa}")
+    }
+
+    fun beginScan(gray: Gray, label: String, hint: DocumentDetector.Quad? = null, allowExtent: Boolean = true): Boolean {
+        if (!scanBusy.compareAndSet(false, true)) {
+            // Refusing silently is what made this look like a dead button: the
+            // caller used to navigate to the review screen anyway and the user
+            // saw an empty page with no explanation.  The caller is told so it
+            // can say why, and stay where it is.
+            ir.atieh.formocr.pipeline.AppLog.add("اسکن: یک اسکن در جریان است؛ درخواست تکراری نادیده گرفته شد")
+            reportError("پردازش صفحهٔ قبلی هنوز تمام نشده است؛ چند لحظه صبر کنید و دوباره تلاش کنید.")
+            return false
+        }
+        pendingLabel = label
+        pendingAllowExtent = allowExtent
+        scanJob = viewModelScope.launch {
+            try {
+            _scanning.value = "در حال پیدا کردن برگه و اصلاح پرسپکتیو…"
+            // A page that never finishes used to hold `scanBusy` for the life of
+            // the process: every later capture was refused, and the only cure
+            // was to clear the app cache.  The timeout is the cure now.
+            var timedOut = false
+            val result = withTimeoutOrNull(SCAN_TIMEOUT_MS) {
+                withContext(Dispatchers.Default) {
+                    runCatching {
+                        ScanPipeline.run(
+                            gray,
+                            hint = hint,
+                            allowExtent = allowExtent,
+                            presentMode = scanPresentMode()
+                        )
+                    }
+                        .getOrElse { t ->
+                            ir.atieh.formocr.pipeline.CrashLog.record("خط لولهٔ اسکن شکست خورد", t)
+                            null
+                        }
+                }
+            } ?: run { timedOut = true; null }
+            _scanning.value = null
+            if (result == null) {
+                if (timedOut) {
+                    ir.atieh.formocr.pipeline.AppLog.add(
+                        "اسکن: پردازش پس از ${SCAN_TIMEOUT_MS / 1000} ثانیه رها شد؛ قفل اسکن آزاد است"
+                    )
+                    reportError(
+                        "پردازش این صفحه بیش از ${SCAN_TIMEOUT_MS / 1000} ثانیه طول کشید و رها شد. " +
+                            "دوباره تلاش کنید؛ اگر تکرار شد، تصویر را با نور بهتر بگیرید."
+                    )
+                } else {
+                    reportError("آماده‌سازی اسکن ناموفق بود؛ از گالری یا دوربین دوباره تلاش کنید.")
+                }
+                return@launch
+            }
+            _pendingRotation.value = result.displayRotation
+            _pendingScan.value = result
+            // The trace is what the settings screen shows as evidence: the
+            // stages this exact page went through, with their real numbers.
+            _lastScanTrace.value = buildList {
+                add("برگه" to "پیدا شد (${result.quadSource.labelFa})")
+                add("برش و پرسپکتیو" to "${result.rectified.w}×${result.rectified.h}")
+                add("چرخش نمایش" to if (result.displayRotation == 0) "۰ درجه" else "${result.displayRotation} درجه")
+                add("ورودی OCR" to result.ocrLabel)
+                add("کادر بریده" to if (result.clipped) "بله — لبه بیرون کادر بود" else "خیر")
+                add("زمان" to "${result.elapsedMs} میلی‌ثانیه")
+            }
+            _pendingMode.value = ScanMode.SMART
+            renderPending()
+            } finally {
+                scanBusy.set(false)
+            }
+        }
+        return true
+    }
+
+    /**
+     * Releases the scan gate.
+     *
+     * Two different dead ends end here: a pipeline that outlived its welcome,
+     * and a review screen the user wants out of.  Whatever was running is
+     * cancelled, the gate is opened and the spinner is cleared, so the next
+     * capture is accepted instead of being refused with «هنوز تمام نشده».
+     */
+    fun abortScan() {
+        val was = scanBusy.getAndSet(false)
+        scanJob?.cancel()
+        scanJob = null
+        _scanning.value = null
+        ir.atieh.formocr.pipeline.AppLog.add(
+            if (was) "اسکن: لغو شد؛ قفل اسکن آزاد شد" else "اسکن: لغو — چیزی در جریان نبود"
+        )
+    }
+
+    /** Re-run the pipeline using corners the user pulled by hand. */
+    fun rescanWithQuad(quad: DocumentDetector.Quad?) {
+        val source = _pendingScan.value?.source ?: return
+        beginScan(source, pendingLabel, hint = quad, allowExtent = pendingAllowExtent)
+    }
+
+    fun setPendingMode(mode: ScanMode) {
+        if (_pendingMode.value == mode) return
+        _pendingMode.value = mode
+        viewModelScope.launch { renderPending() }
+    }
+
+    /** Rotate the pending page a quarter turn clockwise. */
+    fun rotatePending() {
+        _pendingRotation.value = (_pendingRotation.value + 90) % 360
+        viewModelScope.launch { renderPending() }
+    }
+
+    fun clearPendingScan() {
+        _pendingScan.value = null
+        _pendingDisplay.value = null
+        _pendingRotation.value = 0
+        _sessionPages.value = emptyList()
+    }
+
+    /**
+     * Render the pending page in [pendingMode] with the current rotation, off
+     * the main thread.  Cache-free by design: a page is shown once and then
+     * confirmed, so caching would only hold two 4 MB images per mode.
+     */
+    private suspend fun renderPending() {
+        val scan = _pendingScan.value ?: return
+        val mode = _pendingMode.value
+        val rotation = _pendingRotation.value
+        val rendered = withContext(Dispatchers.Default) {
+            val base = if (mode == ScanMode.ORIGINAL) scan.rectified else {
+                runCatching { ir.atieh.formocr.pipeline.Enhancer.present(scan.rectified, mode) }
+                    .getOrElse { scan.rectified }
+            }
+            if (rotation == 0) base else ImageOps.rotateRightAngle(base, rotation)
+        }
+        _pendingDisplay.value = rendered
+    }
+
+    /**
+     * Accept the pending page: OCR it, store the scan image, and add it to the
+     * session so that several pages can become one PDF.
+     */
+    fun confirmScan(onDone: (Long?) -> Unit) {
+        val scan = _pendingScan.value ?: run { onDone(null); return }
+        val label = pendingLabel
+        val rotation = _pendingRotation.value
+        val corrected = _pendingDisplay.value ?: scan.corrected
+        viewModelScope.launch {
+            _progress.value = Progress(stage = "آماده‌سازی صفحه")
+            val ocrPage = withContext(Dispatchers.Default) {
+                if (rotation == 0) scan.ocr else ImageOps.rotateRightAngle(scan.ocr, rotation)
+            }
+            // The page image kept for the session PDF: the corrected version,
+            // which is what the user approved on screen.
+            val file = withContext(Dispatchers.IO) {
+                runCatching { ImageLoader.saveJpeg(appCtx, corrected, "scan_${System.currentTimeMillis()}.jpg") }
+                    .getOrNull()
+            }
+            process(ocrPage, label, alreadyRectified = true) { id ->
+                // A failed reading keeps the page on screen: the corners can
+                // still be adjusted and the page retried, which is exactly what
+                // the old flow got wrong by dropping the user on the home
+                // screen with a banner.
+                if (id != null) {
+                    if (file != null) {
+                        _sessionPages.value = _sessionPages.value + SessionPage(
+                            index = _sessionPages.value.size + 1,
+                            file = file,
+                            recordId = id,
+                            label = label,
+                            note = scan.summary()
+                        )
+                    }
+                    _pendingScan.value = null
+                    _pendingDisplay.value = null
+                    _pendingRotation.value = 0
+                } else if (file != null) {
+                    // The page image was written before OCR ran; drop it so a
+                    // failed attempt does not leave orphans in filesDir.
+                    runCatching { file.delete() }
+                }
+                onDone(id)
+            }
+        }
+    }
+
+    /** Write the session's pages as one multipage PDF into a user-picked Uri. */
+    suspend fun exportSessionPdf(uri: android.net.Uri) = withContext(Dispatchers.IO) {
+        val files = _sessionPages.value.map { it.file }
+        if (files.isEmpty()) throw IllegalStateException("صفحه‌ای برای خروجی نیست")
+        appCtx.contentResolver.openOutputStream(uri)?.use { out ->
+            ir.atieh.formocr.pipeline.ScanPdf.writeFiles(files, out)
+        } ?: error("cannot open output stream")
+    }
+
+    /** Share the session PDF through the system sheet. */
+    suspend fun shareSessionPdf() = withContext(Dispatchers.IO) {
+        val files = _sessionPages.value.map { it.file }
+        if (files.isEmpty()) throw IllegalStateException("صفحه‌ای برای خروجی نیست")
+        ir.atieh.formocr.pipeline.ScanPdf.share(appCtx, files, "اسکن ${_sessionPages.value.size} صفحه")
+    }
+
+    fun clearSessionPages() {
+        _sessionPages.value = emptyList()
+    }
+
+    fun removeSessionPage(index: Int) {
+        _sessionPages.value = _sessionPages.value.filterNot { it.index == index }
+    }
 
     /**
      * A captured photo waiting for the crop screen.
@@ -148,6 +461,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Presentation image for [scanMode]; computed off the main thread. */
+    /**
+     * How much the stored page was shrunk when it was decoded for the viewer.
+     *
+     * The cell rectangles in the database are in the stored page's own pixel
+     * space.  Reopening a record decodes the JPEG to a working width
+     * (CaptureBudget), so the two spaces differ by this factor and every overlay
+     * drawn without it lands on the wrong rows — the reported "eye on row 1
+     * highlights row 3".  It is measured from the decoded size against the file's
+     * real size, never guessed and never a fixed offset.
+     */
+    private val _openImageScale = MutableStateFlow(1f)
+    val openImageScale: StateFlow<Float> = _openImageScale.asStateFlow()
+
     private val _displayImage = MutableStateFlow<Gray?>(null)
     val displayImage: StateFlow<Gray?> = _displayImage.asStateFlow()
 
@@ -205,85 +531,206 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // the callback as a trailing lambda, which only binds to a function-typed
     // LAST parameter (a Boolean there swallows the lambda and fails compile).
     fun process(gray: Gray, sourceLabel: String, alreadyRectified: Boolean = false, onDone: (Long?) -> Unit) {
+        // Same single-flight rule as beginScan: two OCR jobs at once means two
+        // deskewed pages, two sets of grid masks and two engine passes alive in
+        // the same heap.  Refusing the second is what keeps a pressed-twice
+        // button from looking like a frozen app.
+        if (!scanBusy.compareAndSet(false, true)) {
+            ir.atieh.formocr.pipeline.AppLog.add("پردازش: یک پردازش در جریان است؛ درخواست تکراری نادیده گرفته شد")
+            // The caller always gets an answer: a chained multi-page import that
+            // silently stopped waiting would look like a frozen screen.
+            onDone(null)
+            return
+        }
         viewModelScope.launch {
-            _progress.value = Progress(stage = "آماده‌سازی موتور OCR")
-            ir.atieh.formocr.pipeline.AppLog.add("شروع پردازش ($sourceLabel), فریم=${gray.w}x${gray.h}")
+            var id: Long? = null
             try {
-                val outcome = withContext(Dispatchers.Default) {
-                    appCtx.engine().process(gray, alreadyRectified = alreadyRectified)
-                }
-                if (outcome == null) {
-                    // Before telling the user what to do about their photo,
-                    // check that the *engines* work at all.  "Grid not found" and
-                    // "Tesseract never loaded" look identical from the outside
-                    // (empty document) but only one of them is the user's fault,
-                    // and asking someone to re-shoot a perfectly good form
-                    // because a library is missing is the worst possible answer.
-                    val engineOk = withContext(Dispatchers.Default) {
-                        runCatching {
-                            ir.atieh.formocr.pipeline.SelfTest.run(appCtx.engine())
-                        }.getOrElse { t ->
-                            ir.atieh.formocr.pipeline.AppLog.add("آزمون خودکار موتور ناموفق", t)
-                            ir.atieh.formocr.pipeline.CrashLog.record("آزمون خودکار موتور ناموفق", t)
-                            emptyList()
-                        }
-                    }
-                    val broken = engineOk.filter { !it.ok }
-                    val engineBlock = if (broken.isEmpty()) "" else
-                        "\n\n⚠ موتور OCR روی این گوشی کار نمی‌کند:\n" +
-                            broken.joinToString("\n") { "• ${it.name}: ${it.detail}" }
-                    engineOk.forEach {
+                id = recognizeAndStore(gray, sourceLabel, alreadyRectified)
+            } finally {
+                // The gate is released *before* the callback runs, so a caller
+                // that chains another page from inside `onDone` (the ML Kit
+                // multi-page import does exactly that) is not refused as a
+                // "duplicate request".
+                scanBusy.set(false)
+            }
+            onDone(id)
+        }
+    }
+
+    /**
+     * The body of [process], without the gate or the callback.
+     *
+     * Split out so that a multi-page scanner result can be recognised page by
+     * page under one gate instead of racing the single-flight check.
+     */
+    private suspend fun recognizeAndStore(
+        gray: Gray,
+        sourceLabel: String,
+        alreadyRectified: Boolean
+    ): Long? {
+        _progress.value = Progress(stage = "آماده‌سازی موتور OCR")
+        ir.atieh.formocr.pipeline.AppLog.add("شروع پردازش ($sourceLabel), فریم=${gray.w}x${gray.h}")
+        try {
+            // A geometry the user confirmed in the Table Structure screen
+            // for this document is looked up by page fingerprint and handed
+            // to the engine verbatim.  Without this the two workflows each
+            // detected their own lattice -- the reported 40x13 preview against
+            // a 38x11 OCR -- and a value from row 1 was highlighted on row 2.
+            val confirmed = withContext(Dispatchers.IO) {
+                runCatching {
+                    val sig = ir.atieh.formocr.pipeline.TableGeometry.signature(gray)
+                    TableGeometryStore.findConfirmed(appCtx.filesDir, sig)?.let { st ->
                         ir.atieh.formocr.pipeline.AppLog.add(
-                            "آزمون موتور: ${it.name}=${if (it.ok) "سالم" else "خراب"} (${it.detail})"
+                            "هندسهٔ تأییدشده برای این برگه پیدا شد: " + st.geometry.summaryFa()
+                        )
+                        st.geometry
+                    }
+                }.getOrNull()
+            }
+            val outcome = withContext(Dispatchers.Default) {
+                appCtx.engine().process(
+                    gray,
+                    alreadyRectified = alreadyRectified,
+                    confirmed = confirmed
+                )
+            }
+            if (outcome == null) {
+                // Before telling the user what to do about their photo,
+                // check that the *engines* work at all.  "Grid not found" and
+                // "Tesseract never loaded" look identical from the outside
+                // (empty document) but only one of them is the user's fault,
+                // and asking someone to re-shoot a perfectly good form
+                // because a library is missing is the worst possible answer.
+                val engineOk = withContext(Dispatchers.Default) {
+                    runCatching {
+                        ir.atieh.formocr.pipeline.SelfTest.run(appCtx.engine())
+                    }.getOrElse { t ->
+                        ir.atieh.formocr.pipeline.AppLog.add("آزمون خودکار موتور ناموفق", t)
+                        ir.atieh.formocr.pipeline.CrashLog.record("آزمون خودکار موتور ناموفق", t)
+                        emptyList()
+                    }
+                }
+                val broken = engineOk.filter { !it.ok }
+                val engineBlock = if (broken.isEmpty()) "" else
+                    "\n\n⚠ موتور OCR روی این گوشی کار نمی‌کند:\n" +
+                        broken.joinToString("\n") { "• ${it.name}: ${it.detail}" }
+                engineOk.forEach {
+                    ir.atieh.formocr.pipeline.AppLog.add(
+                        "آزمون موتور: ${it.name}=${if (it.ok) "سالم" else "خراب"} (${it.detail})"
+                    )
+                }
+                _progress.value = Progress(
+                    stage = "تشخیص جدول", finished = true,
+                    error = ("جدول فرم در تصویر پیدا نشد.\n" +
+                        "• صفحه را صاف و موازی دوربین بگیرید (کجی بیش از ۲ درجه جدول را خراب می‌کند)\n" +
+                        "• کل جدول، با حاشیه، داخل کادر باشد\n" +
+                        "• نور یکنواخت باشد و سایه روی جدول نیفتد" + engineBlock)
+                )
+                return null
+            }
+            _progress.value = Progress(stage = "ذخیرهٔ نتیجه", finished = false)
+
+            val doc = outcome.document
+            // Store the rectified page as the record photograph: the cell
+            // rectangles in the database are in this frame, so the review
+            // overlay and the PDF embed line up with what the detector saw.
+            val imageFile = withContext(Dispatchers.IO) {
+                ImageLoader.saveJpeg(appCtx, outcome.page, "page_${System.currentTimeMillis()}.jpg")
+            }
+            val cells = doc.toCells()
+            val uncertain = cells.count { it.uncertain }
+            val record = Record(
+                capturedAt = System.currentTimeMillis(),
+                monthKey = doc.monthKeyOrNull(),
+                pageLabel = sourceLabel,
+                account = doc.header.account,
+                rowCount = doc.rows.size,
+                imagePath = imageFile.name,
+                gridConfidence = doc.meta.gridConfidence,
+                engineNotes = buildNotes(doc, outcome.diagnostics, uncertain),
+                modelTag = "${doc.meta.digitModel} / ${doc.meta.textModel}"
+            )
+            val id = withContext(Dispatchers.IO) { dao.save(record, cells) }
+            _progress.value = _progress.value?.copy(finished = true)
+            return id
+        } catch (t: Throwable) {
+            // Any failure lands here instead of killing the process, and the
+            // full stack lands in crash-log.txt so the report names the frame.
+            ir.atieh.formocr.pipeline.CrashLog.record("پردازش ناموفق ($sourceLabel)", t)
+            _progress.value = Progress(
+                stage = "خطا", finished = true,
+                error = "${t.javaClass.simpleName}: ${t.message ?: t.javaClass.simpleName}\n" +
+                    "(پشتهٔ کامل در گزارش تشخیص ثبت شد)"
+            )
+            return null
+        }
+    }
+
+    /**
+     * A multi-page result from the ML Kit Document Scanner.
+     *
+     * The scanner has already found every sheet, cut it out, straightened the
+     * perspective and applied its own enhancement, so the pages go in with
+     * `alreadyRectified = true`: the app does not try to detect a sheet again
+     * (there is no desk in the picture any more) and goes straight to measuring
+     * the table inside the page.  Recognition is untouched — the same engine
+     * stack, the same confidence, the same review screen as a photo.
+     *
+     * The *URIs* are passed in, not decoded images: each page is decoded inside
+     * the loop, recognised, and its pixels become garbage before the next page
+     * is read.  A ten-page scan therefore peaks at one page of pixels instead of
+     * ten (a 2000x3000 page is 6 MB in this format; ten of them is a low-memory
+     * kill on a mid-range phone).  A page that cannot be read does not stop the
+     * rest, and the summary says how many were stored.
+     */
+    fun processScannerUris(
+        uris: List<android.net.Uri>,
+        label: String,
+        onDone: (List<Long>) -> Unit
+    ) {
+        val ids = mutableListOf<Long>()
+        var failures = 0
+
+        fun finish() {
+            ir.atieh.formocr.pipeline.AppLog.add(
+                "اسکنر ML Kit: " + (if (failures == 0) {
+                    "هر ${uris.size} صفحه ذخیره شد"
+                } else {
+                    "${ids.size} از ${uris.size} صفحه ذخیره شد؛ $failures صفحه خوانده نشد"
+                })
+            )
+            onDone(ids.toList())
+        }
+
+        fun step(i: Int) {
+            if (i >= uris.size) { finish(); return }
+            viewModelScope.launch {
+                _progress.value = Progress(
+                    stage = "صفحهٔ ${i + 1} از ${uris.size} — آماده‌سازی",
+                    index = i + 1,
+                    total = uris.size
+                )
+                val loaded = withContext(Dispatchers.IO) {
+                    ImageLoader.fromUriDetailed(appCtx, uris[i])
+                }
+                val gray = loaded.getOrNull()?.gray
+                if (gray == null) {
+                    failures += 1
+                    loaded.onFailure { t ->
+                        ir.atieh.formocr.pipeline.AppLog.add(
+                            "اسکنر ML Kit: صفحهٔ ${i + 1} خوانده نشد", t
                         )
                     }
-                    _progress.value = Progress(
-                        stage = "تشخیص جدول", finished = true,
-                        error = ("جدول فرم در تصویر پیدا نشد.\n" +
-                            "• صفحه را صاف و موازی دوربین بگیرید (کجی بیش از ۲ درجه جدول را خراب می‌کند)\n" +
-                            "• کل جدول، با حاشیه، داخل کادر باشد\n" +
-                            "• نور یکنواخت باشد و سایه روی جدول نیفتد" + engineBlock)
-                    )
-                    onDone(null)
+                    step(i + 1)
                     return@launch
                 }
-                _progress.value = Progress(stage = "ذخیرهٔ نتیجه", finished = false)
-
-                val doc = outcome.document
-                // Store the rectified page as the record photograph: the cell
-                // rectangles in the database are in this frame, so the review
-                // overlay and the PDF embed line up with what the detector saw.
-                val imageFile = withContext(Dispatchers.IO) {
-                    ImageLoader.saveJpeg(appCtx, outcome.page, "page_${System.currentTimeMillis()}.jpg")
+                process(gray, "$label ${i + 1}/${uris.size}", alreadyRectified = true) { id ->
+                    if (id != null) ids += id else failures += 1
+                    step(i + 1)
                 }
-                val cells = doc.toCells()
-                val uncertain = cells.count { it.uncertain }
-                val record = Record(
-                    capturedAt = System.currentTimeMillis(),
-                    monthKey = doc.monthKeyOrNull(),
-                    pageLabel = sourceLabel,
-                    account = doc.header.account,
-                    rowCount = doc.rows.size,
-                    imagePath = imageFile.name,
-                    gridConfidence = doc.meta.gridConfidence,
-                    engineNotes = buildNotes(doc, outcome.diagnostics, uncertain),
-                    modelTag = "${doc.meta.digitModel} / ${doc.meta.textModel}"
-                )
-                val id = withContext(Dispatchers.IO) { dao.save(record, cells) }
-                _progress.value = _progress.value?.copy(finished = true)
-                onDone(id)
-            } catch (t: Throwable) {
-                // Any failure lands here instead of killing the process, and the
-                // full stack lands in crash-log.txt so the report names the frame.
-                ir.atieh.formocr.pipeline.CrashLog.record("پردازش ناموفق ($sourceLabel)", t)
-                _progress.value = Progress(
-                    stage = "خطا", finished = true,
-                    error = "${t.javaClass.simpleName}: ${t.message ?: t.javaClass.simpleName}\n" +
-                        "(پشتهٔ کامل در گزارش تشخیص ثبت شد)"
-                )
-                onDone(null)
             }
         }
+        step(0)
     }
 
     private fun buildNotes(
@@ -300,8 +747,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // Honesty line: when the sheet could not be cut out (the whole frame
         // was used as the page), the record says so instead of presenting the
         // result as a cleanly rectified scan.
-        if (doc.geometry.columns.any { it.isGeneric }) {
-            sb.append(" | ⚠ قالب فرم شناسایی نشد؛ مرز و نوع ستون‌ها را بررسی کنید")
+        if (doc.geometry.columns.any { it.isGeneric } || !d.templateMatched) {
+            sb.append(" | ⚠ قالب فرم تطبیق نکرد؛ ستون‌ها اندازه‌گیری‌شده‌اند و «تاریخ/کیلومتر» برچسب نمی‌شوند — همه را بازبینی کنید")
         }
         if (!d.sheetFound) sb.append(" | ⚠ برگه از فریم جدا نشد؛ نتیجه از کل تصویر است")
         if (!d.digitModel) sb.append(" | مدل ارقام بارگذاری نشد: ").append(d.digitError ?: "?")
@@ -332,12 +779,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _openRecordId.value = id
                 _openCells.value = withContext(Dispatchers.IO) { dao.cells(id) }
                 val path = rec?.imagePath
-                _openImage.value = withContext(Dispatchers.IO) {
+                val loaded = withContext(Dispatchers.IO) {
                     if (path == null) null
                     else runCatching {
                         ImageLoader.fromFile(
                             java.io.File(java.io.File(appCtx.filesDir, "pages"), path)
-                        )?.gray
+                        )
                     }.getOrElse { t ->
                         ir.atieh.formocr.pipeline.CrashLog.record("خواندن تصویر رکورد ناموفق", t)
                         null
@@ -374,6 +821,47 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /** User-given name for a scan; null clears it and falls back to the label. */
+    fun rename(id: Long, title: String?) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                dao.rename(id, title?.trim()?.takeIf { it.isNotBlank() })
+                _openRecord.value = _openRecord.value?.takeIf { it.id != id } ?: dao.record(id)
+            }
+        }
+    }
+
+    /**
+     * Shares one scan's page image through the system share sheet.
+     *
+     * The file is copied into cache/scans (the only directory FileProvider is
+     * configured for) and sent as a content:// Uri, so the receiving app needs no
+     * storage permission of its own.
+     */
+    suspend fun sharePage(context: android.content.Context, id: Long): Boolean =
+        withContext(Dispatchers.IO) {
+            val rec = dao.record(id) ?: return@withContext false
+            val name = rec.imagePath ?: return@withContext false
+            val src = java.io.File(java.io.File(context.filesDir, "pages"), name)
+            if (!src.isFile) return@withContext false
+            val dir = java.io.File(context.cacheDir, "scans").apply { mkdirs() }
+            val out = java.io.File(dir, "scan_${id}_${System.currentTimeMillis()}.jpg")
+            src.copyTo(out, overwrite = true)
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                context, "ir.atieh.formocr.fileprovider", out
+            )
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "image/jpeg"
+                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(
+                android.content.Intent.createChooser(send, "اشتراک تصویر اسکن")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            true
+        }
 
     fun deleteRecord(id: Long) {
         viewModelScope.launch {

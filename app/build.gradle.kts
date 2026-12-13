@@ -13,8 +13,8 @@ android {
         applicationId = "ir.atieh.formocr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 31
+        versionName = "1.16.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -49,12 +49,48 @@ android {
             // keeps the release application id; CI prints the certificate
             // either way so the two cases are never confused.  A proper
             // distribution key still requires the RELEASE_* secrets.
-            val storePath = System.getenv("RELEASE_KEYSTORE_PATH")
+            // A missing GitHub secret arrives as an *empty* environment
+            // variable, not an absent one.  Reading it directly therefore
+            // produced an empty alias and an empty password, and the build
+            // failed with "keystore password was incorrect" while the bundled
+            // key sat right there.  Blank means absent.
+            fun envOrNull(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() }
+
+            val storePath = envOrNull("RELEASE_KEYSTORE_PATH")
+            // The bundled key exists for one reason: an update must install over
+            // the previous version, and Android only allows that when both APKs
+            // carry the *same* signature.  The previous fallback signed every CI
+            // run with a freshly generated debug key, so every release had a new
+            // certificate and every update needed an uninstall.  A keystore that
+            // is regenerated is not a keystore; this one is fixed, committed, and
+            // its certificate is pinned in CI (see .github/workflows/android.yml).
+            val bundled = rootProject.file("keystore/formocr-release.p12")
             if (storePath != null && file(storePath).exists()) {
                 storeFile = file(storePath)
-                storePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("RELEASE_KEY_ALIAS")
-                keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+                storePassword = envOrNull("RELEASE_KEYSTORE_PASSWORD")
+                keyAlias = envOrNull("RELEASE_KEY_ALIAS")
+                keyPassword = envOrNull("RELEASE_KEY_PASSWORD")
+            } else if (bundled.exists()) {
+                storeFile = bundled
+                storeType = "pkcs12"
+                val secretPassword = envOrNull("RELEASE_KEYSTORE_PASSWORD")
+                if (secretPassword == null) {
+                    // The bundled key keeps update compatibility (same certificate),
+                    // but its password is in this file, which means anyone with the
+                    // repository can sign an APK that installs over a user's.  That
+                    // is a known, recorded risk (docs/AUDIT-1.16.0.md, SEC-1) with a
+                    // one-step fix that only a repository owner can make: add the
+                    // RELEASE_KEYSTORE_PASSWORD secret.  Saying so out loud in the CI
+                    // log beats leaving it to be discovered.
+                    println(
+                        "::warning::release APK uses the bundled keystore with its built-in " +
+                            "password; set RELEASE_KEYSTORE_PASSWORD (and RELEASE_KEY_ALIAS) " +
+                            "to take the password out of the repository"
+                    )
+                }
+                storePassword = secretPassword ?: "formocr2026"
+                keyAlias = envOrNull("RELEASE_KEY_ALIAS") ?: "formocr"
+                keyPassword = envOrNull("RELEASE_KEY_PASSWORD") ?: "formocr2026"
             } else {
                 storeFile = file(System.getProperty("user.home") + "/.android/debug.keystore")
                 storePassword = "android"
@@ -106,6 +142,19 @@ android {
             excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES")
         }
     }
+    // A failing test in CI must say *what* failed.  Without this, the log shows
+    // only "AssertionError at File.kt:58" and the message — the numbers, the
+    // Persian explanation — is lost with the HTML report.
+    testOptions {
+        unitTests.all {
+            it.testLogging {
+                events("failed", "skipped")
+                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                showStandardStreams = true
+            }
+        }
+    }
+
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
@@ -145,6 +194,20 @@ dependencies {
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
+
+    // Document scanning (Google ML Kit Document Scanner).
+    //
+    // This is the *camera* stage only: edge detection, cropping, perspective
+    // correction and the scanner's own enhancement, returned as JPEG (and PDF)
+    // pages.  Recognition stays with the app's own engines — PaddleOCR for
+    // Persian text, the CRNN for digits, Tesseract as the fallback — because the
+    // whole point of this app is that the forms never leave the phone and the
+    // reading is measurable.  ML Kit text recognition is deliberately NOT used.
+    //
+    // The scanner UI lives in Google Play Services, so it can be missing on a
+    // device without up-to-date GMS; the launcher checks and says so instead of
+    // crashing.  See ui/MlKitScanner.kt.
+    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
 
     // Document file access + export
     implementation("androidx.documentfile:documentfile:1.0.1")

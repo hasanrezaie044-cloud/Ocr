@@ -273,6 +273,28 @@ not clip the tops of digits, and with a small inset (`INSET_X = 0.02`,
 That inset is not cosmetic. The rules are 4–5 px thick, and a cell that includes
 one teaches the recogniser that "a long horizontal dark run" is part of a digit.
 
+### What the review overlay is allowed to draw
+
+A cell rectangle is stored in the frame the grid was measured on, and the record
+photograph is that same frame: `OcrEngine` returns `Outcome.page = deskewed`,
+`TableGeometry`'s cell rectangles are in `deskewed` pixels, `ImageLoader.saveJpeg`
+writes `outcome.page` at 1:1, and the review canvas scales rectangles by exactly
+the factor it draws the page with. So there is one coordinate space and no
+conversion to get wrong — which is why an overlay that points at the wrong row is
+evidence about the *grid*, not about the drawing code.
+
+The one thing the overlay may not do is point at a cell it has no rectangle for.
+Records from before geometry was stored carry null rectangles, and those draw
+nothing: a guessed box is a lie the reviewer cannot detect.
+
+The eye on a table row outlines **every cell of that row**, not its first cell.
+The first cell of a row is often a *merged* cell — one value written across three
+row slots — whose stored rectangle is the union of those slots. On 2026-12-10 a
+reviewer pressed the eye on row 1 and got a single box covering rows 1–3, which
+reads as "the app is pointing at row 3". Outlining the row's own cells cannot
+point anywhere else: the band that appears is exactly the band those cells were
+cut from, and when that band is wrong it is wrong visibly.
+
 ## 3. Reading the digits
 
 `CellPreparer` turns a cell into the 32×128 canvas the network was trained on:

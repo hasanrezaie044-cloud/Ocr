@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "layout-synthetic-20261210",
+  "name": "تشخیص مرزهای جدول (آزمایشی)",
+  "category": "layout",
+  "version": "1.0.120",
+  "trained_at": 1796942535372,
+  "samples": 45,
+  "metrics": {
+    "layout_rows_f1": 0.5913,
+    "layout_cols_f1": 0.8646,
+    "layout_cells": 0.2997,
+    "layout_tables": 0.4222,
+    "baseline_layout_rows_f1": 0.5815,
+    "baseline_layout_cols_f1": 0.8438,
+    "baseline_layout_cells": 0.2931,
+    "baseline_layout_tables": 0.4,
+    "test_documents": 45,
+    "threshold": 0.7,
+    "tolerance": 0.005
+  },
+  "file": "layout.onnx",
+  "notes": "آموزش‌دیده روی صفحات مصنوعی؛ پیش از استفادهٔ واقعی با صفحات تأییدشده سنجیده شود."
+}

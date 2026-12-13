@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- The activity is edge-to-edge, so the system bars are transparent and the
+         app draws its own paper background behind them. -->
     <style name="Theme.FormOcr" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:statusBarColor">#FF1B5E5A</item>
-        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#FFF4F1EA</item>
+        <item name="android:colorAccent">#FF0C6F5C</item>
     </style>
 </resources>

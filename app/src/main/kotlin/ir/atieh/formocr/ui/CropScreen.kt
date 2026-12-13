@@ -1,5 +1,6 @@
 package ir.atieh.formocr.ui
 
+import ir.atieh.formocr.ui.theme.OverlayColors
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +46,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -72,19 +75,28 @@ fun CropScreen(
     var confirming by remember(image) { mutableStateOf(false) }
     // Corner positions in image coordinates.  TL TR BR BL, like DocumentDetector.Quad.
     var corners by remember(image) { mutableStateOf<List<Offset>?>(null) }
+    // The untouched auto-detection, so a bad drag is one tap away from undo.
+    var autoCorners by remember(image) { mutableStateOf<List<Offset>?>(null) }
+    // Per-corner edge support from the detector: which handles are guesses.
+    var confidence by remember(image) { mutableStateOf(List(4) { 0.5f }) }
+    // Where the finger is while dragging, in view pixels, for the magnifier.
+    var dragPoint by remember(image) { mutableStateOf<Offset?>(null) }
     var detected by remember(image) { mutableStateOf(false) }
     var invalidCrop by remember(image) { mutableStateOf(false) }
 
     LaunchedEffect(image) {
         val img = image ?: return@LaunchedEffect
         // Auto-detect is best-effort here; a failure must not kill the screen.
-        val quad = withContext(Dispatchers.Default) {
-            runCatching { DocumentDetector.locate(img).quad }
+        val located = withContext(Dispatchers.Default) {
+            runCatching { DocumentDetector.locate(img) }
                 .getOrElse { t ->
                     ir.atieh.formocr.pipeline.CrashLog.record("تشخیص خودکار کادر در صفحهٔ برش ناموفق", t)
                     null
                 }
         }
+        val quad = located?.quad
+        confidence = located?.cornerConfidence
+            ?.takeIf { it.size == 4 } ?: List(4) { 0.5f }
         if (quad != null) {
             corners = listOf(
                 Offset(quad.x[0], quad.y[0]),
@@ -93,7 +105,11 @@ fun CropScreen(
                 Offset(quad.x[3], quad.y[3])
             )
             detected = true
-            AppLog.add("برش: کادر خودکار پیدا شد")
+            val weak = confidence.count { it < WEAK_CORNER }
+            AppLog.add(
+                if (weak == 0) "برش: کادر خودکار پیدا شد"
+                else "برش: کادر پیدا شد؛ $weak گوشه نامطمئن است"
+            )
         } else {
             // No page outline: offer the full frame with a small margin; the
             // user can still pull the corners manually.
@@ -106,8 +122,10 @@ fun CropScreen(
                 Offset(mx, img.h - my)
             )
             detected = false
+            confidence = List(4) { 0f }
             AppLog.add("برش: کادر خودکار پیدا نشد؛ کادر کامل نشان داده شد")
         }
+        autoCorners = corners
     }
 
     // Viewport geometry shared by the painter and the drag handler.  Plain
@@ -117,7 +135,7 @@ fun CropScreen(
     val img = image
     if (img == null) {
         Box(
-            Modifier.fillMaxSize().background(Color(0xFF0B0E0D)),
+            Modifier.fillMaxSize().background(OverlayColors.base),
             contentAlignment = Alignment.Center
         ) {
             Text("عکسی برای برش نیست", color = Color.White)
@@ -126,7 +144,7 @@ fun CropScreen(
     }
     val preview = remember(img) { img.previewBitmap(1600) }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF0B0E0D))) {
+    Box(Modifier.fillMaxSize().background(OverlayColors.base)) {
         Canvas(
             Modifier
                 .fillMaxSize()
@@ -139,10 +157,14 @@ fun CropScreen(
                             val offX = (viewSize.w - img.w * scale) / 2f
                             val offY = (viewSize.h - img.h * scale) / 2f
                             val touch = Offset((start.x - offX) / scale, (start.y - offY) / scale)
-                            draggedCorner = corners?.indices?.minByOrNull { (corners!![it] - touch).getDistance() }
+                            val nearest = corners?.indices?.minByOrNull { (corners!![it] - touch).getDistance() }
+                            // A touch has to be *near* a handle: dragging the
+                            // page by its middle must not teleport a corner.
+                            draggedCorner = nearest?.takeIf { (corners!![it] - touch).getDistance() <= 90f / scale }
+                            dragPoint = if (draggedCorner != null) start else null
                         },
-                        onDragEnd = { draggedCorner = null },
-                        onDragCancel = { draggedCorner = null },
+                        onDragEnd = { draggedCorner = null; dragPoint = null },
+                        onDragCancel = { draggedCorner = null; dragPoint = null },
                         onDrag = { change, dragAmount ->
                             change.consume()
                             // Content-space scale: where the fitted image sits
@@ -158,6 +180,7 @@ fun CropScreen(
                                 (np[nearest].y + dragAmount.y / scale).coerceIn(0f, img.h - 1f)
                             )
                             corners = np
+                            dragPoint = change.position
                             invalidCrop = false
                         }
                     )
@@ -199,12 +222,79 @@ fun CropScreen(
             }
             drawPath(outside, color = Color(0x99000000))
             // teal outline
-            drawPath(path = path, color = Color(0xFF00E0B8), style = Stroke(width = 4f))
-            // corner handles: design/crop.png shows a white ring with a teal core.
-            for (p in c) {
+            drawPath(path = path, color = OverlayColors.detecting, style = Stroke(width = 4f))
+            // Corner handles: a white ring with a teal core when the corner is
+            // measured, amber when the detector only *guessed* it.  The user is
+            // pointed at the guessed ones instead of being told to check all
+            // four -- on a phone the difference is two taps versus ten.
+            for ((i, p) in c.withIndex()) {
                 val q = pt(p)
-                drawCircle(color = Color.White, radius = 16f, center = q)
-                drawCircle(color = Color(0xFF00E0B8), radius = 10f, center = q)
+                val weak = confidence.getOrElse(i) { 1f } < WEAK_CORNER
+                drawCircle(color = Color.White, radius = 18f, center = q)
+                drawCircle(
+                    color = if (weak) OverlayColors.caution else OverlayColors.detecting,
+                    radius = 11f,
+                    center = q
+                )
+            }
+
+            // Magnifier: a finger is 9 mm wide and the corner it is moving is a
+            // few pixels across, so the corner is always under the finger.  The
+            // loupe shows the dragged corner at 2.4x, lifted above the touch.
+            val dp = dragPoint
+            if (dp != null) {
+                val rView = 58.dp.toPx()
+                val lift = 118.dp.toPx()
+                val zoom = 2.4f
+                val centreView = Offset(dp.x, dp.y - lift)
+                // The dragged corner follows the finger, so the finger's
+                // position in image coordinates is the point to magnify.
+                val imgX = (dp.x - ox) / scale
+                val imgY = (dp.y - oy) / scale
+                val srcHalf = (rView / (zoom * scale)).coerceAtLeast(4f)
+                val bmpScale = bmp.width.toFloat() / img.w.toFloat()
+                val sx = (imgX - srcHalf) * bmpScale
+                val sy = (imgY - srcHalf) * bmpScale
+                val sw = (2 * srcHalf * bmpScale)
+                val circle = Path().apply {
+                    addOval(
+                        Rect(
+                            centreView.x - rView,
+                            centreView.y - rView,
+                            centreView.x + rView,
+                            centreView.y + rView
+                        )
+                    )
+                }
+                clipPath(circle) {
+                    drawImage(
+                        image = bmp,
+                        srcOffset = IntOffset(sx.toInt().coerceAtLeast(0), sy.toInt().coerceAtLeast(0)),
+                        srcSize = IntSize(
+                            sw.toInt().coerceIn(1, bmp.width),
+                            sw.toInt().coerceIn(1, bmp.height)
+                        ),
+                        dstOffset = IntOffset(
+                            (centreView.x - rView).toInt(),
+                            (centreView.y - rView).toInt()
+                        ),
+                        dstSize = IntSize((2 * rView).toInt(), (2 * rView).toInt())
+                    )
+                }
+                drawCircle(color = OverlayColors.detecting, radius = rView, center = centreView, style = Stroke(width = 3f))
+                // Cross-hair on the loupe centre so the edge can be aligned.
+                drawLine(
+                    color = OverlayColors.detecting,
+                    start = Offset(centreView.x - rView * 0.5f, centreView.y),
+                    end = Offset(centreView.x + rView * 0.5f, centreView.y),
+                    strokeWidth = 1.5f
+                )
+                drawLine(
+                    color = OverlayColors.detecting,
+                    start = Offset(centreView.x, centreView.y - rView * 0.5f),
+                    end = Offset(centreView.x, centreView.y + rView * 0.5f),
+                    strokeWidth = 1.5f
+                )
             }
         }
 
@@ -219,6 +309,17 @@ fun CropScreen(
             IconButton(onClick = onRetake, enabled = !confirming) {
                 Icon(Icons.Default.ArrowForward, contentDescription = "بازگشت", tint = Color.White)
             }
+            if (autoCorners != null && corners != autoCorners) {
+                IconButton(onClick = { corners = autoCorners; invalidCrop = false }, enabled = !confirming) {
+                    Icon(
+                        Icons.Default.Refresh,
+                        contentDescription = "بازگرداندن کادر خودکار",
+                        tint = OverlayColors.detecting
+                    )
+                }
+            } else {
+                Box(Modifier.size(48.dp))
+            }
             // design/crop.png: fixed centred title; status lives in the hint line.
             Text(
                 "برش سند",
@@ -229,6 +330,11 @@ fun CropScreen(
             )
             Box(Modifier.size(48.dp))
         }
+
+        // The corner the detector trusts least, named in the hint line.
+        val weakest = confidence.indices
+            .filter { confidence[it] < WEAK_CORNER }
+            .minByOrNull { confidence[it] }
 
         // ---------------- bottom bar ----------------
         Column(
@@ -241,7 +347,7 @@ fun CropScreen(
         ) {
             if (confirming) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Color(0xFF00E0B8))
+                    CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = OverlayColors.detecting)
                     Box(Modifier.size(12.dp))
                     Text("در حال تشخیص جدول و خواندن ارقام…", color = Color.White)
                 }
@@ -253,9 +359,10 @@ fun CropScreen(
                 when {
                     invalidCrop -> "گوشه‌ها را طوری تنظیم کنید که کادر به هم نپیچد"
                     !detected -> "کادر را روی لبهٔ برگه بکشید"
-                    else -> "گوشه‌ها را بکشید تا لبه‌های سند هم‌آهنگ شوند"
+                    weakest != null -> "گوشهٔ ${CORNER_NAMES[weakest]} مطمئن نیست؛ همان را کمی بکشید"
+                    else -> "کادر درست به نظر می‌رسد؛ اگر جایی ناهم‌آهنگ است گوشه‌اش را بکشید"
                 },
-                color = if (invalidCrop) Color(0xFFFFC785) else Color(0xCCFFFFFF),
+                color = if (invalidCrop) OverlayColors.caution else Color(0xCCFFFFFF),
                 style = MaterialTheme.typography.bodySmall,
                 textAlign = TextAlign.Center
             )
@@ -272,10 +379,10 @@ fun CropScreen(
                         enabled = !confirming,
                         modifier = Modifier.height(56.dp),
                         shape = RoundedCornerShape(28.dp),
-                        border = BorderStroke(2.dp, Color(0xFF00E0B8)),
+                        border = BorderStroke(2.dp, OverlayColors.detecting),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                     ) {
-                        Icon(Icons.Default.PhotoCamera, contentDescription = null, tint = Color(0xFF00E0B8))
+                        Icon(Icons.Default.PhotoCamera, contentDescription = null, tint = OverlayColors.detecting)
                         Box(Modifier.size(8.dp))
                         Text("عکس مجدد", color = Color.White)
                     }
@@ -297,18 +404,24 @@ fun CropScreen(
                             .weight(1f)
                             .height(56.dp),
                         shape = RoundedCornerShape(28.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00E0B8)),
+                        colors = ButtonDefaults.buttonColors(containerColor = OverlayColors.detecting),
                         enabled = corners != null && !confirming
                     ) {
-                        Text("تایید پریش", style = MaterialTheme.typography.titleMedium, color = Color(0xFF0B0E0D))
+                        Text("تایید پریش", style = MaterialTheme.typography.titleMedium, color = OverlayColors.base)
                         Box(Modifier.size(8.dp))
-                        Icon(Icons.Default.Check, contentDescription = null, tint = Color(0xFF0B0E0D))
+                        Icon(Icons.Default.Check, contentDescription = null, tint = OverlayColors.base)
                     }
                 }
             }
         }
     }
 }
+
+/** Corner support below which a handle is drawn amber and the hint names it. */
+private const val WEAK_CORNER = 0.55f
+
+/** Names in quad order TL TR BR BL, as the user sees them on the page. */
+private val CORNER_NAMES = listOf("بالا-چپ", "بالا-راست", "پایین-راست", "پایین-چپ")
 
 /** Plain mutable size holder shared between the draw scope and the gesture handler. */
 private class ViewSize {

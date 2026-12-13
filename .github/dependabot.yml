@@ -1,0 +1,66 @@
+# Dependabot — version updates and vulnerability alerts.
+#
+# Two ecosystems matter here: Gradle (the Android app and its OCR runtimes) and
+# GitHub Actions (the workflows that build it).  Updates are grouped so a week
+# produces one reviewable PR per family instead of twenty, and the toolchain
+# that the APK contract depends on is pinned to minor/patch only: an AGP or
+# Kotlin major bump changes the compiler contract and must be a deliberate,
+# tested migration rather than a bot commit.
+version: 2
+updates:
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "Etc/UTC"
+    open-pull-requests-limit: 3
+    versioning-strategy: increase
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    groups:
+      compose-and-ui:
+        patterns: ["androidx.compose*", "androidx.activity:*", "androidx.core:*"]
+        update-types: ["minor", "patch"]
+      android-x:
+        patterns: ["androidx.*"]
+        exclude-patterns: ["androidx.compose*", "androidx.activity:*", "androidx.core:*"]
+        update-types: ["minor", "patch"]
+      ocr-runtimes:
+        # Both engines are large native payloads; a bump is only safe with a
+        # full CI run and an APK inspection, so they get one PR of their own.
+        patterns:
+          - "com.microsoft.onnxruntime:onnxruntime-android"
+          - "cz.adaptech.tesseract4android:tesseract4android"
+        update-types: ["minor", "patch"]
+      build-tools:
+        patterns: ["com.google.devtools.ksp:*", "com.android.tools:desugar_jdk_libs"]
+        update-types: ["minor", "patch"]
+    ignore:
+      # The toolchain the app was verified against: major updates are a manual
+      # migration (compileSdk, Compose compiler, KSP pairing), never a bot PR.
+      - dependency-name: "com.android.tools.build:gradle"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "org.jetbrains.kotlin:kotlin-gradle-plugin"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "org.jetbrains.kotlin:compose-compiler-gradle-plugin"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "com.google.devtools.ksp"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:30"
+      timezone: "Etc/UTC"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

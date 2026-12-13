@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import ir.atieh.formocr.data.FormDatabase
 import ir.atieh.formocr.pipeline.CrashLog
+import ir.atieh.formocr.pipeline.MainThreadGuard
 import ir.atieh.formocr.pipeline.OcrEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +40,15 @@ class FormOcrApp : Application() {
          * crop/confirm screen first and processing starts only from there.
          */
         const val PREF_AUTO_PROCESS = "auto_process"
+
+        /**
+         * How the display/PDF copy of a page is enhanced: ORIGINAL, SMART,
+         * HIGH_CONTRAST, DOCUMENT or BLACK_WHITE.
+         *
+         * Read by the pipeline itself (see `ScanPipeline.run(presentMode=)`), so
+         * the choice changes the stored page, not just a label in the UI.
+         */
+        const val PREF_ENHANCE_MODE = "enhance_mode"
     }
 
     /**
@@ -66,6 +76,10 @@ class FormOcrApp : Application() {
         // Before anything else: capture crashes with their stack trace, so a
         // user who only has the phone in hand can still hand us evidence.
         CrashLog.install(this)
+        // A frozen main thread cannot record anything itself; a second thread
+        // can.  See MainThreadGuard -- this is what turns "the app hangs and
+        // shows nothing" into a stack trace.
+        MainThreadGuard.start(filesDir)
         appScope.launch {
             try {
                 engine()

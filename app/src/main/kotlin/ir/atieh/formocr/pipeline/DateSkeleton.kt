@@ -71,7 +71,39 @@ import kotlin.math.roundToInt
  */
 object DateSkeleton {
 
-    /** Components at or below this fraction of [ref] are dots. */
+    /**
+     * Height a small cell is normalised to before it is segmented again.
+     *
+     * 64 px, so the glyphs land at 24-28 px — the population this reader's
+     * constants were measured on (the reference page's 53-54 px cells with
+     * 17-25 px glyphs).  Chosen from the device report, which shows the cliff
+     * between 54 px (30/38 segmented) and 46 px (0/24).
+     */
+    private const val NORMAL_HEIGHT = 64
+
+    /**
+     * Below this cell height a second, larger normalisation is tried.
+     *
+     * Measured on the reference scan resampled to the widths the 1.5.1 device
+     * report actually produced: at 47 px cells the reader is already perfect
+     * (38/38), at 41 px it is 33/38, and at 34 px it collapses (6/38).  The
+     * second normalisation is for that last band.
+     */
+    private const val SMALL_HEIGHT = 45
+
+    /** Unsharp strength for the soft-capture hypothesis: measured on the
+     *  device's camera captures, a stroke is 2-3 px wide, so a unit-radius blur
+     *  is the right scale and 0.9 restores the edge without ringing. */
+    private const val UNSHARP_AMOUNT = 0.9
+
+    /**
+     * How many independent preparations must agree before a retry is believed.
+     *
+     * Two: one is what a threshold can slip past, three cannot be produced on a
+     * cell whose ink does not actually form this layout.
+     */
+    private const val CONSENSUS = 2
+
     private const val DOT_FRAC = 0.42f
 
     /**
@@ -218,9 +250,95 @@ object DateSkeleton {
      *         guess.
      */
     fun decode(cell: Gray, recognizer: DigitRecognizer?, singleChar: TextEngine?): Outcome? {
-        val ink = CellPreparer.stripBorderRules(
-            CellPreparer.inkMap(cell), cell.w, cell.h
-        )
+        val primary = primaryPrep(cell)
+        /*
+         * The small-cell trap, and the reason this guard exists.
+         *
+         * Every classification in [slotsOf] is a *ratio* of the cell — the
+         * dot-zero is "under 42 % of the fifth tallest component".  On a 36 px
+         * cell (what a rectified A4 form gives this table at the pipeline's
+         * working width) a dot-zero is two pixels across; one pixel of
+         * threshold noise lifts it over [DOT_FRAC] and it is then handed to the
+         * engines as a full glyph.  The device report of 2026-12-12 shows
+         * exactly that on a cell printed «۱۴۰۵/۰۷/۰۵»: the reader answered
+         * «۱۴۰۶/۰۷/۲۸», i.e. the dot before the day's «۵» became a «۲» and the
+         * «۵» became an «۸» — a *plausible, wrong* date, which is the one
+         * failure this app must never produce.
+         *
+         * So on a short cell the primary preparation is only trusted when an
+         * independent one agrees with its slot *outline*, i.e. when both agree
+         * on which components are dots, which are separators and which are
+         * glyphs.  Two different normalisations (a 64 px rescale and a 96 px
+         * rescale, say) have no reason to flip the same dot together.  When the
+         * outlines disagree the agreed preparation is decoded instead — and
+         * when nothing agrees, the primary decode is still returned but the
+         * cell is flagged, because a blank field the reviewer fills is worth
+         * more than an invented date.
+         */
+        if (cell.h < SMALL_HEIGHT) {
+            val primaryOutline = outlinePrepared(primary)
+            val agreed = consensus(cell)
+            if (agreed != null) {
+                val agreedOutline = outlinePrepared(agreed)
+                if (primaryOutline != null && agreedOutline != null &&
+                    primaryOutline != agreedOutline
+                ) {
+                    // Two independent preparations agree on a different layout
+                    // than the one the primary preparation proposed: that is the
+                    // dot-vs-glyph flip, and the agreed one wins.
+                    decodePrepared(agreed, recognizer, singleChar)?.let { out ->
+                        return Outcome(
+                            out.canonical, needsReview = true,
+                            detail = out.detail + "؛ ساختار کوچک؛ دو آماده‌سازی هم‌داستان نبودند" +
+                                " (${primaryOutline} در برابر ${agreedOutline})",
+                            trace = out.trace
+                        )
+                    }
+                    return null
+                }
+            }
+        }
+        decodePrepared(primary, recognizer, singleChar)?.let { return it }
+        val agreed = consensus(cell) ?: return null
+        return decodePrepared(agreed, recognizer, singleChar)
+    }
+
+    /**
+     * Every slot outline this cell produces, for the log.
+     *
+     * A refused date says nothing on its own: the reason can be a bad crop, a
+     * dot-zero that grew into a glyph, a segmenter that saw eleven components or
+     * an engine that abstained.  The outlines separate those cases with no
+     * engine cost, so the next device report carries evidence instead of a
+     * blank cell.
+     */
+    fun diagnose(cell: Gray): String {
+        val parts = ArrayList<String>(8)
+        val primaryOutline = outlinePrepared(primaryPrep(cell))
+        parts.add("اصلی=${primaryOutline ?: "هیچ"}")
+        var i = 0
+        for (p in alternatives(cell)) {
+            i++
+            parts.add("آ$i=${outlinePrepared(p) ?: "هیچ"}")
+        }
+        return "اندازه=${cell.w}×${cell.h}؛ " + parts.joinToString("، ")
+    }
+
+    /**
+     * Decode one preparation of the cell.
+     *
+     * Split out of [decode] so that every alternative in [preparations] is put
+     * through exactly the same segmentation, engines and plausibility rules.
+     * An alternative can therefore never *invent* a date the original reading
+     * would not also have had to justify.
+     */
+    private fun decodePrepared(
+        prep: Prepared,
+        recognizer: DigitRecognizer?,
+        singleChar: TextEngine?
+    ): Outcome? {
+        val cell = prep.cell
+        val ink = prep.ink
         val slots = slotsOf(cell, ink) ?: return null
         if (slots[4] !is Slot.Slash || slots[7] !is Slot.Slash) return null
 
@@ -396,8 +514,42 @@ object DateSkeleton {
      * without a model.
      */
     fun outline(cell: Gray): String? {
-        val ink = CellPreparer.stripBorderRules(CellPreparer.inkMap(cell), cell.w, cell.h)
-        val slots = slotsOf(cell, ink) ?: return null
+        outlinePrepared(primaryPrep(cell))?.let { return it }
+        return consensus(cell)?.let { outlinePrepared(it) }
+    }
+
+    /**
+     * The alternative preparation whose slot layout is **confirmed by at least
+     * one other alternative**, or null.
+     *
+     * Requiring two independent preparations to agree is what keeps the retry
+     * from being a way to read anything.  The cell this reader must refuse is
+     * the one with a pen tick or a rule fragment in it: a single re-preparation
+     * can easily make one such mark fall below a threshold, and accepting it
+     * would shift every glyph one slot to the right and produce a plausible,
+     * wrong date.  Two different normalisations (a scale change and a
+     * sharpening, say) both silently deleting the same mark is a much weaker
+     * coincidence than one — and a genuinely unreadable cell fails every
+     * preparation for the same reason, in the same way.
+     */
+    private fun consensus(cell: Gray): Prepared? {
+        val alts = alternatives(cell)
+        if (alts.isEmpty()) return null
+        val outlines = ArrayList<Pair<Prepared, String>>(alts.size)
+        for (p in alts) {
+            val o = outlinePrepared(p) ?: continue
+            outlines.add(p to o)
+        }
+        if (outlines.size < CONSENSUS) return null
+        val counts = outlines.groupingBy { it.second }.eachCount()
+        for ((p, o) in outlines) {
+            if ((counts[o] ?: 0) >= CONSENSUS) return p
+        }
+        return null
+    }
+
+    private fun outlinePrepared(prep: Prepared): String? {
+        val slots = slotsOf(prep.cell, prep.ink) ?: return null
         return buildString(10) {
             for (s in slots) append(
                 when (s) {
@@ -407,6 +559,85 @@ object DateSkeleton {
                 }
             )
         }
+    }
+
+    /**
+     * A cell image together with its ink map, i.e. one complete input to
+     * [slotsOf].
+     */
+    private class Prepared(val cell: Gray, val ink: FloatArray)
+
+    /**
+     * The cell as it arrived, followed by a bounded set of re-preparations.
+     *
+     * ## Why this exists
+     * The skeleton's measurements are expressed as fractions of the cell (see
+     * [REF_RANK], [DOT_FRAC]) precisely so that they survive a change of size —
+     * and on the reference scans that works: 36 of 38 cells segment at
+     * 170x54 px.  The device report of 1.5.1 shows two regimes where one
+     * preparation is not enough:
+     *
+     *  * **small cells** — the 924x2000 and 942x2040 captures produced
+     *    100x31 .. 156x47 px cells and read 1 and 0 of 38 dates, while the same
+     *    reader on 170x54 px cells reads 30 of 38.  At 31 px of cell height a
+     *    glyph is ~10 px and the writer's 3-4 px dot-zeros are two pixels: every
+     *    absolute constant in the segmenter ([MIN_AREA], [MIN_WIDTH]) is then
+     *    within one pixel of the dot, and the component graph collapses.
+     *  * **soft cells** — the same report logs "وضوح=۴۷۳" for the camera capture
+     *    against "۱۱۷۶۷" for the CamScanner scan of the same page, a
+     *    variance-of-Laplacian focus score twenty-four times lower.  On a soft
+     *    cell the dot-zeros smear into their neighbours and the ten components
+     *    become nine or eleven.
+     *
+     * Both are handled the way the document-analysis literature handles them —
+     * by *normalising* the crop before segmentation (size normalisation and
+     * sharpening are the standard stages of every handwriting pipeline; see the
+     * research note in `docs/SCANNER.md` §7) and by trying the alternatives in
+     * order of cost rather than betting on one.
+     *
+     * The set is deliberately small and ordered from cheapest to most
+     * invasive, and the identity preparation is always first — so a cell that
+     * already segments is never affected, and no cell can be read from a
+     * preparation that the original would have refused on geometry grounds.
+     */
+    private fun primaryPrep(cell: Gray): Prepared = prepare(cell)
+
+    private fun prepare(g: Gray): Prepared =
+        Prepared(g, CellPreparer.stripBorderRules(CellPreparer.inkMap(g), g.w, g.h))
+
+    private fun alternatives(cell: Gray): List<Prepared> {
+        val out = ArrayList<Prepared>(6)
+        /*
+         * 0. A cell whose ink touches the crop edge.
+         *
+         * [prepare] calls stripBorderRules, which removes ink on the outermost
+         * rows/columns — correct for printed rule residue and catastrophic for
+         * a digit the cell boundary clipped.  On this form the leftmost stroke
+         * of the year sits against the column rule often enough that the
+         * reviewer's report is full of «ساختار ۴-۲-۲ تشخیص نشد» on cells whose
+         * neighbours read fine.  Padding first makes the border blank, so the
+         * stripper has nothing to eat, and the stroke survives as a component.
+         * The pad is proportional: a fixed 4 px is a tenth of a narrow cell.
+         */
+        out.add(prepare(ImageOps.padWhite(cell, maxOf(3, cell.w / 24))))
+
+        // 1. Size normalisation: the height at which the constants in this file
+        //    were measured on the reference page (54 px cell, ~25 px glyphs).
+        //    A very small cell gets a second, larger normalisation as well: at
+        //    34 px the writer's dot-zeros are two pixels across, and one
+        //    interpolation to 64 px leaves them barely separable, while 96 px
+        //    gives the component pass room to see them as dots at all.  Both are
+        //    hypotheses; neither is trusted on its own (see [consensus]).
+        if (cell.h < NORMAL_HEIGHT) out.add(prepare(ImageOps.scaleToHeight(cell, NORMAL_HEIGHT)))
+        if (cell.h < SMALL_HEIGHT) out.add(prepare(ImageOps.scaleToHeight(cell, NORMAL_HEIGHT * 3 / 2)))
+        // 2. Sharpening: the remedy for the soft camera capture.
+        val sharp = ImageOps.unsharp(cell, UNSHARP_AMOUNT)
+        out.add(prepare(sharp))
+        // 3. Sharpening plus a small rotation.  A hand-written row that sits a
+        //    couple of degrees off horizontal has no vertical projection valleys
+        //    between the digits, and the ten slots become eight or twelve.
+        for (d in doubleArrayOf(-3.0, 3.0)) out.add(prepare(ImageOps.rotate(sharp, d)))
+        return out
     }
 
     // ----------------------------------------------------------- engines

@@ -1,0 +1,132 @@
+name: OCR model publish
+
+# Publishes a verified training run as the model the phones can download.
+#
+# Called by `ocr-train.yml` (and callable directly for a re-publish of an existing
+# artifact).  It never decides *whether* a model is good — that is the gate's job
+# upstream — it only refuses to publish anything that is not (a) verified by ONNX
+# Runtime and (b) accepted by the gate, and it records the SHA-256 the app will
+# check on the phone.
+#
+# The release tag is `models-latest`: a moving release whose assets are
+#   formocr-<target>-<version>.zip   the model bundle the app installs
+#   model_index.json                 the catalogue the app polls
+#   verify.json / model_card.json    the evidence behind the numbers shown in-app
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: 'text or digits'
+        required: true
+        type: string
+      version:
+        description: 'Version string for this model'
+        required: true
+        type: string
+      release_tag:
+        description: 'Release tag to publish on'
+        required: false
+        default: models-latest
+        type: string
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'text or digits'
+        required: true
+        default: 'text'
+      version:
+        description: 'Version string'
+        required: true
+        default: 'manual'
+      release_tag:
+        description: 'Release tag'
+        required: false
+        default: 'models-latest'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install numpy onnx onnxruntime
+
+      - name: Fetch the trained run
+        uses: actions/download-artifact@v4
+        with:
+          name: training-run
+          path: artifacts
+
+      - name: Verify before publishing (again, on purpose)
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          RUN="artifacts/runs/${TARGET}"
+          python tools/training/verify_onnx.py \
+            --model "$RUN/model.onnx" --charset "$RUN/charset.txt" \
+            --report "dist-verify.json"
+          python tools/training/gate_check.py --run "$RUN" || {
+            echo "::error::the gate did not accept this run; nothing is published"
+            exit 1
+          }
+
+      - name: Bundle and build the catalogue
+        env:
+          TARGET: ${{ inputs.target }}
+          VERSION: ${{ inputs.version }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          python tools/training/package_model.py \
+            --run "artifacts/runs/${TARGET}" --target "${TARGET}" \
+            --version "${VERSION}" --base-url "${BASE_URL}" --out dist
+          cp "artifacts/runs/${TARGET}/model_card.json" "dist/model_card-${TARGET}.json"
+          cp "artifacts/runs/${TARGET}/verify.json" "dist/verify-${TARGET}.json" 2>/dev/null || true
+          ls -la dist
+          python -c "import json;d=json.load(open('dist/model_index.json'));print(len(d['models']),'model(s) in the catalogue')"
+
+      - name: Publish the release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "OCR models" \
+              --notes "Verified OCR models delivered to the app without an APK update. model_index.json is the catalogue the phone reads; each bundle carries its SHA-256." || true
+          fi
+          gh release upload "$TAG" dist/* --clobber
+
+      - name: Summary
+        run: |
+          set -euo pipefail
+          {
+            echo "## OCR model published"
+            echo
+            echo "| asset | size |"
+            echo "|---|---|"
+            for f in dist/*; do echo "| $(basename "$f") | $(stat -c %s "$f") bytes |"; done
+            echo
+            echo "The app checks \`model_index.json\` on tag \`${{ inputs.release_tag }}\`, verifies the"
+            echo "SHA-256 of the bundle, runs it with ONNX Runtime and only then installs it."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: published-model-${{ inputs.target }}
+          path: dist/**

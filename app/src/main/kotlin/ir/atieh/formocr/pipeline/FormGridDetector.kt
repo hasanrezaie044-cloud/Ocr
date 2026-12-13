@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import ir.atieh.formocr.pipeline.layout.LayoutProposal
 
 /**
  * Detects the printed table grid of the work form.
@@ -91,9 +92,91 @@ class FormGridDetector(
         /** dy/dx of each horizontal rule, so cell warps follow the printed line. */
         val rowSlopes: FloatArray = FloatArray(rowTops.size),
         /** x where [rowTops] were sampled; slopes pivot about this column. */
-        val centreX: Float = tableLeft + (tableRight - tableLeft) / 2f
+        val centreX: Float = tableLeft + (tableRight - tableLeft) / 2f,
+        /**
+         * True when the columns came from the printed template and every
+         * boundary was checked against a real rule.  False means the columns
+         * are *measured* vertical strokes of some table we have no model of:
+         * usable, but not a claim about which column is the date.
+         */
+        val templateMatched: Boolean = true,
+        /**
+         * True when at least one row boundary came from the layout scorer rather
+         * than from a measured printed rule.  Recorded, not hidden: an assisted
+         * grid must be reportable as such.
+         */
+        val layoutAssisted: Boolean = false,
+        /**
+         * True when the first/last row boundary was *recovered* from the
+         * vertical rules rather than from a measured horizontal rule.
+         *
+         * A table's vertical rules run the full height of the table, so their
+         * ink extent is independent evidence of where the table starts and
+         * ends.  When a horizontal border is clipped by the page edge, faint,
+         * or broken, the ladder of horizontal rules stops one pitch early and
+         * the last data row vanishes from the output — which is exactly a
+         * 38-row form reported as 37.  These flags keep that recovery visible
+         * instead of silently inventing a row.
+         */
+        val recoveredTop: Boolean = false,
+        val recoveredBottom: Boolean = false
     ) {
         val rows: Int get() = rowTops.size - 1
+    }
+
+    /**
+     * The table's vertical extent, measured from the vertical rules themselves:
+     * `[firstRow, lastRow]` as the *median* of each rule's own ink span.
+     *
+     * The median, not the outermost row, is what makes this safe on a real
+     * scan.  A photographed page is never perfectly level: the rules are ruled
+     * with a residual tilt, so the leftmost rule ends a pitch below the
+     * midline and the rightmost a pitch above it.  Taking "the last row on
+     * which most rules are inked" would therefore report a table bottom up to a
+     * pitch too low on every tilted capture and invent a row -- measured on the
+     * repository's reference scans, that is exactly what a majority vote did
+     * (39 rows instead of 38, and the extra row pushed the column template off
+     * by 3 % so eleven columns came out as fifteen).  The median of per-rule
+     * spans is the tilted line's value at the page's centre, which is where
+     * [Grid.tableBottom] is defined too.
+     *
+     * A rule crossed by the pen may end early; the median ignores that as well.
+     *
+     * @return null when fewer than two rules carry any ink.
+     */
+    private fun verticalRuleExtent(ink: Gray, rules: List<Int>): IntArray? {
+        val starts = ArrayList<Int>(rules.size)
+        val ends = ArrayList<Int>(rules.size)
+        for (x in rules) {
+            val from = max(0, x - 2)
+            val to = min(ink.w - 1, x + 2)
+            var first = -1
+            var last = -1
+            var inked = 0
+            for (y in 0 until ink.h) {
+                var hit = false
+                for (xx in from..to) {
+                    if (ink.data[y * ink.w + xx].toInt() != 0) {
+                        hit = true
+                        break
+                    }
+                }
+                if (hit) {
+                    if (first < 0) first = y
+                    last = y
+                inked++
+                }
+            }
+            // A rule that is only a few pixels long is text or noise, not a rule.
+            if (first >= 0 && inked >= 8) {
+                starts += first
+                ends += last
+            }
+        }
+        if (starts.size < 2) return null
+        starts.sort()
+        ends.sort()
+        return intArrayOf(starts[starts.size / 2], ends[ends.size / 2])
     }
 
     private data class HLine(val yAtMid: Double, val slope: Double, val support: Double)
@@ -123,7 +206,17 @@ class FormGridDetector(
         }
     }
 
-    fun detect(gray: Gray): Grid? {
+    /**
+     * [assist] is the layout scorer's opinion on where the row and column
+     * boundaries are, or null when no layout model is in production.
+     *
+     * It is used the narrow way the measurement supports: *measured* rules stay
+     * authoritative, and a proposal only fills a gap where a rule is broken,
+     * faint or missing.  The scorer was not allowed to move a detected rule even
+     * on the synthetic corpus where it scores 0.59 row F1 against 0.58 — a
+     * two-point margin is not licence to overwrite the evidence.
+     */
+    fun detect(gray: Gray, assist: LayoutProposal? = null): Grid? {
         val flat = ImageOps.flattenBackground(gray, radius = max(8, min(gray.w, gray.h) / 60))
         // window 41 / k 0.5 measured on the reference scans: this is the point
         // where the printed rules separate from the paper without the mask
@@ -195,7 +288,17 @@ class FormGridDetector(
             return null
         }
         val bodyTops = kept.map { hRows[it] }
-        val rows = bodyTops.size - 1
+        val assistRowsY = assist?.let { rowsToPixels(it.rows, gray.h) } ?: emptyList()
+        var mergedTops = mergeAssistRows(bodyTops.map { it.first }, assistRowsY)
+        val assistedRows = mergedTops.size - bodyTops.size
+        if (assistedRows > 0) {
+            AppLog.add(
+                "تشخیص جدول: ${assistedRows} مرز ردیف از مدل ساختار جدول " +
+                    "(${"%.2f".format(assist?.confidence ?: 0f)}) پیشنهاد شد؛ " +
+                    "خطوط اندازه‌گیری‌شده جابه‌جا نشدند"
+            )
+        }
+        var rows = mergedTops.size - 1
         // The form has 28-42 data rows, depending on the month, but the table
         // engine is deliberately not specialised to it: any ruled table with
         // 5..200 rows is accepted.  A lattice with fewer than five rungs is a
@@ -208,9 +311,9 @@ class FormGridDetector(
             AppLog.add("تشخیص جدول: نردبان $rows ردیف؛ جدول‌ها تا ۲۰۰ ردیف پشتیبانی می‌شوند")
             return null
         }
-        val yTop = bodyTops.first().first
-        val yBottom = bodyTops.last().first
-        val pitch = (yBottom - yTop).toDouble() / rows
+        var yTop = mergedTops.first()
+        var yBottom = mergedTops.last()
+        var pitch = (yBottom - yTop).toDouble() / rows
 
         // ---- vertical rules ---------------------------------------------
         val vMask = ImageOps.openVertical(ink, max(20, (yBottom - yTop) / 26))
@@ -223,6 +326,60 @@ class FormGridDetector(
                     "پوشش بیشینه=${"%.2f".format(vCov.maxOrNull() ?: 0f)} آستانه=$minColumnSupport"
             )
             return null
+        }
+
+        // ---- table extent from the vertical rules ------------------------
+        //
+        // Root cause of the missing row: the row ladder is built from the
+        // *horizontal* rules alone, so a table whose top or bottom border is
+        // clipped by the page edge, printed faintly, or broken by the scanner
+        // loses its final row with no error anywhere -- 38 real rows come out
+        // as 37 and every cell of the last row silently disappears.
+        //
+        // The vertical rules do not share that failure mode: they span the
+        // whole table, so their ink extent is a second, independent measurement
+        // of where the table ends.  When that extent continues at least half a
+        // row pitch past the last measured horizontal rule, the missing
+        // boundary is added at the measured extent -- not at `last + pitch`,
+        // which would be an assumption about row height rather than a
+        // measurement.  Both recoveries are recorded on the [Grid].
+        var recoveredTop = false
+        var recoveredBottom = false
+        val extent = verticalRuleExtent(ink, vRules)
+        if (extent != null && pitch > 1.0) {
+            val bottom = extent[1]
+            // A recovery is a *small* continuation: more than 1.6 pitches
+            // below the last rule is not a clipped border but a page edge or a
+            // text column mistaken for a rule, and adding a boundary there
+            // would invent rows -- the opposite of the bug being fixed.
+            if (bottom > yBottom + 0.5 * pitch && bottom <= yBottom + 1.6 * pitch &&
+                bottom <= gray.h - 2
+            ) {
+                mergedTops = mergedTops + bottom
+                recoveredBottom = true
+            }
+            val top = extent[0]
+            if (top < yTop - 0.5 * pitch && top >= yTop - 1.6 * pitch && top >= 1) {
+                mergedTops = listOf(top) + mergedTops
+                recoveredTop = true
+            }
+            if (recoveredTop || recoveredBottom) {
+                rows = mergedTops.size - 1
+                yTop = mergedTops.first()
+                yBottom = mergedTops.last()
+                pitch = (yBottom - yTop).toDouble() / rows
+                AppLog.add(
+                    "تشخیص جدول: مرز " +
+                        listOfNotNull(
+                            if (recoveredTop) "بالا" else null,
+                            if (recoveredBottom) "پایین" else null
+                        ).joinToString(" و ") +
+                        " از امتداد خطوط عمودی بازیابی شد " +
+                        "(جدول y=[$yTop..$yBottom]، ${rows} ردیف، " +
+                        "pitch=${"%.1f".format(pitch)})؛ " +
+                        "خط افقی آن مرز در تصویر پیدا نشده بود"
+                )
+            }
         }
 
         // ---- scale + column window --------------------------------------
@@ -329,7 +486,7 @@ class FormGridDetector(
             val confidence = ((best.hits.toFloat() / pred.size) * 0.7f +
                 min(1f, vRules.size / 10f) * 0.3f).coerceIn(0f, 1f)
 
-            val rowTopsArr = bodyTops.map { it.first }.toIntArray()
+            val rowTopsArr = mergedTops.toIntArray()
             val centre = (cut.first() + cut.last()) / 2f
             val slopes = FloatArray(rowTopsArr.size) { i ->
                 ruleSlope(hMask, rowTopsArr[i], cut.first(), cut.last(), centre, gray.h)
@@ -349,7 +506,10 @@ class FormGridDetector(
                 pitch = pitch,
                 ruleHits = best.hits,
                 firstVisibleColumn = firstRule,
-                confidence = confidence
+                confidence = confidence,
+                layoutAssisted = assistedRows > 0,
+                recoveredTop = recoveredTop,
+                recoveredBottom = recoveredBottom
             )
         }
 
@@ -366,13 +526,37 @@ class FormGridDetector(
             AppLog.add("تشخیص جدول: ${vRules.size - 1} ستون — بیش از ۲۰ ستون؛ رد شد")
             return null
         }
+        /*
+         * A table needs *evidence*, not just a couple of long black strokes.
+         *
+         * The old floor was two vertical rules, which a desk edge and a shadow
+         * boundary satisfy.  On the gallery import in the device report that is
+         * exactly what happened: the whole frame went in (page never located),
+         * four rules' worth of furniture was found, and the app cut a 38-row
+         * page of desk into fourteen invented columns and 287 cells.  A CSV
+         * with fourteen confident-looking columns is worse than a refusal.
+         *
+         * Four columns and four rows spanning a quarter of the page is the
+         * smallest thing that is still recognisably a table.  Below that the
+         * detector returns null, and the caller refuses the document instead of
+         * guessing.
+         */
+        val gSpan = (vRules.last() - vRules.first()).toFloat()
+        if (vRules.size < 5 || mergedTops.size < 5 || gSpan < gray.w * 0.25f) {
+            AppLog.add(
+                "تشخیص جدول: شواهد کافی برای جدول ژنریک نبود " +
+                    "(خط عمودی=${vRules.size}، خط افقی=${mergedTops.size}، " +
+                    "پهنا=${gSpan.toInt()} از ${gray.w})"
+            )
+            return null
+        }
         AppLog.add(
             "تشخیص جدول: قالب تطبیق نکرد؛ استفاده از ${vRules.size - 1} ستون ژنریک " +
                 "(خطوط عمودی اندازه‌گیری‌شده)"
         )
         val gCut = vRules.toIntArray()
         val gCols = (0 until vRules.size - 1).map { TableColumn.generic(it) }
-        val rowTopsArr = bodyTops.map { it.first }.toIntArray()
+        val rowTopsArr = mergedTops.toIntArray()
         val centre = (gCut.first() + gCut.last()) / 2f
         val slopes = FloatArray(rowTopsArr.size) { i ->
             ruleSlope(hMask, rowTopsArr[i], gCut.first(), gCut.last(), centre, gray.h)
@@ -395,8 +579,59 @@ class FormGridDetector(
             pitch = pitch,
             ruleHits = best?.hits ?: 0,
             firstVisibleColumn = 0,
-            confidence = confidence
+            confidence = confidence,
+            templateMatched = false,
+            layoutAssisted = assistedRows > 0,
+            recoveredTop = recoveredTop,
+            recoveredBottom = recoveredBottom
         )
+    }
+
+
+    /**
+     * Row proposals in pixels, from page-normalised fractions.
+     *
+     * The proposal is computed on the page that was handed to the scorer, which
+     * is the same rectified page this detector is looking at, so the mapping is
+     * a plain scale — no per-cell arithmetic, no template units.
+     */
+    private fun rowsToPixels(rows: FloatArray, height: Int): List<Int> {
+        if (rows.isEmpty()) return emptyList()
+        val last = (height - 1).toFloat()
+        return rows.map { (it * last).toInt().coerceIn(0, height - 1) }
+    }
+
+    /**
+     * Merge proposed rows into measured ones, keeping the measured ones as-is.
+     *
+     * A proposal is only accepted if it sits at least a third of a row pitch
+     * away from every measured rule: closer than that and it is describing a
+     * rule we already have, and moving a real rule by half a row is the exact
+     * class of error this project keeps fixing.  Proposals outside the measured
+     * table extent are ignored for the same reason — the table's own outer rules
+     * define where its rows may live.
+     */
+    private fun mergeAssistRows(measured: List<Int>, proposal: List<Int>): List<Int> {
+        if (measured.size < 2 || proposal.size < 3) return measured
+        val top = measured.first()
+        val bottom = measured.last()
+        if (bottom <= top) return measured
+        val pitch = (bottom - top).toDouble() / (measured.size - 1)
+        val tol = max(2.0, pitch * 0.34)
+        val out = measured.toMutableList()
+        for (y in proposal) {
+            if (y <= top + tol || y >= bottom - tol) continue
+            if (out.any { kotlin.math.abs(it - y) < tol }) continue
+            out.add(y)
+        }
+        out.sort()
+        // A "gap" narrower than half a pitch is not a row; merging must not
+        // produce slivers where two proposals crowd a real rule.
+        val cleaned = ArrayList<Int>(out.size)
+        for (y in out) {
+            if (cleaned.isEmpty() || y - cleaned.last() >= max(2, (pitch * 0.5).toInt())) cleaned.add(y)
+        }
+        return cleaned
     }
 
     /**

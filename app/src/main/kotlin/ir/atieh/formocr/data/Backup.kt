@@ -16,10 +16,45 @@ import java.io.OutputStream
  */
 object Backup {
 
-    const val SCHEMA = 2
+    const val SCHEMA = 3
     const val MAGIC = "atieh-formocr-backup"
 
-    fun write(records: List<Record>, cellsByRecord: Map<Long, List<Cell>>, out: OutputStream) {
+    /**
+     * Training data carried by a backup.
+     *
+     * The database alone was never a complete backup: the corrected cell crops
+     * live as files and the confirmed lattices live in `layout-geometry/`, so a
+     * restore that only replayed records produced an app whose training screen
+     * still looked empty.  Samples are therefore embedded with their crop bytes
+     * (small PNGs, base64) and the geometries as the store's own text format --
+     * both self-describing, both restorable without the app version that wrote
+     * them.
+     */
+    data class Training(
+        val samples: List<Sample> = emptyList(),
+        val geometries: String = ""
+    ) {
+        val isEmpty: Boolean get() = samples.isEmpty() && geometries.isBlank()
+    }
+
+    data class Sample(
+        val text: String,
+        val category: String,
+        val groupId: String,
+        val verified: Boolean,
+        val source: String,
+        val note: String?,
+        val createdAt: Long,
+        val contentHash: String,
+        val cropBase64: String?
+    )
+
+    fun write(
+        records: List<Record>,
+        cellsByRecord: Map<Long, List<Cell>>,
+        out: OutputStream,
+        training: Training? = null
+    ) {
         val root = JSONObject()
         root.put("magic", MAGIC)
         root.put("schema", SCHEMA)
@@ -56,6 +91,26 @@ object Backup {
             arr.put(o)
         }
         root.put("records", arr)
+        if (training != null && !training.isEmpty) {
+            val t = JSONObject()
+            val sa = JSONArray()
+            for (s in training.samples) {
+                val o = JSONObject()
+                o.put("text", s.text)
+                o.put("category", s.category)
+                o.put("groupId", s.groupId)
+                o.put("verified", s.verified)
+                o.put("source", s.source)
+                o.put("note", s.note ?: JSONObject.NULL)
+                o.put("createdAt", s.createdAt)
+                o.put("contentHash", s.contentHash)
+                o.put("crop", s.cropBase64 ?: JSONObject.NULL)
+                sa.put(o)
+            }
+            t.put("samples", sa)
+            t.put("geometries", training.geometries)
+            root.put("training", t)
+        }
         out.write(root.toString(1).toByteArray(Charsets.UTF_8))
         out.flush()
     }
@@ -70,7 +125,8 @@ object Backup {
      */
     suspend fun restore(
         input: InputStream,
-        sink: suspend (Record, List<Cell>) -> Unit
+        sink: suspend (Record, List<Cell>) -> Unit,
+        onTraining: suspend (Training) -> Unit = {}
     ): RestoreResult {
         val text = input.readBytes().toString(Charsets.UTF_8)
         val root = try {
@@ -127,6 +183,30 @@ object Backup {
             sink(rec, cells)
             nRec++
             nCell += cells.size
+        }
+        // Training data is restored after the records, so a failure here cannot
+        // cost the user their documents.
+        val t = root.optJSONObject("training")
+        if (t != null) {
+            val samples = ArrayList<Sample>()
+            val sa = t.optJSONArray("samples") ?: JSONArray()
+            for (i in 0 until sa.length()) {
+                val o = sa.getJSONObject(i)
+                samples.add(
+                    Sample(
+                        text = o.optString("text", ""),
+                        category = o.optString("category", ""),
+                        groupId = o.optString("groupId", ""),
+                        verified = o.optBoolean("verified", false),
+                        source = o.optString("source", "cell"),
+                        note = o.stringOrNull("note"),
+                        createdAt = o.optLong("createdAt", 0L),
+                        contentHash = o.optString("contentHash", ""),
+                        cropBase64 = o.stringOrNull("crop")
+                    )
+                )
+            }
+            onTraining(Training(samples, t.optString("geometries", "")))
         }
         return RestoreResult(nRec, nCell)
     }

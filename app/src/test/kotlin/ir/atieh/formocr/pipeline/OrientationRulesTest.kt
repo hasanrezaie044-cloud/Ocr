@@ -48,6 +48,62 @@ class OrientationRulesTest {
         assertTrue(!OrientationRules.isPlausible(6))
     }
 
+    /**
+     * The device report of 2026-12-10 turned this into a defect rather than a
+     * theoretical one: a page whose upright pass found no grid scored 0, a
+     * generic fifteen-column lattice found after a 90° turn scored 1050, and
+     * the page was rotated on that evidence alone.  The exported table had no
+     * matched rules and no dates.  A generic lattice is a guess about *some*
+     * table, so it may be used at the orientation it was found in -- but it may
+     * not move the page.
+     */
+    @Test
+    fun `a generic lattice may not turn the page even when it outscores nothing`() {
+        val generic = grid(templateMatched = false, rows = 32, ruleHits = 0, confidence = 0.5f)
+        // The log's own numbers: «جهت ۰°: امتیاز=۰٫۰۰» against
+        // «جهت 90°: امتیاز=۱۰۵۰٫۰۰», with 32 rows, 0 rule hits and 0.50.
+        assertEquals(1050f, OrientationRules.score(32, 0.5f, 0, 1.0f), 0.001f)
+        assertTrue(
+            "the generic guess must still outscore the empty upright attempt, or this test is not the defect",
+            OrientationRules.score(32, 0.5f, 0, 1.0f) > OrientationRules.score(null, 0f, 0, 1.0f)
+        )
+        assertTrue(
+            "a lattice that never matched the template cannot decide the page's orientation",
+            !OrientationRules.mayRotate(generic)
+        )
+    }
+
+    @Test
+    fun `a templated lattice may turn the page`() {
+        assertTrue(OrientationRules.mayRotate(grid(templateMatched = true, rows = 38, ruleHits = 12, confidence = 1f)))
+    }
+
+    @Test
+    fun `no grid is not a rotation candidate`() {
+        assertTrue(!OrientationRules.mayRotate(null))
+    }
+
+    private fun grid(
+        templateMatched: Boolean,
+        rows: Int,
+        ruleHits: Int,
+        confidence: Float
+    ): FormGridDetector.Grid = FormGridDetector.Grid(
+        columnBounds = IntArray(3) { it * 100 },
+        columns = List(2) { TableColumn.generic(it) },
+        rowTops = IntArray(rows + 1) { it * 20 },
+        tableTop = 0,
+        tableBottom = rows * 20,
+        tableLeft = 0,
+        tableRight = 200,
+        scale = 1.0,
+        pitch = 20.0,
+        ruleHits = ruleHits,
+        firstVisibleColumn = 0,
+        confidence = confidence,
+        templateMatched = templateMatched
+    )
+
     @Test
     fun `rule-hit bonus is capped so it cannot outvote plausibility`() {
         val scoreCapped = OrientationRules.score(38, 0.5f, 5000, 1.3f)
