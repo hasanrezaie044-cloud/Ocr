@@ -19,13 +19,21 @@
 
 package com.zynksoftware.documentscanner.ui.base
 
+import android.os.Bundle
+import android.view.View
 import android.widget.RelativeLayout
+import com.zynksoftware.documentscanner.common.extensions.applyScannerInsets
 import androidx.fragment.app.Fragment
 import com.zynksoftware.documentscanner.R
 import com.zynksoftware.documentscanner.common.extensions.hide
 import com.zynksoftware.documentscanner.common.extensions.show
 
 internal abstract class BaseFragment : Fragment() {
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        view.applyScannerInsets()
+    }
 
     fun showProgressBar() {
         view?.findViewById<RelativeLayout>(R.id.progressLayout)?.show()

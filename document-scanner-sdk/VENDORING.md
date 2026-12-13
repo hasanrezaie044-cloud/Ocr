@@ -14,6 +14,7 @@ Integration changes:
 - Replace JitPack-only Tiny-OpenCV with official org.opencv:opencv:4.10.0.
 - Replace JitPack-only kpermissions with AndroidX Activity Result permissions.
 - CameraX 1.4.0 and arm64 only, matching the host app.
+- Apply system-bar/display-cutout insets to all fragment roots for Android 16 safe-area controls.
 - Capture, corner detection, crop and perspective algorithms remain upstream.
 
 The scanner module has no JitPack dependencies. The host app still uses JitPack

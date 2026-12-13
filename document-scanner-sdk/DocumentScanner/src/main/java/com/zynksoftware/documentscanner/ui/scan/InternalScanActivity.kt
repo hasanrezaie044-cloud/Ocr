@@ -25,6 +25,7 @@ import android.os.Bundle
 import android.util.Log
 import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.FragmentTransaction
@@ -76,6 +77,9 @@ abstract class InternalScanActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android 15+ enforces edge-to-edge. Use the same policy on older versions;
+        // BaseFragment explicitly applies system-bar/cutout insets to each screen.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         val sessionManager = SessionManager(this)
         imageType = sessionManager.getImageType()
         imageSize = sessionManager.getImageSize()
