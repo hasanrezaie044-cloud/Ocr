@@ -68,7 +68,7 @@ internal class CameraScreenFragment: BaseFragment(), ScanSurfaceListener  {
                     if (realPath != null) {
                         getScanActivity().reInitOriginalImageFile()
                         getScanActivity().originalImageFile = File(realPath)
-                        startCroppingProcess()
+                        returnOriginalPhoto()
                     } else {
                         Log.e(TAG, DocumentScannerErrorModel.ErrorMessage.TAKE_IMAGE_FROM_GALLERY_ERROR.error)
                         onError(DocumentScannerErrorModel(
@@ -204,12 +204,12 @@ internal class CameraScreenFragment: BaseFragment(), ScanSurfaceListener  {
     }
 
     override fun scanSurfacePictureTaken() {
-        startCroppingProcess()
+        returnOriginalPhoto()
     }
 
-    private fun startCroppingProcess() {
+    private fun returnOriginalPhoto() {
         if (isAdded) {
-            getScanActivity().showImageCropFragment()
+            getScanActivity().returnOriginalCapture()
         }
     }
 

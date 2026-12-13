@@ -721,7 +721,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching {
                         val bitmap = loadScannerBitmap(appCtx, uris[i])
                         try {
-                            ScanPipeline.run(bitmap)
+                            // Raw capture: run the same page locator/warp used by imports.
+                            withContext(Dispatchers.Default) { ScanPipeline.run(bitmap) }
                         } finally {
                             bitmap.recycle()
                         }

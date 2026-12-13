@@ -21,3 +21,8 @@ The scanner module has no JitPack dependencies. The host app still uses JitPack
 for its existing Tesseract dependency; that OCR engine is outside this migration.
 Android 16/device behavior must be tested on hardware; compilation is not proof
 of detection quality or device compatibility.
+
+Raw capture fallback (1.17.5): CameraScreenFragment returns the original CameraX
+JPEG directly through ScannerResults.originalImageFile. Crop/edit fragments,
+Mat conversions and Compressor are bypassed after capture. The host copies the
+JPEG unchanged to its private cache and runs its existing page-detection pipeline.

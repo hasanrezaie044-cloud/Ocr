@@ -97,6 +97,18 @@ abstract class InternalScanActivity : AppCompatActivity() {
         addFragmentToBackStack(cameraScreenFragment, CAMERA_SCREEN_FRAGMENT_TAG)
     }
 
+    /** Raw CameraX JPEG fallback: no decode, warp, filtering or compression. */
+    internal fun returnOriginalCapture() {
+        if (!originalImageFile.isFile || originalImageFile.length() == 0L) {
+            onError(DocumentScannerErrorModel(DocumentScannerErrorModel.ErrorMessage.INVALID_IMAGE))
+            return
+        }
+        // Finishing the successful capture must not be reported as cancellation
+        // by CameraScreenFragment.onDestroy(). The host copies this file before finishing.
+        shouldCallOnClose = false
+        onSuccess(ScannerResults(originalImageFile = originalImageFile))
+    }
+
     internal fun showImageCropFragment() {
         val imageCropFragment = ImageCropFragment.newInstance()
         addFragmentToBackStack(imageCropFragment, IMAGE_CROP_FRAGMENT_TAG)

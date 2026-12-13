@@ -1,27 +1,29 @@
 package ir.atieh.formocr.pipeline
 
 import android.graphics.Bitmap
+import android.graphics.Color
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ScannerBitmapTest {
     @Test
-    fun correctedScannerPageIsNotCroppedOrWarpedAgain() {
+    fun rawScannerPhotoUsesExistingPagePipelineRatherThanAlreadyRectifiedShortcut() {
         val bitmap = Bitmap.createBitmap(600, 800, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(android.graphics.Color.WHITE)
+        bitmap.eraseColor(Color.WHITE)
         try {
-            val result = ScanPipeline.run(bitmap)
-            assertEquals(PageLocator.Source.DOCUMENT_SCANNER, result.quadSource)
-            assertNull(result.quad)
-            assertFalse(result.clipped)
-            assertEquals(600, result.rectified.w)
-            assertEquals(800, result.rectified.h)
-            assertEquals(255, result.rectified.data[0].toInt() and 255)
+            val expected = ScanPipeline.run(Gray.of(600, 800).apply { data.fill(255.toByte()) })
+            val actual = ScanPipeline.run(bitmap)
+            assertEquals(expected.quadSource, actual.quadSource)
+            assertEquals(expected.clipped, actual.clipped)
+            assertEquals(expected.rectified.w, actual.rectified.w)
+            assertEquals(expected.rectified.h, actual.rectified.h)
+            assertArrayEquals(expected.rectified.data, actual.rectified.data)
+            assertArrayEquals(expected.ocr.data, actual.ocr.data)
             assertFalse(bitmap.isRecycled)
         } finally {
             bitmap.recycle()

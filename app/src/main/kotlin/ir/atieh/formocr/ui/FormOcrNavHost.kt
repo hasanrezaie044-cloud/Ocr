@@ -101,7 +101,7 @@ fun FormOcrNavHost(
         }
     }
 
-    // The offline SDK returns a corrected local image; OCR remains in this app.
+    // The SDK returns the original JPEG; the app pipeline owns crop, warp and OCR.
     val scanner = rememberDocumentScanner(
         onMessage = { message -> vm.reportError(message) },
         onCancelled = {

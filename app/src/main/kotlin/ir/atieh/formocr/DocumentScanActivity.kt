@@ -12,7 +12,7 @@ import com.zynksoftware.documentscanner.ui.DocumentScanner
 import ir.atieh.formocr.pipeline.CrashLog
 import java.io.File
 
-/** Hosts the SDK's camera/crop/filter UI, not an app-owned camera pipeline. */
+/** Hosts SDK capture only; crop/filter screens are intentionally bypassed. */
 class DocumentScanActivity : ScanActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Initialization is required before the SDK reads its configuration.
@@ -33,12 +33,14 @@ class DocumentScanActivity : ScanActivity() {
 
     override fun onSuccess(scannerResults: ScannerResults) {
         try {
-            // Never fall back to an uncorrected camera frame.
-            val source = scannerResults.transformedImageFile ?: scannerResults.croppedImageFile
-                ?: error("Scanner returned no corrected image")
+            // Use ONLY the unmodified full-resolution CameraX file. The SDK's
+            // cropped/transformed outputs must never enter this fallback path.
+            val source = scannerResults.originalImageFile
+                ?: error("Scanner returned no original photo")
+            check(source.isFile && source.length() > 0L) { "Original photo is empty" }
             val dir = File(cacheDir, "scans").apply { check(isDirectory || mkdirs()) }
             // SDK output names are reused, so retain a unique copy before another scan.
-            val image = File.createTempFile("document_", ".jpg", dir)
+            val image = File.createTempFile("scanned_raw_", ".jpg", dir)
             source.copyTo(image, overwrite = true)
             val uri = FileProvider.getUriForFile(this, "ir.atieh.formocr.fileprovider", image)
             setResult(Activity.RESULT_OK, Intent().setData(uri))
