@@ -66,6 +66,11 @@
         android:theme="@style/Theme.FormOcr"
         tools:targetApi="35">
 
+        <!-- Request the document scanner UI module through Google Play Services. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="document_ui" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
