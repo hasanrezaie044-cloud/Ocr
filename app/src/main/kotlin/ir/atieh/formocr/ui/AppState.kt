@@ -19,6 +19,7 @@ import ir.atieh.formocr.pipeline.ScanMode
 import ir.atieh.formocr.pipeline.run
 import ir.atieh.formocr.pipeline.loadScannerBitmap
 import ir.atieh.formocr.pipeline.ScanPipeline
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withTimeoutOrNull
@@ -518,6 +519,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
             out
         }
+        // A previous record/mode may have finished rendering after navigation.
+        if (_openImage.value !== src || _scanMode.value != mode) return
         displayMode = mode
         _displayImage.value = rendered
     }
@@ -785,9 +788,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------------------------------------------------------------- review
+    private var openJob: Job? = null
+
     /** Load a record into the review state.  Failures are logged, not thrown. */
     fun open(id: Long) {
-        viewModelScope.launch {
+        openJob?.cancel()
+        _openImage.value = null
+        _displayImage.value = null
+        _openImageScale.value = 1f
+        displayMode = null
+        openJob = viewModelScope.launch {
             try {
                 val rec = withContext(Dispatchers.IO) { dao.record(id) }
                 _openRecord.value = rec
@@ -805,9 +815,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         null
                     }
                 }
+                // Decoding alone does not publish pixels to the Image tab.
+                // Keep cell overlays in the stored page's coordinate system.
+                _openImage.value = loaded?.gray
+                _openImageScale.value = loaded?.let {
+                    CellOverlayMath.pageToDecodedScale(it.originalWidth, it.gray.w)
+                } ?: 1f
+                if (path != null && loaded == null) {
+                    ir.atieh.formocr.pipeline.AppLog.add("تصویر ذخیره‌شدهٔ رکورد $id خوانده نشد: $path")
+                }
                 displayMode = null
-                _displayImage.value = _openImage.value
+                _displayImage.value = loaded?.gray
                 renderDisplay()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (t: Throwable) {
                 ir.atieh.formocr.pipeline.CrashLog.record("باز کردن رکورد شماره $id ناموفق", t)
                 _openRecord.value = null
@@ -819,6 +840,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeDocument() {
+        openJob?.cancel()
+        _openImageScale.value = 1f
         _openRecordId.value = null
         _openRecord.value = null
         _openCells.value = emptyList()

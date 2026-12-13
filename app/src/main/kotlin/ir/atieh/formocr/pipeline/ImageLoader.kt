@@ -9,9 +9,9 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.util.AtomicFile
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
-import java.io.FileOutputStream
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -417,19 +417,34 @@ object ImageLoader {
 
     /** Persist an upright copy so the review screen can show the source image. */
     fun saveJpeg(context: Context, gray: Gray, name: String): File {
-        val bmp = Bitmap.createBitmap(gray.w, gray.h, Bitmap.Config.ARGB_8888)
-        val argb = IntArray(gray.w * gray.h)
-        for (i in argb.indices) {
-            val v = gray.data[i].toInt() and 0xFF
-            argb[i] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
-        }
-        bmp.setPixels(argb, 0, gray.w, 0, 0, gray.w, gray.h)
-        val dir = File(context.filesDir, "pages").apply { mkdirs() }
+        val dir = File(context.filesDir, "pages")
+        check(dir.isDirectory || dir.mkdirs()) { "Cannot create permanent scan storage" }
+        require(name == File(name).name && name.isNotBlank()) { "Invalid scan filename" }
         val f = File(dir, name)
-        FileOutputStream(f).use { out ->
-            bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+        val bmp = Bitmap.createBitmap(gray.w, gray.h, Bitmap.Config.ARGB_8888)
+        try {
+            val row = IntArray(gray.w)
+            for (y in 0 until gray.h) {
+                for (x in row.indices) {
+                    val v = gray.data[y * gray.w + x].toInt() and 0xFF
+                    row[x] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+                }
+                bmp.setPixels(row, 0, gray.w, 0, y, gray.w, 1)
+            }
+            // Only expose a complete, durable JPEG before recording its filename in Room.
+            val atomic = AtomicFile(f)
+            val out = atomic.startWrite()
+            try {
+                check(bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)) { "JPEG encoding failed" }
+                atomic.finishWrite(out)
+            } catch (error: Throwable) {
+                atomic.failWrite(out)
+                throw error
+            }
+            check(f.isFile && f.length() > 0L) { "Saved scan image is empty" }
+            return f
+        } finally {
+            bmp.recycle()
         }
-        bmp.recycle()
-        return f
     }
 }
