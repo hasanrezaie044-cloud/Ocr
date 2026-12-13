@@ -109,3 +109,49 @@ The next attempt at the margin has to be **derived**, not assumed: the lattice's
 own rule pitch says how big a printed cell is, and the header band's height above
 the table's top rule can be estimated from it; that is measurable on this fixture
 and can be checked against the 38-row truth before it is allowed to change a crop.
+
+
+## 1.16.7 — the corners are the user's when the edge is not in the pixels
+
+The 1.16.6 measurement said the lattice crop loses the header band and the outer
+columns.  Before changing the crop, the question was whether a better *sheet*
+detector could remove the need for a guess.  It cannot, and here is the number.
+
+**Edge strength per side** (mean normalised gradient along each side, searched
+±6 px), measured with `tools/bench` fixtures and a hand-read paper quad on the
+user's own frame:
+
+| fixture | top | right | bottom | left |
+| --- | --- | --- | --- | --- |
+| `live-scene-05s`, print-quad the app used | 0.2 | 0.3 | **0.1** | 0.3 |
+| `live-scene-05s`, the sheet's real quad | **0.8** | 0.3 | **0.1** | 0.5 |
+| `live-scene-10s` | 0.09 | 0.09 | 0.13 | 0.22 |
+| `live-scene-14s` | 0.12 | 0.58 | 0.31 | 0.24 |
+| `capture-cloth`, the sheet | 0.41 | 0.45 | 0.19 | 0.35 |
+
+The sheet's bottom edge sits at 0.1 — an eighth of its top edge — because white
+paper on white tile has no boundary there.  Two implementations were written and
+measured against the same fixtures: Hough line pairs (works on `capture-cloth`,
+**zero candidates** on all three live frames) and a perspective-tolerant
+four-line assembly with perimeter support (also zero).  The ring-contrast test
+that does work where paper is on cloth/wood — inside is 0.16–0.27 brighter than
+its ring, and less rough — has nothing to bite on over tile.
+
+So the app stops claiming it can see what is not there:
+
+* **`ManualCorners`** — the four handles, with the rules as pure functions:
+  clamp to the frame, refuse non-convex/self-intersecting quads, refuse a sliver
+  below `MIN_EDGE_PX`, refuse anything under 3 % of the frame.  A refused drag
+  leaves the previous corners in place.
+* **`QuadAffine`** — the map between widget and analysis-frame coordinates,
+  fitted from the detected quad (known in both) and inverted, so a dragged corner
+  reaches the crop in the still's own coordinates.
+* **CameraScreen** — «گوشهها» enters adjust mode (seeded from the detected quad,
+  or a centred page rectangle when there is none), the four handles are drawn
+  larger with a dark ring, the quad is drawn **solid** because a finger-placed
+  corner is a measurement, and the shutter consumes the corners for that capture
+  only.
+
+Tests: `ManualCornersTest` (7) and `QuadAffineTest` (5).  The next thing to
+measure is the same fixture set with the crop taken from the user's corners, so
+the 37-row/11-column export becomes a number rather than an assumption.

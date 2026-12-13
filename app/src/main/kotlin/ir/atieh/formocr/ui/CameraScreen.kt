@@ -17,6 +17,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,9 +48,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -83,6 +86,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
+import ir.atieh.formocr.pipeline.ManualCorners
+import ir.atieh.formocr.pipeline.QuadAffine
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import ir.atieh.formocr.pipeline.PaperSize
 import ir.atieh.formocr.pipeline.PersianText
@@ -445,6 +451,22 @@ fun CameraScreen(
         }
     }
 
+    // ---- 1.16.7: the corners are the user's when the detector cannot see them
+    //
+    // Measured on the user's own frame: the sheet's top edge carries a
+    // normalised gradient of 0.8 and its bottom edge 0.1, because white paper on
+    // white tile has no boundary there.  Two single-frame detectors (Hough line
+    // pairs, and a perspective-tolerant four-line assembly) both returned zero
+    // candidates.  So the app stops pretending and lets the user place the four
+    // corners; from then on the crop is *measured*, by a finger.
+    var manualQuad by remember { mutableStateOf<FloatArray?>(null) }
+    var adjusting by remember { mutableStateOf(false) }
+    var dragCorner by remember { mutableStateOf(-1) }
+    // The gesture handler must not be keyed on `manualQuad`: doing that
+    // restarts the recogniser on every drag update, which cancels the drag
+    // that caused it.  It reads the latest corners through this instead.
+    val manualLatest = rememberUpdatedState(manualQuad)
+
     val level by rememberLevelState()
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     var wasLevel by remember { mutableStateOf(false) }
@@ -471,6 +493,17 @@ fun CameraScreen(
      * places to fix every capture bug, and the one nobody uses by hand would rot.
      */
     val shoot: () -> Unit = {
+                    // The corners the user placed belong to *this* capture.  The
+                    // value is taken now and the state cleared now (on the main
+                    // thread, before the decode lambda runs on another one), so
+                    // the next press starts from what the detector sees rather
+                    // than from an old rectangle.
+                    val manualNow = manualQuad
+                    if (manualNow != null) {
+                        manualQuad = null
+                        adjusting = false
+                        dragCorner = -1
+                    }
                     busy = true
                     val started = AppLog.mark()
                     // Immediate visual and tactile confirmation.  The
@@ -551,7 +584,10 @@ fun CameraScreen(
                                             // full-size ARGB bitmap and no
                                             // second bitmap to rotate it.
                                             val gray = jpegToGray(bytes, rotation)
-                                            val hint = hintQuad(overlay, gray.w, gray.h)
+                                            val hint = hintQuad(
+                                                overlay, gray.w, gray.h, manualNow,
+                                                analyzer.widgetWidth, analyzer.widgetHeight
+                                            )
                                             AppLog.add(
                                                 "عکس: موفق در ${AppLog.since(started)} — " +
                                                     "خام=$rawWH چرخش=${rotation}° " +
@@ -731,7 +767,50 @@ fun CameraScreen(
         // 1 deg, 12 at 2), so "level" is 1.5 degrees and nothing more generous.
         // Without this the user has no way to know -- they press the shutter on
         // a photo that looks fine and get "grid not found".
-        Canvas(Modifier.fillMaxSize()) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                // Drags are only listened to in adjust mode: the preview below
+                // still owns taps for tap-to-focus, and a scanner that eats
+                // them would have traded one bug for another.
+                .then(
+                    if (!adjusting) {
+                        Modifier
+                    } else {
+                        Modifier.pointerInput(adjusting) {
+                            detectDragGestures(
+                                onDragStart = { at ->
+                                    val q = manualLatest.value ?: return@detectDragGestures
+                                    var best = -1
+                                    var bestD = CORNER_GRAB_PX
+                                    for (i in 0 until 4) {
+                                        val d = hypot(at.x - q[i * 2], at.y - q[i * 2 + 1])
+                                        if (d <= bestD) { bestD = d; best = i }
+                                    }
+                                    dragCorner = best
+                                },
+                                onDragEnd = { dragCorner = -1 },
+                                onDragCancel = { dragCorner = -1 },
+                                onDrag = { change, _ ->
+                                    val q = manualLatest.value ?: return@detectDragGestures
+                                    if (dragCorner < 0) return@detectDragGestures
+                                    val moved = ManualCorners.move(
+                                        q, dragCorner,
+                                        change.position.x, change.position.y,
+                                        size.width, size.height
+                                    )
+                                    // A refused drag keeps the previous corners:
+                                    // the handle stops instead of jumping.
+                                    if (moved != null) {
+                                        manualQuad = moved
+                                        change.consume()
+                                    }
+                                }
+                            )
+                        }
+                    }
+                )
+        ) {
             val w = size.width
             val h = size.height
             val guideW = w * 0.88f
@@ -751,7 +830,7 @@ fun CameraScreen(
             // working.  It is a hint for framing, not a measurement: leaving it
             // bold next to a detected outline would suggest the app is marking
             // where the paper is, when it is marking where the paper should be.
-            if (overlay.documentQuad == null) {
+            if (manualQuad == null && overlay.documentQuad == null) {
                 drawRect(
                     color = frameColor,
                     topLeft = Offset(left, top),
@@ -765,7 +844,7 @@ fun CameraScreen(
             // Drawn from measured corners, never from the level sensor.  The
             // coordinates arrive already scaled into this Canvas by the
             // analyser's `toWidget` mapping.
-            overlay.documentQuad?.let { quad ->
+            (manualQuad ?: overlay.documentQuad)?.let { quad ->
                 // Dim everything that is *not* the sheet.
                 //
                 // On this form the page is white and so is half the room: the
@@ -795,7 +874,8 @@ fun CameraScreen(
                 // printed table is drawn dashed, because the two are different
                 // claims and the user must be able to tell them apart without
                 // reading anything.
-                val estimated = overlay.documentEstimated
+                // Corners the user placed are measured, by them: solid.
+                val estimated = manualQuad == null && overlay.documentEstimated
                 drawPath(
                     path = path,
                     color = if (estimated) OverlayColors.caution else OverlayColors.ready,
@@ -811,10 +891,14 @@ fun CameraScreen(
                 // Corner ticks: a bare quad reads as a rectangle someone drew;
                 // marked corners read as a measurement.
                 for (i in 0 until 4) {
+                    val at = Offset(quad[i * 2], quad[i * 2 + 1])
+                    if (adjusting) {
+                        drawCircle(color = Color(0xCC000000), radius = 17f, center = at)
+                    }
                     drawCircle(
-                        color = if (overlay.documentEstimated) OverlayColors.caution else OverlayColors.ready,
-                        radius = 7f,
-                        center = Offset(quad[i * 2], quad[i * 2 + 1])
+                        color = if (estimated) OverlayColors.caution else OverlayColors.ready,
+                        radius = if (adjusting) 12f else 7f,
+                        center = at
                     )
                 }
             }
@@ -1154,6 +1238,35 @@ fun CameraScreen(
         // A single on/off torch, which is what this screen had, cannot express
         // "flash when you take the picture" at all.
         Row(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+            // The escape hatch, always available: when no edge can be measured
+            // the user places the corners, and the crop then uses them.
+            TextButton(
+                onClick = {
+                    if (adjusting) {
+                        adjusting = false
+                        dragCorner = -1
+                        AppLog.add(
+                            "گوشه‌ها: تنظیم تمام شد — " +
+                                (manualQuad?.let { ManualCorners.describe(it) } ?: "بدون کادر")
+                        )
+                    } else {
+                        val seed = overlay.documentQuad?.copyOf()
+                            ?: ManualCorners.guideRect(
+                                analyzer.widgetWidth.toFloat().coerceAtLeast(1f),
+                                analyzer.widgetHeight.toFloat().coerceAtLeast(1f)
+                            )
+                        manualQuad = seed
+                        adjusting = true
+                        dragCorner = -1
+                        AppLog.add("گوشه‌ها: تنظیم دستی شروع شد — " + ManualCorners.describe(seed))
+                    }
+                }
+            ) {
+                Text(
+                    if (adjusting) "پایان" else "گوشه‌ها",
+                    color = if (adjusting) OverlayColors.ready else Color.White
+                )
+            }
             IconButton(
                 onClick = { flashMode = (flashMode + 1) % 3 },
                 modifier = Modifier.size(48.dp)
@@ -1300,14 +1413,41 @@ private fun bitmapToGrayRotated(src: android.graphics.Bitmap, rotation: Int): Gr
  * because the scanner validates it against the pixels and a bad one only costs
  * a rejected candidate.
  */
+private const val CORNER_GRAB_PX = 64f
+
 private fun hintQuad(
     overlay: ScanOverlay,
     captureW: Int,
-    captureH: Int
+    captureH: Int,
+    manualWidget: FloatArray? = null,
+    widgetW: Int = 0,
+    widgetH: Int = 0
 ): DocumentDetector.Quad? {
-    val q = overlay.frameQuad ?: return null
+    // A corner the user dragged is known in *widget* coordinates (the preview
+    // box), while the pipeline works in the analyser's frame.  The map between
+    // the two is fitted from the detected quad, which is known in both; when
+    // there is no detected quad to fit against, the frame and the widget share
+    // an aspect ratio and a pure scale is right.
+    val manualFrame = when {
+        manualWidget == null -> null
+        overlay.frameQuad != null && overlay.documentQuad != null ->
+            QuadAffine.manualToFrame(overlay.frameQuad!!, overlay.documentQuad!!, manualWidget)
+        widgetW > 0 && widgetH > 0 && overlay.frameW > 0 && overlay.frameH > 0 ->
+            QuadAffine.scaleTo(
+                manualWidget,
+                overlay.frameW.toFloat() / widgetW,
+                overlay.frameH.toFloat() / widgetH
+            )
+        else -> null
+    }
+    if (manualFrame != null) {
+        AppLog.add("برش: گوشه‌های دستی — " + ManualCorners.describe(manualFrame))
+    }
+    val q = manualFrame ?: overlay.frameQuad ?: return null
     if (overlay.frameW <= 0 || overlay.frameH <= 0) return null
-    if (overlay.stage == ScanStage.SEARCHING_DOCUMENT) return null
+    // The stage gate is about a search that has not finished; corners placed by
+    // the user are an answer, not a guess, so they are used regardless.
+    if (manualFrame == null && overlay.stage == ScanStage.SEARCHING_DOCUMENT) return null
     // The analysis frame and the still rarely have the same aspect ratio on a
     // real phone (the device log shows 1088x1088 against 4080x3060), and the old
     // code discarded the hint whenever they differed — so a locked preview never
