@@ -36,6 +36,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
@@ -70,6 +72,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -83,6 +86,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.Image
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ir.atieh.formocr.data.TrainingSampleEntity
 import ir.atieh.formocr.pipeline.Gray
@@ -122,7 +127,12 @@ fun TrainingCenterScreen(
     onBack: () -> Unit,
     onNewSample: () -> Unit,
     onModels: () -> Unit,
-    onLayoutEditor: () -> Unit = {}
+    onLayoutEditor: () -> Unit = {},
+    onCellWorkspace: () -> Unit = {},
+    onFreeRegions: () -> Unit = {},
+    onHome: () -> Unit = onBack,
+    onScans: () -> Unit = onBack,
+    onSettings: () -> Unit = onBack
 ) {
     val samples by vm.samples.collectAsStateWithLifecycle()
     val counts by vm.counts.collectAsStateWithLifecycle()
@@ -138,7 +148,9 @@ fun TrainingCenterScreen(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri: Uri? -> uri?.let { vm.exportDataset(it, appVersion) { msg -> lastExport = msg } } }
 
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -178,14 +190,24 @@ fun TrainingCenterScreen(
             LazyColumn(
                 Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                    start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp
+                    start = ir.atieh.formocr.ui.theme.FormOcrSpacing.screen,
+                    end = ir.atieh.formocr.ui.theme.FormOcrSpacing.screen,
+                    top = 8.dp,
+                    bottom = ir.atieh.formocr.ui.theme.navContentInset()
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 item {
                     MessageCard(message ?: lastExport, onDismiss = { vm.dismissMessage(); lastExport = null })
                 }
+                item {
+                    WorkspaceCard(
+                        onCells = onCellWorkspace,
+                        onFree = onFreeRegions
+                    )
+                }
                 item { CountsCard(counts) }
+                item { TrainingStages(dataset != null, counts) }
                 item {
                     ActionGrid(
                         onNewSample = onNewSample,
@@ -196,6 +218,8 @@ fun TrainingCenterScreen(
                         canExport = dataset != null
                     )
                 }
+                item { DatasetImportCard(vm) }
+                item { TrainingSyncCard(vm, appVersion) }
                 dataset?.let { d ->
                     item { DatasetCard(d) }
                 }
@@ -234,6 +258,25 @@ fun TrainingCenterScreen(
                 }
             }
         }
+    }
+
+    ir.atieh.formocr.ui.theme.AppNavBar(
+        items = ir.atieh.formocr.ui.MainNavItems,
+        selected = 2,
+        onSelect = { i ->
+            when (i) {
+                0 -> onHome()
+                1 -> onScans()
+                3 -> onSettings()
+            }
+        },
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(
+                horizontal = ir.atieh.formocr.ui.theme.FormOcrSpacing.screen,
+                vertical = ir.atieh.formocr.ui.theme.FormOcrSpacing.navMargin
+            )
+    )
     }
 
     editing?.let { row ->
@@ -315,6 +358,68 @@ private fun StatBox(label: String, value: Int, color: Color, modifier: Modifier 
     }
 }
 
+/**
+ * The four stages, named separately on purpose.
+ *
+ * «ساخت مجموعه» and «آموزش» used to sit next to each other with no explanation,
+ * which invited the reading that the button trained something. It does not: the
+ * phone collects and audits data, the training run happens on a computer, and the
+ * result comes back as an ONNX file that must pass the inspector before it is
+ * even listed. The strip says exactly that, and each stage shows whether the
+ * current state satisfies it.
+ */
+@Composable
+private fun TrainingStages(datasetBuilt: Boolean, counts: TrainingViewModel.Counts) {
+    val verified = counts.verified
+    val stages = listOf(
+        Triple("۱ دادهٔ آموزشی", "$verified نمونهٔ تأییدشده", verified > 0),
+        Triple("۲ ساخت مجموعه", if (datasetBuilt) "آماده روی دیسک" else "ساخته نشده", datasetBuilt),
+        Triple("۳ آموزش", "روی رایانه (tools/training)", false),
+        Triple("۴ نصب و ارزیابی", "فایل ONNX از حافظه", false)
+    )
+    Surface(
+        shape = RoundedCornerShape(ir.atieh.formocr.ui.theme.FormOcrRadius.cardSmall),
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, ir.atieh.formocr.ui.theme.FormOcrColors.hairline)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("مسیر چهارمرحله‌ای", style = MaterialTheme.typography.titleSmall)
+            stages.forEach { (name, detail, done) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        if (done) Icons.Default.CheckCircle else Icons.Default.Info,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = if (done) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.width(104.dp),
+                        maxLines = 1
+                    )
+                    Text(
+                        detail,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Text(
+                "این گوشی هیچ آموزشی اجرا نمی‌کند و نوار پیشرفتی هم نشان نمی‌دهد؛ " +
+                    "شمارش نمونه‌ها و سنجه‌ها واقعی است و مدل تازه فقط پس از نصبِ سنجیده‌شده فعال می‌شود.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
 @Composable
 private fun ActionGrid(
     onNewSample: () -> Unit,
@@ -325,14 +430,18 @@ private fun ActionGrid(
     canExport: Boolean
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // The first button is the flow the user actually asked for: scan a form,
+        // have the table proposed for you, then tap cells and write the correct
+        // text.  The free-region editor still exists for a crop that has no
+        // table in it, but it is no longer the way in.
         Button(
-            onClick = onNewSample,
+            onClick = onLayoutEditor,
             modifier = Modifier.fillMaxWidth().height(50.dp),
             shape = RoundedCornerShape(18.dp)
         ) {
-            Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+            Icon(Icons.Default.Edit, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text("نمونهٔ تازه از تصویر")
+            Text("۱ برگه را اسکن کن، خانه‌ها را برچسب بزن")
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(
@@ -342,7 +451,7 @@ private fun ActionGrid(
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("ساخت مجموعه", fontSize = 13.sp)
+                Text("۲ ساخت مجموعه", fontSize = 13.sp)
             }
             OutlinedButton(
                 onClick = onExport,
@@ -352,17 +461,17 @@ private fun ActionGrid(
             ) {
                 Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("برون‌بری زیپ", fontSize = 13.sp)
+                Text("۴ برون‌بری زیپ", fontSize = 13.sp)
             }
         }
         OutlinedButton(
-            onClick = onLayoutEditor,
+            onClick = onNewSample,
             modifier = Modifier.fillMaxWidth().height(46.dp),
             shape = RoundedCornerShape(18.dp)
         ) {
-            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("ساختار جدول: برچسب‌گذاری یک برگه", fontSize = 13.sp)
+            Text("۳ ناحیهٔ آزاد از تصویر (بدون جدول‌بندی)", fontSize = 13.sp)
         }
         OutlinedButton(
             onClick = onModels,
@@ -371,7 +480,7 @@ private fun ActionGrid(
         ) {
             Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("مدیریت مدل‌ها", fontSize = 13.sp)
+            Text("نصب و مدیریت مدل", fontSize = 13.sp)
         }
     }
 }
@@ -758,6 +867,255 @@ private fun RegionPicker(
 }
 
 // ===========================================================================
+// Dataset lane and model delivery
+// ===========================================================================
+
+/**
+ * «بررسی بستهٔ مجموعه» — the dataset lane.
+ *
+ * A dataset zip arrives from another phone, a backup or a colleague, and it is
+ * checked here: manifest, images, labels, categories, splits, per-model counts,
+ * and whether anything would leak from training into the test set.  Nothing is
+ * installed and nothing is copied into the app; the report is the whole product
+ * of this button, which is why the button does not say «وارد کردن».
+ */
+/**
+ * The entry to the visual workspace.
+ *
+ * The two buttons are the two modes, and the free-region one carries the exact
+ * label the request asked for — «سه ناحیه آزاد از تصویر (بدون جدول‌بندی)» — because
+ * that sentence is the promise: no template, no row/column counts, three regions.
+ */
+@Composable
+private fun WorkspaceCard(onCells: () -> Unit, onFree: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.size(8.dp))
+                Text("کارگاه تصویری", style = MaterialTheme.typography.titleSmall)
+            }
+            Text(
+                "یک تصویر دلخواه باز کنید؛ جدول خودکار پیدا می‌شود و روی هر خانه که بزنید همان " +
+                    "خانه با موتور OCR همین برنامه خوانده می‌شود. غلط را اصلاح کنید تا نمونهٔ " +
+                    "آموزش ساخته شود.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(
+                onClick = onCells,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) { Text("خانه‌های جدول (تشخیص خودکار)", maxLines = 1) }
+            OutlinedButton(
+                onClick = onFree,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) { Text("سه ناحیه آزاد از تصویر (بدون جدول‌بندی)", maxLines = 2) }
+        }
+    }
+}
+
+/**
+ * A dataset zip arriving from another phone, a backup or a colleague, checked
+ * here: manifest, images, labels, categories, splits, per-model counts, and
+ * whether anything would leak from training into the test set. Nothing is
+ * installed and nothing is copied; the report is the whole product of this
+ * button, which is why the button does not say «وارد کردن».
+ */
+@Composable
+private fun DatasetImportCard(vm: TrainingViewModel) {
+    val report by vm.datasetReport.collectAsStateWithLifecycle()
+    val busy by vm.editorBusy.collectAsStateWithLifecycle()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        uri?.let { vm.inspectDataset(it) }
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("مجموعهٔ آموزش (بستهٔ زیپ)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "این مسیر فقط مجموعه را می‌خواند و بررسی می‌کند: manifest، فایل‌های تصویر، متن‌ها، " +
+                    "دسته‌ها و بخش‌های آموزش/اعتبارسنجی/آزمون. هیچ مدلی اینجا نصب نمی‌شود و هیچ " +
+                    "چیزی بیرون از گوشی نمی‌رود.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedButton(
+                onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("بررسی بستهٔ مجموعه", maxLines = 1)
+            }
+            report?.let { r ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(r.summaryFa(), style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "هدف: ${r.target} · برگه: ${TrainingViewModel.fa(r.groups)} · دسته‌ها: " +
+                            r.categories.entries.joinToString("، ") { "${it.key}=${TrainingViewModel.fa(it.value)}" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (r.trainable) {
+                        Text(
+                            "برای آموزش پذیرفتنی است" + (if (r.small) " (کوچک)" else ""),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    r.problems.forEach {
+                        Text("• $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    r.warnings.forEach {
+                        Text("• $it", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * «بارگذاری و آموزش خودکار» — the lane that replaces shipping an APK for every
+ * model.
+ *
+ * The samples stay on the phone until GitHub has definitely received the zip; the
+ * workflow then trains, evaluates against the production model, verifies the ONNX
+ * with ONNX Runtime and publishes the result, which arrives back through
+ * [ModelUpdateCard] without any new APK.
+ */
+@Composable
+private fun TrainingSyncCard(vm: TrainingViewModel, appVersion: String) {
+    val steps by vm.uploadSteps.collectAsStateWithLifecycle()
+    val upload by vm.upload.collectAsStateWithLifecycle()
+    val busy by vm.editorBusy.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    var readiness by remember { mutableStateOf(false to "در حال خواندن تنظیمات…") }
+    LaunchedEffect(upload) { readiness = vm.uploadReadiness() }
+
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("آموزش خودکار (GitHub Actions)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "مجموعهٔ تأییدشده به مخزن GitHub فرستاده می‌شود؛ آنجا آموزش، ارزیابی و بسته‌بندی " +
+                    "انجام می‌شود و مدل تأییدشده بدون نصب APK تازه به گوشی می‌آید. " +
+                    "نمونه‌ها تا تأیید بارگذاری روی گوشی می‌مانند.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                readiness.second,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (readiness.first) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(
+                onClick = { vm.uploadDataset(appVersion) },
+                enabled = readiness.first && !busy,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (busy) "در حال بارگذاری…" else "بارگذاری مجموعه و شروع آموزش", maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = { vm.refreshUploadState() },
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) { Text("تازه‌سازی وضعیت بارگذاری", maxLines = 1) }
+            upload?.let {
+                Text(it.describeFa(), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (steps.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    steps.forEach { st ->
+                        Text("• ${st.name}: ${st.detail}", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+            Text(
+                "تنظیمات مخزن و توکن: تنظیمات ← همگام‌سازی آموزش" +
+                    if (readiness.first) "" else " (اکنون: ${context.applicationContext.packageName})",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/**
+ * «به‌روزرسانی مدل» — the delivery half of the loop.
+ *
+ * Check → download → SHA-256 → ONNX Runtime trial run → install as trial →
+ * promotion gate.  A model that fails any step never replaces the one that is
+ * running, and the previous model stays available as the rollback.
+ */
+@Composable
+private fun ModelUpdateCard(vm: TrainingViewModel) {
+    val state by vm.update.collectAsStateWithLifecycle()
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("به‌روزرسانی مدل OCR", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "مدل تازه با نصب APK نمی‌آید: از GitHub دانلود می‌شود، اثر انگشت SHA-256 آن بررسی " +
+                    "می‌شود، با ONNX Runtime روی همین گوشی اجرا می‌شود و تنها اگر از دروازهٔ ارتقا " +
+                    "بگذرد فعال می‌شود؛ در غیر این صورت نسخهٔ فعلی سر جایش می‌ماند.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            when (val s = state) {
+                is TrainingViewModel.UpdateState.Checking -> Text(s.message, style = MaterialTheme.typography.labelMedium)
+                is TrainingViewModel.UpdateState.Available -> {
+                    Text(s.messageFa, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "نصب‌شده: ${s.installed ?: "—"} · منتشرشده: ${s.entry.version}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = { vm.installLatestModel() },
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        shape = RoundedCornerShape(16.dp)
+                    ) { Text("دانلود، بررسی و نصب", maxLines = 1) }
+                }
+                is TrainingViewModel.UpdateState.UpToDate ->
+                    Text(s.messageFa, style = MaterialTheme.typography.labelMedium)
+                is TrainingViewModel.UpdateState.Working -> {
+                    Text("در حال کار…", style = MaterialTheme.typography.labelMedium)
+                    s.steps.takeLast(6).forEach {
+                        Text("• ${it.name}: ${it.detail}", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                is TrainingViewModel.UpdateState.Done -> {
+                    Text(s.messageFa, style = MaterialTheme.typography.labelMedium,
+                        color = if (s.promoted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    s.reasons.forEach {
+                        Text("• $it", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                is TrainingViewModel.UpdateState.Failed -> {
+                    Text(s.messageFa, style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error)
+                }
+                TrainingViewModel.UpdateState.Idle -> {}
+            }
+            OutlinedButton(
+                onClick = { vm.checkModelUpdate() },
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(16.dp)
+            ) { Text("بررسی به‌روزرسانی", maxLines = 1) }
+        }
+    }
+}
+
+// ===========================================================================
 // Model manager
 // ===========================================================================
 
@@ -774,9 +1132,31 @@ fun ModelManagerScreen(vm: TrainingViewModel, onBack: () -> Unit) {
     val message by vm.message.collectAsStateWithLifecycle()
     var confirmRollback by remember { mutableStateOf(false) }
 
+    // Two pickers, because a model is two files: the graph, and (for text) the
+    // character table it was trained against. The graph is held until the user
+    // either attaches the charset or explicitly installs without one.
+    var pendingOnnx by remember { mutableStateOf<Uri?>(null) }
+    var pendingName by remember { mutableStateOf<String?>(null) }
+    var confirmDelete by remember { mutableStateOf<ir.atieh.formocr.pipeline.training.ModelCard?>(null) }
+    val importReport by vm.importReport.collectAsStateWithLifecycle()
     val importer = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri: Uri? -> uri?.let { vm.importModel(it) } }
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            pendingOnnx = uri
+            pendingName = uri.lastPathSegment?.substringAfterLast('/')
+        }
+    }
+    val charsetPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        val onnx = pendingOnnx
+        if (uri != null && onnx != null) {
+            vm.importModel(onnx, charsetUri = uri)
+            pendingOnnx = null
+            pendingName = null
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -799,33 +1179,110 @@ fun ModelManagerScreen(vm: TrainingViewModel, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item { MessageCard(message, onDismiss = { vm.dismissMessage() }) }
+            item { ModelUpdateCard(vm) }
             item {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("مدل‌ها", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text(
-                            "مدلی که با tools/training آموزش دیده و ارزیابی شده را از فایل زیپ نصب کنید. " +
-                                "مدل تازه همیشه «آزمایشی» است و تنها با سنجهٔ بهتر و بدون افت در دسته‌های دیگر فعال می‌شود.",
+                            "فایل ONNX را از حافظهٔ گوشی نصب کنید — به همراه فایل نویسه‌ها (charset) یا " +
+                                "در یک بستهٔ zip. پیش از نصب، ساختار گراف خوانده می‌شود، ورودی/خروجی با " +
+                                "قرارداد خواننده سنجیده می‌شود و مدل یک‌بار واقعاً اجرا می‌شود؛ اگر هر کدام " +
+                                "رد شود، نصب انجام نمی‌شود.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = { importer.launch("application/zip") },
-                                shape = RoundedCornerShape(18.dp)
+                        if (pendingOnnx != null) {
+                            Card(
+                                colors = androidx.compose.material3.CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer
+                                )
                             ) {
-                                Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("نصب مدل", fontSize = 12.sp)
+                                Column(Modifier.padding(12.dp)) {
+                                    Text(
+                                        "فایل انتخاب‌شده: ${pendingName ?: "—"}",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                    Text(
+                                        "برای مدل متن، فایل نویسه‌ها لازم است؛ بدون آن تعداد کلاس‌ها " +
+                                            "قابل بررسی نیست.",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = { charsetPicker.launch(arrayOf("text/plain", "*/*")) },
+                                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                                            shape = RoundedCornerShape(16.dp)
+                                        ) { Text("انتخاب نویسه‌ها و نصب", maxLines = 1) }
+                                        OutlinedButton(
+                                            onClick = {
+                                                vm.importModel(pendingOnnx!!)
+                                                pendingOnnx = null
+                                                pendingName = null
+                                            },
+                                            modifier = Modifier.fillMaxWidth().height(46.dp),
+                                            shape = RoundedCornerShape(16.dp)
+                                        ) { Text("نصب بدون نویسه‌ها", maxLines = 1) }
+                                        OutlinedButton(
+                                            onClick = { pendingOnnx = null; pendingName = null },
+                                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                                            shape = RoundedCornerShape(16.dp)
+                                        ) { Text("انصراف", maxLines = 1) }
+                                    }
+                                }
                             }
-                            OutlinedButton(
-                                onClick = { confirmRollback = true },
-                                shape = RoundedCornerShape(18.dp)
+                        }
+                        if (importReport.steps.isNotEmpty()) {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        MaterialTheme.colorScheme.surfaceVariant,
+                                        RoundedCornerShape(14.dp)
+                                    )
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("بازگشت به نسخهٔ قبل", fontSize = 12.sp)
+                                importReport.steps.forEach { (step, detail) ->
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Text(
+                                            step,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            detail,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 4,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
+                        }
+                        Button(
+                            onClick = {
+                                importer.launch(
+                                    arrayOf("application/octet-stream", "application/zip", "*/*")
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("نصب مدل از حافظه", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { confirmRollback = true },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("بازگشت به نسخهٔ قبل", maxLines = 1)
                         }
                     }
                 }
@@ -854,7 +1311,12 @@ fun ModelManagerScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                 }
                 items(cards, key = { it.id }) { card ->
                     val gate = if (card.status == ModelStatus.TRIAL) vm.gateFor(card.id) else null
-                    ModelCardView(card = card, gate = gate, onPromote = { vm.promoteModel(card.id) })
+                    ModelCardView(
+                        card = card,
+                        gate = gate,
+                        onPromote = { vm.promoteModel(card.id) },
+                        onDelete = { confirmDelete = card }
+                    )
                 }
             }
         }
@@ -881,13 +1343,34 @@ fun ModelManagerScreen(vm: TrainingViewModel, onBack: () -> Unit) {
             dismissButton = { TextButton(onClick = { confirmRollback = false }) { Text("انصراف") } }
         )
     }
+
+    confirmDelete?.let { card ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("حذف مدل «${card.name}»؟") },
+            text = {
+                Text(
+                    "فایل مدل و فایل نویسه‌های آن از حافظهٔ داخلی پاک می‌شوند. " +
+                        "مدلی که در حال استفاده است حذف نمی‌شود؛ اول باید نسخهٔ قبلی را فعال کنید."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deleteModel(card.id)
+                    confirmDelete = null
+                }) { Text("حذف", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("انصراف") } }
+        )
+    }
 }
 
 @Composable
 private fun ModelCardView(
     card: ir.atieh.formocr.pipeline.training.ModelCard,
     gate: ir.atieh.formocr.pipeline.training.PromotionGate.Decision?,
-    onPromote: () -> Unit
+    onPromote: () -> Unit,
+    onDelete: () -> Unit = {}
 ) {
     val statusColor = when (card.status) {
         ModelStatus.PRODUCTION -> ReviewColors.confident
@@ -932,14 +1415,21 @@ private fun ModelCardView(
                 )
             }
             if (card.status == ModelStatus.TRIAL) {
-                Button(
-                    onClick = onPromote,
-                    enabled = gate?.promote == true,
-                    shape = RoundedCornerShape(18.dp)
-                ) {
-                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("فعال‌سازی این نسخه", fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onPromote,
+                        enabled = gate?.promote == true,
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("فعال‌سازی این نسخه", fontSize = 12.sp)
+                    }
+                    OutlinedButton(onClick = onDelete, shape = RoundedCornerShape(18.dp)) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("حذف", fontSize = 12.sp)
+                    }
                 }
             }
         }

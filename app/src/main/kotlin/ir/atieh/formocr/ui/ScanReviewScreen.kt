@@ -15,12 +15,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowForward
@@ -238,9 +240,14 @@ fun ScanReviewScreen(
                         }.forEach { add(it) }
                     }
                     if (warnings.isNotEmpty()) {
+                        // Capped and scrollable: five warnings used to push the
+                        // review buttons below the screen edge on a 640dp-tall
+                        // phone, which read as "the button disappeared".
                         Column(
                             Modifier
                                 .fillMaxWidth()
+                                .heightIn(max = 118.dp)
+                                .verticalScroll(rememberScrollState())
                                 .padding(horizontal = 16.dp, vertical = 4.dp)
                                 .background(OverlayColors.caution.copy(alpha = 0.20f), RoundedCornerShape(18.dp))
                                 .padding(10.dp)

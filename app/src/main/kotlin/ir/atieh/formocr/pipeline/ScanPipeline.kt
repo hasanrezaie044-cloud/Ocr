@@ -137,7 +137,16 @@ object ScanPipeline {
         source: Gray,
         hint: DocumentDetector.Quad? = null,
         allowExtent: Boolean = true,
-        requestedLongEdge: Int = TARGET_LONG_EDGE
+        requestedLongEdge: Int = TARGET_LONG_EDGE,
+        /**
+         * How the display/PDF copy is enhanced.
+         *
+         * It comes from the user's processing setting, so turning enhancement
+         * off really produces the untouched rectified page instead of silently
+         * still applying SMART.  The OCR input is [Result.ocr] and is not
+         * affected by this — reading accuracy does not depend on the look.
+         */
+        presentMode: ScanMode = ScanMode.SMART
     ): Result {
         val t0 = System.currentTimeMillis()
         val notes = ArrayList<String>(6)
@@ -344,8 +353,9 @@ object ScanPipeline {
         notes.add("ورودی OCR: ${choice.labelFa}")
 
         // ---- display / PDF version, and its rotation ---------------------
-        val corrected = runCatching { Enhancer.present(rectified, ScanMode.SMART) }
+        val corrected = runCatching { Enhancer.present(rectified, presentMode) }
             .getOrElse { rectified }
+        notes.add("نمایش/PDF: ${presentMode.labelFa}")
         val displayRotation = orientationOf(rectified)
         if (displayRotation != 0) notes.add("صفحه در نمایش ۱۸۰ درجه چرخانده شد")
 

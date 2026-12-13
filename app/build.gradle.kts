@@ -13,8 +13,8 @@ android {
         applicationId = "ir.atieh.formocr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "1.12.0"
+        versionCode = 29
+        versionName = "1.16.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -73,7 +73,22 @@ android {
             } else if (bundled.exists()) {
                 storeFile = bundled
                 storeType = "pkcs12"
-                storePassword = envOrNull("RELEASE_KEYSTORE_PASSWORD") ?: "formocr2026"
+                val secretPassword = envOrNull("RELEASE_KEYSTORE_PASSWORD")
+                if (secretPassword == null) {
+                    // The bundled key keeps update compatibility (same certificate),
+                    // but its password is in this file, which means anyone with the
+                    // repository can sign an APK that installs over a user's.  That
+                    // is a known, recorded risk (docs/AUDIT-1.16.0.md, SEC-1) with a
+                    // one-step fix that only a repository owner can make: add the
+                    // RELEASE_KEYSTORE_PASSWORD secret.  Saying so out loud in the CI
+                    // log beats leaving it to be discovered.
+                    println(
+                        "::warning::release APK uses the bundled keystore with its built-in " +
+                            "password; set RELEASE_KEYSTORE_PASSWORD (and RELEASE_KEY_ALIAS) " +
+                            "to take the password out of the repository"
+                    )
+                }
+                storePassword = secretPassword ?: "formocr2026"
                 keyAlias = envOrNull("RELEASE_KEY_ALIAS") ?: "formocr"
                 keyPassword = envOrNull("RELEASE_KEY_PASSWORD") ?: "formocr2026"
             } else {
@@ -127,6 +142,19 @@ android {
             excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES")
         }
     }
+    // A failing test in CI must say *what* failed.  Without this, the log shows
+    // only "AssertionError at File.kt:58" and the message — the numbers, the
+    // Persian explanation — is lost with the HTML report.
+    testOptions {
+        unitTests.all {
+            it.testLogging {
+                events("failed", "skipped")
+                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+                showStandardStreams = true
+            }
+        }
+    }
+
     testOptions {
         unitTests.isReturnDefaultValues = true
     }
@@ -166,6 +194,20 @@ dependencies {
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
+
+    // Document scanning (Google ML Kit Document Scanner).
+    //
+    // This is the *camera* stage only: edge detection, cropping, perspective
+    // correction and the scanner's own enhancement, returned as JPEG (and PDF)
+    // pages.  Recognition stays with the app's own engines — PaddleOCR for
+    // Persian text, the CRNN for digits, Tesseract as the fallback — because the
+    // whole point of this app is that the forms never leave the phone and the
+    // reading is measurable.  ML Kit text recognition is deliberately NOT used.
+    //
+    // The scanner UI lives in Google Play Services, so it can be missing on a
+    // device without up-to-date GMS; the launcher checks and says so instead of
+    // crashing.  See ui/MlKitScanner.kt.
+    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
 
     // Document file access + export
     implementation("androidx.documentfile:documentfile:1.0.1")

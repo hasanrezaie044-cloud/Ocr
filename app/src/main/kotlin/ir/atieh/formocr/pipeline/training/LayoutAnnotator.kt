@@ -89,10 +89,35 @@ class LayoutAnnotator(
     val canRedo: Boolean get() = redoStack.isNotEmpty()
 
     /** Cell containing a normalised point, or null when it is outside the grid. */
+    /**
+     * The cell under a tap, **tightest first**.
+     *
+     * `firstOrNull` over the proposed cells is what made a tap in the third row
+     * open the second: a proposal can contain overlapping spans (a merged cell
+     * that also emitted its children, or two rows whose spans share a border
+     * pixel), and the first entry in list order — not the cell under the finger
+     * — then won.  The device report of 2026-12-12 shows the two answers
+     * alternating between taps a few pixels apart, which is exactly a list-order
+     * hit test over overlapping spans.
+     *
+     * Ordering by area (smallest first) makes the hit test depend on the
+     * geometry under the finger and nothing else, and [rewrite] keeps the span
+     * list free of duplicates when boundaries are edited.
+     */
     fun cellAt(xFraction: Float, yFraction: Float): CellSpan? {
         val r = rowIndexAt(yFraction) ?: return null
         val c = colIndexAt(xFraction) ?: return null
-        return cells.firstOrNull { it.contains(r, c) }
+        var best: CellSpan? = null
+        var bestArea = Int.MAX_VALUE
+        for (cell in cells) {
+            if (!cell.contains(r, c)) continue
+            val area = (cell.row1 - cell.row0 + 1) * (cell.col1 - cell.col0 + 1)
+            if (area < bestArea) {
+                bestArea = area
+                best = cell
+            }
+        }
+        return best
     }
 
     fun rowIndexAt(yFraction: Float): Int? = indexAt(rows, yFraction, rowCount)

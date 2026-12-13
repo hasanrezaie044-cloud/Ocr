@@ -250,9 +250,78 @@ object DateSkeleton {
      *         guess.
      */
     fun decode(cell: Gray, recognizer: DigitRecognizer?, singleChar: TextEngine?): Outcome? {
-        decodePrepared(primaryPrep(cell), recognizer, singleChar)?.let { return it }
+        val primary = primaryPrep(cell)
+        /*
+         * The small-cell trap, and the reason this guard exists.
+         *
+         * Every classification in [slotsOf] is a *ratio* of the cell — the
+         * dot-zero is "under 42 % of the fifth tallest component".  On a 36 px
+         * cell (what a rectified A4 form gives this table at the pipeline's
+         * working width) a dot-zero is two pixels across; one pixel of
+         * threshold noise lifts it over [DOT_FRAC] and it is then handed to the
+         * engines as a full glyph.  The device report of 2026-12-12 shows
+         * exactly that on a cell printed «۱۴۰۵/۰۷/۰۵»: the reader answered
+         * «۱۴۰۶/۰۷/۲۸», i.e. the dot before the day's «۵» became a «۲» and the
+         * «۵» became an «۸» — a *plausible, wrong* date, which is the one
+         * failure this app must never produce.
+         *
+         * So on a short cell the primary preparation is only trusted when an
+         * independent one agrees with its slot *outline*, i.e. when both agree
+         * on which components are dots, which are separators and which are
+         * glyphs.  Two different normalisations (a 64 px rescale and a 96 px
+         * rescale, say) have no reason to flip the same dot together.  When the
+         * outlines disagree the agreed preparation is decoded instead — and
+         * when nothing agrees, the primary decode is still returned but the
+         * cell is flagged, because a blank field the reviewer fills is worth
+         * more than an invented date.
+         */
+        if (cell.h < SMALL_HEIGHT) {
+            val primaryOutline = outlinePrepared(primary)
+            val agreed = consensus(cell)
+            if (agreed != null) {
+                val agreedOutline = outlinePrepared(agreed)
+                if (primaryOutline != null && agreedOutline != null &&
+                    primaryOutline != agreedOutline
+                ) {
+                    // Two independent preparations agree on a different layout
+                    // than the one the primary preparation proposed: that is the
+                    // dot-vs-glyph flip, and the agreed one wins.
+                    decodePrepared(agreed, recognizer, singleChar)?.let { out ->
+                        return Outcome(
+                            out.canonical, needsReview = true,
+                            detail = out.detail + "؛ ساختار کوچک؛ دو آماده‌سازی هم‌داستان نبودند" +
+                                " (${primaryOutline} در برابر ${agreedOutline})",
+                            trace = out.trace
+                        )
+                    }
+                    return null
+                }
+            }
+        }
+        decodePrepared(primary, recognizer, singleChar)?.let { return it }
         val agreed = consensus(cell) ?: return null
         return decodePrepared(agreed, recognizer, singleChar)
+    }
+
+    /**
+     * Every slot outline this cell produces, for the log.
+     *
+     * A refused date says nothing on its own: the reason can be a bad crop, a
+     * dot-zero that grew into a glyph, a segmenter that saw eleven components or
+     * an engine that abstained.  The outlines separate those cases with no
+     * engine cost, so the next device report carries evidence instead of a
+     * blank cell.
+     */
+    fun diagnose(cell: Gray): String {
+        val parts = ArrayList<String>(8)
+        val primaryOutline = outlinePrepared(primaryPrep(cell))
+        parts.add("اصلی=${primaryOutline ?: "هیچ"}")
+        var i = 0
+        for (p in alternatives(cell)) {
+            i++
+            parts.add("آ$i=${outlinePrepared(p) ?: "هیچ"}")
+        }
+        return "اندازه=${cell.w}×${cell.h}؛ " + parts.joinToString("، ")
     }
 
     /**

@@ -20,7 +20,7 @@ import json
 import re
 from pathlib import Path
 
-from agentlib import Finding, StageResult, find, rel
+from agentlib import Finding, StageResult, find, host_of, network_lane, rel
 
 REQUIRED_ASSETS = {
     "app/src/main/assets/models/digits_crnn.onnx": 500_000,      # shipped: ~2.5 MB
@@ -48,9 +48,19 @@ def _assets(repo: Path) -> list[Finding]:
 
 
 def _offline(repo: Path) -> list[Finding]:
+    """No OCR ever leaves the device.
+
+    The model-download lane (`api.github.com`, `github.com`) is allowed because it
+    fetches a file and runs it locally; a cloud *inference* endpoint would make
+    the shipped OCR a service call, and that stays an error.
+    """
     out: list[Finding] = []
+    _ok, lane, _problems = network_lane(repo)
     for path in sorted((repo / "app/src/main/kotlin").rglob("*.kt")):
         for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+            host = host_of(line)
+            if host and host in lane:
+                continue
             for match in CLOUD_HINTS.finditer(line):
                 out.append(Finding("error", "OCR-CLOUD-CALL", f"cloud endpoint in the app: {match.group(0)}", rel(path), number))
     return out

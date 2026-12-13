@@ -548,3 +548,68 @@ cells now appear under «فقط نامطمئن‌ها» and in the confidence re
 * **Handwritten digits at ~46 px are still misread about a third of the time.**
   Consensus catches the dates that contradict the page; it cannot recover a ۷
   read as a ۲ when the neighbours are consistent.
+
+---
+
+## 10. The Google Document Scanner, and what «مشکلی پیش آمد» actually means
+
+The scanner screen can be handled by Google's ML Kit Document Scanner, which
+returns cropped page images and a PDF. On a device with
+`play-services-mlkit-document-scanner:16.0.0-beta1` pressing the button produced
+Google's own message — «Something went wrong, please try again later» — and the
+app said nothing at all, because the launch result was reduced to a single
+`RESULT_OK` check.
+
+### 10.1 Why the app was silent
+
+| what happened | what the app saw | what the user saw |
+|---|---|---|
+| Play Services too old for the scanner module | `RESULT_CANCELED`, no data | nothing |
+| the module download failed (no network, no disk, MDD error) | `RESULT_CANCELED`, no data | nothing |
+| Google's scanner hit an internal error | `RESULT_CANCELED`, no data | Google's generic screen |
+| the user pressed back | `RESULT_CANCELED`, no data | — |
+
+Three different faults and one normal termination were all the same value. The
+`ActivityResultContract` for `GmsDocumentScanning` wraps failures in an
+`ApiException`; that exception was never read, so its status code — the one thing
+that says *which* fault it was — was thrown away.
+
+### 10.2 What 1.15.0 does
+
+1. **Preflight, before Google's UI opens.** `GoogleApiAvailability
+   .isGooglePlayServicesAvailable` and the installed GMS version are logged, and a
+   non-`SUCCESS` code becomes a `ScannerFailure` with its Persian remedy instead
+   of a screen that fails later with no explanation.
+2. **A taxonomy, not a boolean.**
+   `PLAY_SERVICES_MISSING · OUTDATED · DISABLED · MODULE_UNAVAILABLE ·
+   MODULE_DOWNLOAD_FAILED · NO_DISK_SPACE · ACTIVITY_ERROR · UNKNOWN`, each with
+   its own Persian sentence and its own advice (update Play Services, free space,
+   connect once to download the module, …).
+3. **The real evidence is logged.** `logLine()` records kind, exception class,
+   status code, status name and message, and writes it to `CrashLog`, so a report
+   from a phone contains the number that identifies the fault.
+4. **Cancellation is not a failure.** `RESULT_CANCELED` without an exception is
+   treated as the user changing their mind: no error, no fallback.
+5. **A failure is never a dead end.** The message is shown and the app navigates
+   to its own CameraX capture screen, which has always worked — so a broken Google
+   path costs the user a retry, not the screen.
+6. **OCR stays local.** The scanner only captures: pages and the PDF come back as
+   images/pages, and recognition is done by the app's configured engine
+   (PP-OCRv5 / digit CRNN / Tesseract `fas`). Nothing is sent to Google for OCR.
+7. **Package visibility.** `<queries><package android:name="com.google.android.gms"/></queries>`
+   is declared, so on Android 11+ the app can report the actual GMS version
+   instead of "unknown".
+
+### 10.3 What is not proven
+
+The classification is a pure function of the exception and its status code, and
+the preflight path is unit-tested; the scanner itself has not been run on a device
+in this environment. If the message still appears, the
+log now contains a line like
+
+```
+اسکنر ML Kit: خطا · MODULE_DOWNLOAD_FAILED · class=ApiException · status=13 (ERROR) · …
+```
+
+and that line names the next step. **Claiming it is fixed on hardware would be a
+guess, and this document does not make it.**

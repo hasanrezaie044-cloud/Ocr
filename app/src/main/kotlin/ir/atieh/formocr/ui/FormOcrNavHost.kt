@@ -3,8 +3,11 @@ package ir.atieh.formocr.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -15,8 +18,8 @@ import androidx.navigation.compose.rememberNavController
 
 object Routes {
     const val HOME = "home"
+    const val SCANS = "scans"
     const val CAMERA = "camera"
-    const val IMPORT = "import"
     const val CROP = "crop"
     const val SCAN_REVIEW = "scan-review"
     const val REVIEW = "review/{id}"
@@ -26,6 +29,11 @@ object Routes {
     const val SAMPLE_EDITOR = "training/sample"
     const val MODELS = "training/models"
     const val LAYOUT_EDITOR = "training/layout"
+
+    /** The visual correction workspace: detected cells, and three free regions. */
+    const val CELL_WORKSPACE = "training/workspace?free={free}"
+
+    fun cellWorkspace(freeRegions: Boolean) = "training/workspace?free=$freeRegions"
 
     fun review(id: Long) = "review/$id"
 }
@@ -51,6 +59,8 @@ fun FormOcrNavHost(
     val pendingRotation by vm.pendingRotation.collectAsStateWithLifecycle()
     val scanning by vm.scanning.collectAsStateWithLifecycle()
     val sessionPages by vm.sessionPages.collectAsStateWithLifecycle()
+    val lastScanTrace by vm.lastScanTrace.collectAsStateWithLifecycle()
+    val openImageScale by vm.openImageScale.collectAsStateWithLifecycle()
     // Exporting writes to a content:// Uri through the ContentResolver, so it
     // needs a Context -- and it is suspend, because the write is IO.  The
     // handlers below are click callbacks, which are not coroutines, so they
@@ -91,38 +101,167 @@ fun FormOcrNavHost(
         }
     }
 
+    /**
+     * Google ML Kit Document Scanner — the capture stage for «اسکن تازه».
+     *
+     * The scanner hands back enhanced, already-rectified JPEG pages (plus a PDF
+     * copy of the same document).  The pages are handed to AppState as URIs — see
+     * `processScannerUris` — which decodes one page at a time, recognises it and
+     * releases it before the next, so the peak is one page of pixels.
+     *
+     * Nothing leaves the phone: the scanner runs inside Google Play Services on
+     * the device, the result is a local file, and the app itself has no network
+     * permission (the library's merged INTERNET node is removed in the manifest).
+     */
+    val scanner = rememberMlKitScanner(
+        onMessage = { message -> vm.reportError(message) },
+        // A scanner fault never leaves the user on a dead screen: the message
+        // says which fault it was in Persian, and the app's own camera opens so
+        // the scan can still happen.  The retry is the same pill on the home
+        // screen — no hidden state, no "try again" that does nothing.
+        onFailure = { failure ->
+            // The fallback is offered, not forced: «not ready» means the scanner
+            // works if the user taps again a moment later, and pushing the camera
+            // in that case is how a working button starts feeling broken.
+            val fallback = failure.kind.fallbackRecommended
+            vm.reportError(
+                failure.messageFa() +
+                    if (fallback && !failure.kind.needsNetwork) "\n(دوربین خود برنامه باز شد.)" else ""
+            )
+            if (fallback) {
+                runCatching { nav.navigate(Routes.CAMERA) { launchSingleTop = true } }
+            }
+        },
+        onCancelled = {
+            // Backing out is a decision: nothing to report, nothing to fall back
+            // to, and the scanner must be usable again immediately.
+            vm.reportError("اسکن لغو شد؛ هر وقت خواستید دوباره بزنید.")
+        },
+        onPages = { pages, pdf ->
+            scope.launch {
+                if (pdf != null) {
+                    // The scanner's own PDF of the very same pages is kept next to
+                    // the images: it is what the user gets if a page fails to read.
+                    val kept = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val dir = java.io.File(context.filesDir, "scanner").apply { mkdirs() }
+                            val out = java.io.File(dir, "scan_${System.currentTimeMillis()}.pdf")
+                            context.contentResolver.openInputStream(pdf)?.use { input ->
+                                out.outputStream().use { input.copyTo(it, 64 * 1024) }
+                            } ?: error("cannot open scanner PDF")
+                            out
+                        }.getOrElse { t ->
+                            ir.atieh.formocr.pipeline.AppLog.add("اسکنر ML Kit: PDF ذخیره نشد", t)
+                            null
+                        }
+                    }
+                    if (kept != null) {
+                        ir.atieh.formocr.pipeline.AppLog.add(
+                            "اسکنر ML Kit: PDF در ${kept.absolutePath} نگه داشته شد (${kept.length()} بایت)"
+                        )
+                    }
+                }
+                // The pages are handed over as URIs: AppState decodes one page,
+                // recognises it, and drops it before reading the next, so a
+                // ten-page scan never holds ten pages of pixels at once.
+                vm.processScannerUris(pages, "اسکن") { ids ->
+                    val first = ids.firstOrNull()
+                    if (first == null) {
+                        vm.reportError(
+                            "صفحه‌های اسکنر گرفته شد، ولی جدول فرم در هیچ‌کدام پیدا نشد. " +
+                                "صفحه را صاف، با نور یکنواخت و با کل جدول داخل کادر اسکن کنید."
+                        )
+                    } else {
+                        vm.open(first)
+                        nav.navigate(Routes.review(first)) { popUpTo(Routes.HOME) }
+                    }
+                }
+            }
+        }
+    )
+
+    // One set of system pickers for the whole host.  Home and the camera both
+    // open them directly: there is no «ورود تصویر» page in between any more.
+    val importer = rememberFormImport(
+        onImage = { gray, label -> start(gray, label, null, fromCamera = false) },
+        onError = { message -> vm.reportError(message) }
+    )
+
+    if (importer.pdfPages > 1) {
+        PdfPageSheet(
+            pages = importer.pdfPages,
+            fileName = importer.pdfName,
+            onPick = { page -> importer.choosePage(page) },
+            onDismiss = { importer.dismissPages() }
+        )
+    }
+
     NavHost(navController = nav, startDestination = Routes.HOME) {
         composable(Routes.HOME) {
-            HomeScreen(
+            val app = context.applicationContext as ir.atieh.formocr.FormOcrApp
+            var autoProcess by androidx.compose.runtime.remember {
+                androidx.compose.runtime.mutableStateOf(
+                    app.prefs.getBoolean(ir.atieh.formocr.FormOcrApp.PREF_AUTO_PROCESS, true)
+                )
+            }
+            HomeV5(
                 records = records,
                 progress = progress,
+                autoProcess = autoProcess,
+                busy = importer.busy,
                 onOpen = { id ->
                     vm.open(id)
                     nav.navigate(Routes.review(id))
                 },
                 onCamera = { nav.navigate(Routes.CAMERA) },
-                onImport = { nav.navigate(Routes.IMPORT) },
+                // The Play Services check touches the package manager, so it is
+                // done once per visit to the home screen, not per recomposition.
+                onScanner = { scanner.scan(10) },
+                scannerAvailable = remember { scanner.isAvailable() },
+                onGallery = { importer.pickImage() },
+                onPdf = { importer.pickDocument() },
+                onScans = { nav.navigate(Routes.SCANS) },
                 onSettings = { nav.navigate(Routes.SETTINGS) },
                 onTraining = { nav.navigate(Routes.TRAINING) },
-                onDelete = { vm.deleteRecord(it) },
-                onSearch = { q -> vm.search(q) },
+                onError = { vm.reportError(it) },
                 onDismissProgress = { vm.clearProgress() },
-                sessionCount = sessionPages.size,
-                onSessionShare = { export("PDF اسکن") { vm.shareSessionPdf() } },
-                onSessionClear = { vm.clearSessionPages() }
+                onToggleAutoProcess = {
+                    val next = !autoProcess
+                    app.prefs.edit()
+                        .putBoolean(ir.atieh.formocr.FormOcrApp.PREF_AUTO_PROCESS, next)
+                        .apply()
+                    autoProcess = next
+                    ir.atieh.formocr.pipeline.AppLog.add(
+                        "پردازش: حالت " + (if (next) "خودکار" else "دستی") + " از خانه"
+                    )
+                }
+            )
+        }
+        composable(Routes.SCANS) {
+            ScansV5(
+                records = records,
+                onOpen = { id ->
+                    vm.open(id)
+                    nav.navigate(Routes.review(id))
+                },
+                onDelete = { vm.deleteRecord(it) },
+                onRename = { id, title -> vm.rename(id, title) },
+                onShare = { id ->
+                    scope.launch {
+                        val ok = vm.sharePage(context, id)
+                        if (!ok) vm.reportError("تصویر این اسکن پیدا نشد و اشتراک گذاشته نشد.")
+                    }
+                },
+                onHome = { nav.navigate(Routes.HOME) { popUpTo(Routes.HOME) { inclusive = false } } },
+                onTraining = { nav.navigate(Routes.TRAINING) },
+                onSettings = { nav.navigate(Routes.SETTINGS) }
             )
         }
         composable(Routes.CAMERA) {
             CameraScreen(
                 onCaptured = { gray, hint -> start(gray, "دوربین", hint, fromCamera = true) },
                 onError = { message -> vm.reportError(message) },
-                onImport = { nav.navigate(Routes.IMPORT) },
-                onBack = { nav.popBackStack() }
-            )
-        }
-        composable(Routes.IMPORT) {
-            ImportScreen(
-                onPicked = { gray, label -> start(gray, label, null, fromCamera = false) },
+                onImport = { importer.pickImage() },
                 onBack = { nav.popBackStack() }
             )
         }
@@ -194,6 +333,8 @@ fun FormOcrNavHost(
         }
         composable(Routes.REVIEW) {
             ReviewScreen(
+                onRename = { title -> openRecord?.id?.let { vm.rename(it, title) } },
+                pageScale = openImageScale,
                 record = openRecord,
                 cells = openCells,
                 image = openImage,
@@ -236,13 +377,28 @@ fun FormOcrNavHost(
             )
         }
         composable(Routes.SETTINGS) {
-            SettingsScreen(
+            var mode by androidx.compose.runtime.remember {
+                androidx.compose.runtime.mutableStateOf(vm.scanPresentMode())
+            }
+            SettingsV5(
+                records = records,
+                lastScanTrace = lastScanTrace,
+                presentMode = mode,
+                onPresentMode = { chosen ->
+                    vm.setPresentMode(chosen)
+                    mode = chosen
+                },
+                modeOptions = vm.presentModeOptions,
                 onBack = { nav.popBackStack() },
-                onDiagnostics = { nav.navigate(Routes.DIAGNOSTICS) }
+                onDiagnostics = { nav.navigate(Routes.DIAGNOSTICS) },
+                onModels = { nav.navigate(Routes.MODELS) },
+                onHome = { nav.navigate(Routes.HOME) { popUpTo(Routes.HOME) { inclusive = false } } },
+                onScans = { nav.navigate(Routes.SCANS) },
+                onTraining = { nav.navigate(Routes.TRAINING) }
             )
         }
         composable(Routes.DIAGNOSTICS) {
-            DiagnosticsScreen(onBack = { nav.popBackStack() })
+            DiagnosticsV5(onBack = { nav.popBackStack() })
         }
         composable(Routes.TRAINING) {
             val version = remember {
@@ -256,7 +412,9 @@ fun FormOcrNavHost(
                 onBack = { nav.popBackStack() },
                 onNewSample = { nav.navigate(Routes.SAMPLE_EDITOR) },
                 onModels = { training.refreshModels(); nav.navigate(Routes.MODELS) },
-                onLayoutEditor = { training.refreshLayoutCounts(); nav.navigate(Routes.LAYOUT_EDITOR) }
+                onLayoutEditor = { training.refreshLayoutCounts(); nav.navigate(Routes.LAYOUT_EDITOR) },
+                onCellWorkspace = { nav.navigate(Routes.cellWorkspace(false)) },
+                onFreeRegions = { nav.navigate(Routes.cellWorkspace(true)) }
             )
         }
         composable(Routes.SAMPLE_EDITOR) {
@@ -264,6 +422,21 @@ fun FormOcrNavHost(
         }
         composable(Routes.LAYOUT_EDITOR) {
             LayoutEditorScreen(vm = training, onBack = { nav.popBackStack() })
+        }
+        composable(
+            Routes.CELL_WORKSPACE,
+            arguments = listOf(
+                androidx.navigation.navArgument("free") {
+                    type = androidx.navigation.NavType.BoolType
+                    defaultValue = false
+                }
+            )
+        ) { entry ->
+            CellWorkspaceScreen(
+                vm = training,
+                freeRegionsFirst = entry.arguments?.getBoolean("free") ?: false,
+                onBack = { nav.popBackStack() }
+            )
         }
         composable(Routes.MODELS) {
             ModelManagerScreen(vm = training, onBack = { nav.popBackStack() })

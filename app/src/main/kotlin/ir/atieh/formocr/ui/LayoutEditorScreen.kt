@@ -12,6 +12,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +50,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -107,6 +111,10 @@ fun LayoutEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
     // recomposition is driven by this counter rather than by instance identity.
     var frame by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
+    // Two modes, because one gesture cannot mean two things: in «مرزها» a tap
+    // selects/merges cells, in «برچسب‌ها» a tap opens that cell's transcript.
+    var labelMode by remember { mutableStateOf(true) }
+    var labelling by remember { mutableStateOf<CellSpan?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -151,6 +159,10 @@ fun LayoutEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
             Modifier
                 .padding(pad)
                 .fillMaxSize()
+                // The last buttons («ثبت ساختار») must clear the system bar: the
+                // 1.13.0 screenshot shows them cut in half by the three-button
+                // navigation bar.
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -194,17 +206,92 @@ fun LayoutEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                 Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(true to "برچسب‌گذاری خانه‌ها", false to "اصلاح مرزها").forEach { (on, label) ->
+                    val active = labelMode == on
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (active) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surfaceVariant
+                            )
+                            .clickable { labelMode = on }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    }
+                }
+            }
+            Text(
+                if (labelMode) "روی هر خانه بزنید تا برش آن را ببینید و متن صحیح را بنویسید."
+                else "خط را با انگشت بکشید تا روی خط چاپی بچسبد؛ برای ادغام، دو خانهٔ مجاور را لمس کنید.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
             Box(
                 Modifier
                     .fillMaxWidth()
                     .aspectRatio(bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat())
                     .background(OverlayColors.panel, RoundedCornerShape(FormOcrRadius.chip))
                     .onSizeChanged { canvasSize = it }
-                    .pointerInput(a, frame) {
+                    .pointerInput(a, frame, labelMode) {
                         detectTapGestures { off ->
                             val w = size.width.toFloat().coerceAtLeast(1f)
                             val h = size.height.toFloat().coerceAtLeast(1f)
-                            val cell = a.cellAt(off.x / w, off.y / h)
+                            val fx = off.x / w
+                            val fy = off.y / h
+                            val cell = a.cellAt(fx, fy)
+                            if (labelMode) {
+                                // Tap a cell → transcribe it. The rectangle is
+                                // built from the *annotation's* own row/column
+                                // boundaries and the page's pixel size, so the
+                                // crop is exactly the cell that was tapped.
+                                val pg = page
+                                if (cell != null && pg != null) {
+                                    val l = (a.cols[cell.col0] * pg.w).toInt()
+                                    val r = (a.cols[cell.col1] * pg.w).toInt()
+                                    val t = (a.rows[cell.row0] * pg.h).toInt()
+                                    val b = (a.rows[cell.row1] * pg.h).toInt()
+                                    if (r - l >= 6 && b - t >= 6) {
+                                        // The coordinates reported to the user are
+                                        // the ones *tapped*, and the crop is the
+                                        // cell those coordinates fall in.  They are
+                                        // the same thing for a single cell; for a
+                                        // merged one the message also names the
+                                        // span, so «خانهٔ r3» can never describe a
+                                        // crop of rows 2-3 without saying so.
+                                        val rr = a.rowIndexAt(fy) ?: cell.row0
+                                        val cc = a.colIndexAt(fx) ?: cell.col0
+                                        selected = cell
+                                        frame++
+                                        vm.labelCell(
+                                            page = pg,
+                                            rect = intArrayOf(l, t, r, b),
+                                            row = rr,
+                                            column = cc,
+                                            spanNote = if (cell.row0 != rr || cell.col0 != cc ||
+                                                cell.row1 - cell.row0 > 1 || cell.col1 - cell.col0 > 1
+                                            ) {
+                                                "خانهٔ ادغام‌شده: ردیف‌های " +
+                                                    "${TrainingViewModel.fa(cell.row0 + 1)}–" +
+                                                    "${TrainingViewModel.fa(cell.row1)}، ستون‌های " +
+                                                    "${TrainingViewModel.fa(cell.col0 + 1)}–" +
+                                                    TrainingViewModel.fa(cell.col1)
+                                            } else null,
+                                            groupHint = "layout-" + seededFrom,
+                                            guess = ir.atieh.formocr.pipeline.training.SampleCategory.TABLE
+                                        )
+                                        labelling = cell
+                                    }
+                                }
+                                return@detectTapGestures
+                            }
                             if (cell != null && selected != null && cell != selected) {
                                 val merged = a.merge(selected!!, cell)
                                 if (merged != null) {

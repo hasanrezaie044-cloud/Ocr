@@ -6,6 +6,9 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import ir.atieh.formocr.pipeline.AppLog
 import ir.atieh.formocr.pipeline.DocumentDetector
+import ir.atieh.formocr.pipeline.FormGridDetector
+import ir.atieh.formocr.pipeline.PageColorMask
+import ir.atieh.formocr.pipeline.TableAnchoredPage
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageOps
 import ir.atieh.formocr.pipeline.LiveDocumentGuard
@@ -56,6 +59,13 @@ data class ScanOverlay(
     val frameQuad: FloatArray? = null,
     val frameW: Int = 0,
     val frameH: Int = 0,
+    /**
+     * The page outline was *inferred from the printed table*, not measured on
+     * the sheet's own edge ([ir.atieh.formocr.pipeline.TableAnchoredPage]).
+     * Drawn dashed and described as an estimate: on a white sheet on a white
+     * floor this is the only evidence available, but it is not the page edge.
+     */
+    val documentEstimated: Boolean = false,
     /** Measured capture quality of this frame (blur, light, glare, shadow). */
     val quality: ScanQuality.Quality? = null,
     /** Mean frame-to-frame difference; a large value means the phone moves. */
@@ -148,6 +158,13 @@ class DocumentAnalyzer(
     /** Latest quality measurement, kept so the camera can read it on demand. */
     @Volatile
     var lastQuality: ScanQuality.Quality? = null
+    /**
+     * Per-pixel saturation of the frame being analysed, in the *rotated*
+     * coordinates the listener receives.  Kept only for the colour fallback; it
+     * is one byte per pixel, 300 KB at 640x480, and it is reused (not copied)
+     * across frames.
+     */
+    private var saturation: ByteArray? = null
         private set
 
     override fun analyze(image: ImageProxy) {
@@ -172,6 +189,7 @@ class DocumentAnalyzer(
                 )
                 return
             }
+            saturation = toSaturation(image, rotation, gray.w, gray.h)
             analyzeGray(gray, rotation)
         } catch (t: Throwable) {
             // A crash here would take the preview down with it.  The analysis
@@ -196,17 +214,91 @@ class DocumentAnalyzer(
         previousFrame = gray
         // Same cascade the still-image pipeline runs, so what the
         // outline promises and what the capture delivers cannot diverge.
-        val docResult = DocumentDetector.locate(gray)
+        var docResult = DocumentDetector.locate(gray)
+        if (docResult.quad == null) {
+            // The grey cascade found no page.  On a patterned background (a
+            // carpet, a printed cloth) the sheet's luma overlaps the
+            // background's and the outline is simply not in the grey image; the
+            // colour mask throws the saturated background away and the same
+            // cascade is run again on what is left.  Measured on the real
+            // frames in `samples/live-scene-*.jpg`: this removes the carpet but
+            // cannot separate white paper from a white tiled floor, so it is an
+            // extra attempt, never a replacement, and only its geometry is
+            // used -- the accept/reject rules are unchanged.
+            val sat = saturation
+            if (sat != null && sat.size == gray.w * gray.h) {
+                val mask = runCatching { PageColorMask.mask(gray, sat) }.getOrNull()
+                val byColor = mask?.let { runCatching { DocumentDetector.locate(it) }.getOrNull() }
+                // Measured on the user's frames: on a white tiled floor the mask
+                // joins page and floor and the cascade answers with a box that
+                // spans the whole frame.  A quad that fills the frame is not a
+                // page, and locking onto it would be worse than finding nothing,
+                // so the colour result must also be a *sheet-sized* object.
+                val colorShares = byColor?.quad?.let { q ->
+                    val area = runCatching {
+                        val xs = floatArrayOf(q.x[0], q.x[1], q.x[2], q.x[3])
+                        val ys = floatArrayOf(q.y[0], q.y[1], q.y[2], q.y[3])
+                        var a = 0.0
+                        for (i in 0 until 4) {
+                            val j = (i + 1) % 4
+                            a += xs[i] * ys[j] - xs[j] * ys[i]
+                        }
+                        kotlin.math.abs(a) / 2.0
+                    }.getOrDefault(0.0)
+                    area / (gray.w.toDouble() * gray.h)
+                } ?: 0.0
+                if (byColor?.quad != null && colorShares in 0.10..0.90) {
+                    docResult = byColor
+                    AppLog.add(
+                        "تشخیص زنده: مسیر خاکستری برگه را نیافت؛ ماسک رنگ (اشباع≤" +
+                            "${PageColorMask.MAX_SATURATION}) یک کادر پیدا کرد"
+                    )
+                }
+            }
+        }
+        // Still nothing: infer the page from the printed table.
+        //
+        // The table is a high-contrast, precisely ruled object even when the
+        // sheet's edge is invisible, which is exactly the user's scene.  This
+        // produces an *estimated* outline, flagged as such all the way to the
+        // overlay, and only when the grey and colour paths both failed.
+        var anchored: TableAnchoredPage.Page? = null
+        if (docResult.quad == null) {
+            anchored = runCatching { FormGridDetector().hint(gray) }
+                .getOrNull()
+                ?.let { TableAnchoredPage.fromTable(it, gray.w, gray.h) }
+            if (anchored != null) {
+                AppLog.add("تشخیص زنده: ${anchored.note}")
+            }
+        }
         // A bright-region bounding box can touch the analysis-frame edge, or
         // lie outside CameraX's FILL_CENTER preview. Neither is a reliable lock:
         // the user must be able to see all four edges before trusting it.
         val docRaw = docResult.quad?.takeIf {
             LiveDocumentGuard.isVisible(it, gray.w, gray.h, widgetWidth, widgetHeight)
         }
+        val anchoredRaw = anchored?.quad?.takeIf {
+            LiveDocumentGuard.isVisible(
+                DocumentDetector.Quad(
+                    floatArrayOf(it[0], it[2], it[4], it[6]),
+                    floatArrayOf(it[1], it[3], it[5], it[7])
+                ),
+                gray.w, gray.h, widgetWidth, widgetHeight
+            )
+        }
         val reason = if (docResult.quad != null && docRaw == null)
             "همهٔ لبه‌های برگه را داخل کادر دوربین قرار دهید" else docResult.reason
         lastReason = reason
-        val doc = smoothDocument(docRaw)
+        val doc = smoothDocument(docRaw) ?: anchoredRaw?.let { q ->
+            // The estimate is passed through the same smoothing as a measured
+            // quad so the overlay does not jump between the two sources.
+            smoothDocument(
+                DocumentDetector.Quad(
+                    floatArrayOf(q[0], q[2], q[4], q[6]),
+                    floatArrayOf(q[1], q[3], q[5], q[7])
+                )
+            )
+        }
 
         if (doc == null) {
             // Document lost: the table inside it cannot be trusted either, so
@@ -264,7 +356,11 @@ class DocumentAnalyzer(
                 frameW = gray.w,
                 frameH = gray.h,
                 quality = quality,
-                motion = motion
+                motion = motion,
+                // Only an *unmeasured* outline is described as an estimate: if
+                // the sheet's own edge was found, this stays false even though
+                // an anchored candidate was also available.
+                documentEstimated = docRaw == null && anchoredRaw != null
             )
         )
     }
@@ -455,6 +551,70 @@ class DocumentAnalyzer(
             270 -> rotateGray(gray, false)
             else -> gray
         }
+    }
+
+    /**
+     * Saturation of the analysis frame, in the same rotated orientation as
+     * [toGray]'s result.
+     *
+     * The rotation has to happen here and not at the drawing site: the listener
+     * receives coordinates in the rotated frame, so a mask left at the sensor's
+     * orientation would put the fallback's quad in the wrong place.
+     */
+    private fun toSaturation(image: ImageProxy, rotation: Int, w: Int, h: Int): ByteArray? {
+        return try {
+            if (image.planes.size < 3) return null
+            val u = image.planes[1]
+            val v = image.planes[2]
+            val uBuf = u.buffer
+            val vBuf = v.buffer
+            uBuf.rewind()
+            vBuf.rewind()
+            val uBytes = ByteArray(uBuf.remaining()).also { uBuf.get(it) }
+            val vBytes = ByteArray(vBuf.remaining()).also { vBuf.get(it) }
+            val raw = PageColorMask.saturationFromYuv(
+                image.width, image.height,
+                uBytes, u.rowStride, u.pixelStride,
+                vBytes, v.rowStride, v.pixelStride
+            )
+            val srcW = image.width
+            val srcH = image.height
+            when (rotation) {
+                90 -> rotateBytes(raw, srcW, srcH, clockwise = true, times = 1)
+                180 -> rotateBytes(raw, srcW, srcH, clockwise = true, times = 2)
+                270 -> rotateBytes(raw, srcW, srcH, clockwise = false, times = 1)
+                else -> raw
+            }.takeIf { it.size == w * h }
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    /** Rotate a packed byte plane by 90 or 180 degrees, dimensions following. */
+    private fun rotateBytes(
+        src: ByteArray,
+        w: Int,
+        h: Int,
+        clockwise: Boolean,
+        times: Int
+    ): ByteArray {
+        var cur = src
+        var cw = w
+        var ch = h
+        repeat(times) {
+            val out = ByteArray(cw * ch)
+            for (y in 0 until ch) {
+                for (x in 0 until cw) {
+                    if (clockwise) out[x * ch + (ch - 1 - y)] = cur[y * cw + x]
+                    else out[(cw - 1 - x) * ch + y] = cur[y * cw + x]
+                }
+            }
+            cur = out
+            val t = cw
+            cw = ch
+            ch = t
+        }
+        return cur
     }
 
     private fun rotateGray(src: Gray, clockwise: Boolean): Gray {

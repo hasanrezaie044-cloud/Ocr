@@ -88,12 +88,24 @@ class Dataset:
 
 
 def _read_jsonl(text: str) -> list[dict]:
-    rows = []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        rows.append(json.loads(line))
+    """Reads `samples.jsonl` in either of the two shapes that exist in the wild.
+
+    One object per line is what the exporter writes from 1.15.0 on.  1.13.1 wrote
+    pretty-printed objects — fifteen lines each — so a strict line reader finds
+    nothing but fragments.  A dataset is the user's work; the reader adapts
+    instead of refusing it.  `raw_decode` walks a stream of values either way.
+    """
+    rows: list[dict] = []
+    decoder = json.JSONDecoder()
+    index = 0
+    while index < len(text):
+        while index < len(text) and text[index].isspace():
+            index += 1
+        if index >= len(text):
+            break
+        value, index = decoder.raw_decode(text, index)
+        if isinstance(value, dict):
+            rows.append(value)
     return rows
 
 

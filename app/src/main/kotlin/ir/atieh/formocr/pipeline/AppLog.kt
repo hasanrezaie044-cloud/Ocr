@@ -138,6 +138,24 @@ object AppLog {
 
     fun snapshot(): List<String> = synchronized(lock) { entries.toList() }
 
+    /**
+     * Clears the in-memory ring **and** the on-disk mirror.
+     *
+     * Clearing only memory was a real bug: the ring is seeded from
+     * `diagnostics.log` on the next launch, so everything the user had just
+     * deleted came back after a restart — the "reports clear themselves back"
+     * report.  One marker line is written afterwards so the new log starts with
+     * a visible boundary instead of looking truncated.
+     */
+    fun clearAll() {
+        synchronized(lock) {
+            entries.clear()
+            val f = sink
+            if (f != null) runCatching { f.writeBytes(ByteArray(0)) }
+        }
+        add("گزارش رویدادها پاک شد")
+    }
+
     fun clear() = synchronized(lock) { entries.clear() }
 
     // --------------------------------------------------------------- disk

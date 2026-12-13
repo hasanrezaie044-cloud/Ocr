@@ -45,6 +45,16 @@ TRUSTED_GROUPS = (
     "org.jetbrains.kotlinx",
 )
 
+# A recorded decision lives in version control next to the code it affects: one
+# line per coordinate, with the reason a reviewer accepted it.  A pr that adds a
+# coordinate outside the trusted groups must either cite an existing line here or
+# add one, so the answer to "why is this dependency here" is a diff, not a memory.
+DECISIONS = ("docs/DEPENDENCY-DECISIONS.md",)
+
+# `- com.example:thing 1.2.3 - because ...` (the dash before the reason may be an
+# ASCII or a Persian one; the reason itself is free text up to the end of line).
+DECISION_LINE = re.compile(r"^\s*-\s*`?([A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+)`?\s+v?([0-9][^\s]*)?\s+[-–—]\s*(\S.*)$")
+
 # Dependency coordinates whose major version is a migration, not a bump.
 TOOLCHAIN = (
     "com.android.tools.build",
@@ -89,6 +99,32 @@ def classify(old: str, new: str) -> str:
     return "changed"
 
 
+def decisions(repo: Path) -> dict[str, tuple[str, str]]:
+    """`{coordinate: (version, reason)}` from the recorded decisions."""
+    out: dict[str, tuple[str, str]] = {}
+    for name in DECISIONS:
+        path = repo / name
+        if not path.exists():
+            continue
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            match = DECISION_LINE.match(line)
+            if match:
+                out[match.group(1)] = (match.group(2) or "", match.group(3).strip())
+    return out
+
+
+def decided(coordinate: str, version: str, recorded: dict[str, tuple[str, str]]) -> str | None:
+    """The reason this coordinate was accepted, if it still applies."""
+    if coordinate not in recorded:
+        return None
+    pinned, reason = recorded[coordinate]
+    if not pinned:
+        return reason
+    # A major bump of an accepted coordinate is a new decision, not the old one.
+    want, have = pinned.split(".")[0], version.split(".")[0]
+    return reason if want == have else None
+
+
 def trusted(coordinate: str) -> bool:
     return coordinate.startswith(TRUSTED_GROUPS) or coordinate.startswith("plugin:org.jetbrains.kotlin")
 
@@ -120,9 +156,14 @@ def main(argv: list[str] | None = None) -> int:
     notes: list[str] = []
 
     allowed_new = {c for c in args.allow_new}
+    recorded = decisions(repo)
     for coordinate in added:
         if trusted(coordinate) or coordinate in allowed_new:
             notes.append(f"added (routine): `{coordinate}` {after[coordinate]}")
+            continue
+        reason = decided(coordinate, after[coordinate], recorded)
+        if reason:
+            notes.append(f"added (decided): `{coordinate}` {after[coordinate]} - {reason}")
         else:
             violations.append(f"new dependency `{coordinate}` {after[coordinate]} - needs a reviewer decision")
 

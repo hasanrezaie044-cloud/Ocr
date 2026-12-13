@@ -581,7 +581,14 @@ class OcrEngine(context: Context) {
             dropEmptyBands = true
         )
         if (CellExtractor.lastEmptyBands > 0) {
-            AppLog.add("باند خالی: ${CellExtractor.lastEmptyBands} ردیف بی‌جوهر پایین جدول حذف شد")
+            // The band indices are printed because "one row is missing" is
+            // otherwise unanswerable from a device log: which row went, and was
+            // it a blank band or a row whose ink was too faint to see, are two
+            // different bugs and the index is what separates them.
+            AppLog.add(
+                "باند خالی: ${CellExtractor.lastEmptyBands} ردیف بی‌جوهر پایین جدول حذف شد " +
+                    "(باندهای ${CellExtractor.lastEmptyBandIndices.joinToString(",")})"
+            )
         }
         if (structure != null && CellExtractor.lastMergedRead > 0) {
             AppLog.add(

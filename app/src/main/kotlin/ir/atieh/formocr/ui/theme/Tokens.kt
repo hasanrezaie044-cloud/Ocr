@@ -13,31 +13,64 @@ import androidx.compose.ui.unit.dp
  */
 object FormOcrSpacing {
     val screen: Dp = 24.dp
-    val cardGap: Dp = 16.dp
+    val cardGap: Dp = 14.dp
     val cardPadding: Dp = 20.dp
     val rowMinHeight: Dp = 56.dp
     val touchMin: Dp = 48.dp
-    val navMargin: Dp = 26.dp
-    val navHeight: Dp = 68.dp
+
+    /** Floating dark nav: 74dp tall, 22dp from the bottom edge. */
+    val navMargin: Dp = 22.dp
+    val navHeight: Dp = 74.dp
+
+    /**
+     * Space a scrolling screen must leave at the bottom so its last card is
+     * never parked under the floating nav.  Screens use this instead of a
+     * hand-picked number; the old 24dp guess is why the last row was hidden.
+     */
+    val navInset: Dp = navHeight + navMargin + 16.dp
 }
 
 object FormOcrRadius {
-    val card: Dp = 28.dp
-    val cardSmall: Dp = 22.dp
+    val card: Dp = 32.dp
+    val cardSmall: Dp = 26.dp
     val button: Dp = 28.dp
-    val chip: Dp = 18.dp
-    val nav: Dp = 34.dp
+    val chip: Dp = 50.dp
+    val nav: Dp = 37.dp
+    val hero: Dp = 38.dp
 }
 
 /** Colours that are not part of the Material scheme but are used by the art. */
 object FormOcrColors {
-    /** The lime CTA that sits on top of the dark teal hero card. */
-    val lime = Color(0xFFCFF06B)
-    val limeInk = Color(0xFF0B2A22)
-    val heroTop = Color(0xFF0E8168)
-    val heroBottom = Color(0xFF053A30)
-    val hairline = Color(0x140E1B17)
+    /** Electric lime: only ever on top of ink, never as a text colour. */
+    val lime = Color(0xFFD9FF6B)
+    val limeInk = Color(0xFF0A1613)
+    val heroTop = Color(0xFF117B60)
+    val heroBottom = Color(0xFF04231C)
+    val hairline = Color(0x140A1613)
     val hairlineDark = Color(0x14FFFFFF)
+
+    /** Ink used for the dark nav capsule and the hero fill. */
+    val ink = Color(0xFF0A1613)
+    val inkSoft = Color(0xFF12211D)
+
+    /** Pastel bento tints. One tile, one flat colour, no shadow. */
+    val mint = Color(0xFFDFF3E9)
+    val peach = Color(0xFFFFE3CD)
+    val lilac = Color(0xFFE8E3FC)
+    val butter = Color(0xFFFBEFC9)
+    val sky = Color(0xFFDEEAFB)
+
+    /** Same tints on the dark theme: deep, desaturated, still distinguishable. */
+    val mintDark = Color(0xFF12332A)
+    val peachDark = Color(0xFF3A2A1E)
+    val lilacDark = Color(0xFF262043)
+    val butterDark = Color(0xFF332C15)
+    val skyDark = Color(0xFF16243C)
+
+    /** Decorative background haze, drawn behind every light screen. */
+    val hazeMint = Color(0x6E93E2C4)
+    val hazePeach = Color(0x60FFCEA8)
+    val hazeLilac = Color(0x34C4BAF5)
 }
 
 /**

@@ -16,7 +16,8 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from agentlib import Finding, StageResult, kotlin_sources, rel, strip_strings_and_comments
+from agentlib import (Finding, MANIFEST, SECURITY_CONFIG, StageResult, kotlin_sources, network_lane,
+                      network_uses, rel, strip_strings_and_comments)
 
 # A file this size is not automatically wrong, but at 900+ lines a Compose
 # screen stops being reviewable in one pass and tends to accumulate state that
@@ -125,9 +126,17 @@ def _dependencies(repo: Path) -> list[Finding]:
 
 def _invariants(repo: Path) -> list[Finding]:
     out: list[Finding] = []
-    manifest = (repo / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
-    if re.search(r'android:name="android\.permission\.INTERNET"', manifest):
-        out.append(Finding("error", "ANALYST-INTERNET", "the app must stay offline; INTERNET permission found", "app/src/main/AndroidManifest.xml"))
+    # The invariant is the *lane*, not the absence of sockets: the app may reach
+    # the user's own GitHub repository and nothing else, over TLS.  A tree that
+    # asks for INTERNET without that pin (or with a wider one) is the error.
+    ok, hosts, problems = network_lane(repo)
+    if not ok:
+        out.append(Finding("error", "ANALYST-INTERNET", "; ".join(problems), MANIFEST))
+    elif hosts:
+        out.append(Finding("info", "ANALYST-NETWORK", "network lane pinned to " + ", ".join(hosts), SECURITY_CONFIG))
+        outside = [(rel(path), number, host) for path, number, _url, host in network_uses(repo) if host not in hosts]
+        for where, number, host in outside:
+            out.append(Finding("error", "ANALYST-NETWORK-HOST", f"{host} is outside the pinned lane", where, number))
     gradle = (repo / "app/build.gradle.kts").read_text(encoding="utf-8")
     for expected, why in (
         ('applicationId = "ir.atieh.formocr"', "application id must not change"),

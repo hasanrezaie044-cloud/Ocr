@@ -38,7 +38,16 @@ enum class SampleCategory(val key: String, val labelFa: String, val target: Mode
     DIGITS("digits", "ارقام", ModelCategory.DIGITS),
     DATE("date", "تاریخ", ModelCategory.DIGITS),
     AMOUNT("amount", "مبلغ", ModelCategory.DIGITS),
-    CODE("code", "کد / شناسه", ModelCategory.DIGITS);
+    CODE("code", "کد / شناسه", ModelCategory.DIGITS),
+    TIME("time", "ساعت", ModelCategory.DIGITS),
+
+    /**
+     * Anything the four rules above cannot describe: a mixed cell ("۱۲ کیلو"),
+     * a plate number, a signature area. Kept explicit so the trainer receives the
+     * label the human chose instead of a guess, and so the dataset report can say
+     * how much of the corpus is unclassified.
+     */
+    OTHER("other", "سایر", ModelCategory.TEXT);
 
     companion object {
         fun of(key: String?): SampleCategory = entries.firstOrNull { it.key == key } ?: TEXT
@@ -182,6 +191,26 @@ object PersianNormalizer {
                     canonical.length > 18 -> SampleCheck(false, canonical, "بیش از ۱۸ رقم")
                     canonical.any { it !in PERSIAN_DIGITS } ->
                         SampleCheck(false, canonical, "برای ارقام فقط رقم مجاز است")
+                    else -> SampleCheck(true, canonical)
+                }
+            }
+            SampleCategory.TIME -> {
+                val canonical = canonicalNumeric(n).replace('.', ':').replace('٫', ':')
+                val parts = canonical.split(':')
+                val h = parts.getOrNull(0)?.let { toLatinDigits(it).toIntOrNull() }
+                val m = parts.getOrNull(1)?.let { toLatinDigits(it).toIntOrNull() }
+                when {
+                    parts.size != 2 || parts[0].length != 2 || parts[1].length != 2 ->
+                        SampleCheck(false, canonical, "قالب ساعت باید ۲:۲ باشد (مثلاً ۰۸:۳۰)")
+                    h == null || h !in 0..23 -> SampleCheck(false, canonical, "ساعت بیرون از ۰ تا ۲۳")
+                    m == null || m !in 0..59 -> SampleCheck(false, canonical, "دقیقه بیرون از ۰ تا ۵۹")
+                    else -> SampleCheck(true, canonical)
+                }
+            }
+            SampleCategory.OTHER -> {
+                val canonical = n
+                when {
+                    canonical.length > 200 -> SampleCheck(false, canonical, "بیش از ۲۰۰ نویسه")
                     else -> SampleCheck(true, canonical)
                 }
             }

@@ -41,15 +41,31 @@ object DatasetExporter {
         result: DatasetBuilder.Result,
         config: SplitConfig = SplitConfig(),
         appVersion: String = "",
-        modelTarget: String = "text",
+        modelTarget: String? = null,
         createdAt: Long = System.currentTimeMillis(),
         bytesOf: (TrainingSample) -> ByteArray?
     ): Summary {
+        // Which model this dataset should train, computed from its categories.
+        //
+        // Until 1.14.0 the manifest said `"target": "text"` unconditionally,
+        // because the parameter defaulted and nobody passed it.  A dataset of
+        // nothing but dates and amounts therefore declared itself as text data,
+        // and the trainer — which trusts the field — was told to build the wrong
+        // model.  The counts are now derived from the samples, and both the
+        // single recommendation (`target`) and the full picture (`targets`) are
+        // written.
+        val targets = result.usable
+            .groupingBy { it.sample.category.target.key }
+            .eachCount()
+        val chosen = modelTarget?.takeIf { it.isNotBlank() }
+            ?: targets.maxByOrNull { it.value }?.key
+            ?: "text"
         val declared = Json.obj(
             "schema" to 1,
             "created_at" to createdAt,
             "app_version" to appVersion,
-            "target" to modelTarget,
+            "target" to chosen,
+            "targets" to targets,
             "seed" to config.seed,
             "config" to Json.obj(
                 "min_readiness" to config.minReadiness,
@@ -87,14 +103,14 @@ object DatasetExporter {
                 val bytes = bytesOf(s.sample)
                 if (bytes == null) {
                     missing++
-                    lines += Json.write(entry(s, file = null))
+                    lines += Json.writeCompact(entry(s, file = null))
                     continue
                 }
                 val name = "samples/${s.split.key}/${s.sample.id}.png"
                 zip.putNextEntry(ZipEntry(name))
                 zip.write(bytes)
                 zip.closeEntry()
-                lines += Json.write(entry(s, file = name))
+                lines += Json.writeCompact(entry(s, file = name))
                 written++
             }
 
@@ -140,6 +156,11 @@ object DatasetExporter {
             result.warnings.forEach { appendLine("  - $it") }
         }
         appendLine()
-        appendLine("برای آموزش:  python tools/training/train_text.py --dataset <این فایل>")
+        appendLine("برای آموزش:  python tools/training/train_text.py --dataset <این فایل> --target <هدف>")
+        appendLine("  هدف پیشنهادی این بسته: " + (result.usable.groupingBy { it.sample.category.target.key }
+            .eachCount().maxByOrNull { it.value }?.key ?: "text"))
+        appendLine()
+        appendLine("این بسته یک «مجموعهٔ آموزش» است، نه مدل. مدل ساخته‌شده بستهٔ جداگانه‌ای است")
+        appendLine("(model.onnx + charset.txt + model_card.json) که از مسیر «نصب مدل» نصب می‌شود.")
     }
 }

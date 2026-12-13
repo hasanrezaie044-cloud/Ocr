@@ -54,6 +54,7 @@ object CellExtractor {
         var mergedRead = 0
         var skippedHeader = 0
         var skippedEmpty = 0
+        val skippedEmptyRows = ArrayList<Int>()
         // Only *trailing* blank bands are dropped.  An empty band in the middle
         // of a table is a real, empty data row -- a form with a gap is still a
         // form with a gap -- while the one or two bands below the last printed
@@ -97,6 +98,7 @@ object CellExtractor {
             // means no evidence about trailing bands, so nothing is dropped.
             if (dropEmptyBands && lastInked >= 0 && ri > lastInked) {
                 skippedEmpty++
+                skippedEmptyRows += ri
                 continue
             }
             for (ci in 0 until grid.columns.size) {
@@ -169,6 +171,7 @@ object CellExtractor {
         lastMergedRead = mergedRead
         lastHeaderRows = skippedHeader
         lastEmptyBands = skippedEmpty
+        lastEmptyBandIndices = skippedEmptyRows
         return out
     }
 
@@ -188,6 +191,8 @@ object CellExtractor {
     /** Trailing all-blank bands dropped by the last [extract] call. */
     @Volatile
     var lastEmptyBands: Int = 0
+    /** 0-based band indices dropped as trailing blanks on the last call. */
+    var lastEmptyBandIndices: List<Int> = emptyList()
         private set
 
     /**
@@ -203,20 +208,45 @@ object CellExtractor {
         val right = grid.tableRight.coerceIn(left + 1, page.w - 1)
         val y0 = top.toInt().coerceIn(0, page.h - 2)
         val y1 = bottom.toInt().coerceIn(y0 + 1, page.h - 1)
-        var dark = 0
+        // The test is relative to *this band's* paper, not to an absolute grey.
+        //
+        // It used to be `grey < 100`, which is a printed-rule black.  A data row
+        // written in pencil, or a row the phone's shadow washed out, sits around
+        // 130-190 and was therefore "blank"; the row was dropped as a trailing
+        // empty band and the sheet came out with one row fewer than it has.  A
+        // 38-row form read as 37 is exactly that: the last row's ink was too
+        // light for a fixed threshold that was calibrated on print.
+        //
+        // Paper is the band's own bright level (its 90th percentile), and ink is
+        // anything 28 levels below it.  Paper grain stays within a few levels of
+        // its own percentile and does not register; pencil, faded thermal print
+        // and photocopier grey all do.
+        val hist = IntArray(256)
         var n = 0
         var y = y0
         while (y < y1) {
             var x = left
             while (x < right) {
-                if ((page.data[y * page.w + x].toInt() and 0xFF) < 100) dark++
+                hist[(page.data[y * page.w + x].toInt() and 0xFF)]++
                 n++
                 x += 2
             }
             y += 2
         }
         if (n == 0) return true
-        return dark.toDouble() / n < 0.0015
+        var seen = 0
+        var paper = 255
+        for (v in 255 downTo 0) {
+            seen += hist[v]
+            if (seen * 10 >= n) {
+                paper = v
+                break
+            }
+        }
+        val inkLevel = paper - 28
+        var dark = 0
+        for (v in 0..minOf(inkLevel, 255)) dark += hist[v]
+        return dark.toDouble() / n < 0.0012
     }
 
     private fun lerpAt(y: Float, slope: Float, x: Float, centreX: Float): Float =

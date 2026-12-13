@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from agentlib import Finding, StageResult, rel
+from agentlib import MANIFEST, Finding, StageResult, network_lane, rel
 
 SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("private-key-block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----")),
@@ -71,9 +71,15 @@ def _secrets(repo: Path) -> list[Finding]:
 
 def _manifest(repo: Path) -> list[Finding]:
     out: list[Finding] = []
-    manifest = (repo / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+    manifest_path = repo / MANIFEST
+    manifest = manifest_path.read_text(encoding="utf-8") if manifest_path.exists() else ""
     if re.search(r'android:name="android\.permission\.INTERNET"', manifest):
-        out.append(Finding("error", "SEC-INTERNET", "the offline guarantee is gone", "app/src/main/AndroidManifest.xml"))
+        # 1.14.0 ships a single-host lane on purpose, so the permission itself is
+        # not the finding; an unpinned or cleartext-permitting one is.
+        ok, _hosts, problems = network_lane(repo)
+        if not ok:
+            for problem in problems:
+                out.append(Finding("error", "SEC-INTERNET", problem, MANIFEST))
     if 'android:allowBackup="true"' in manifest:
         out.append(Finding("warn", "SEC-BACKUP", "allowBackup is true; form images and records would leave the device sandbox", "app/src/main/AndroidManifest.xml"))
 

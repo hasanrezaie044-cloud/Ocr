@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Record::class, Cell::class, TrainingSampleEntity::class],
-    version = 4,
+    version = 6,
     exportSchema = true
 )
 abstract class FormDatabase : RoomDatabase() {
@@ -81,6 +81,36 @@ abstract class FormDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v4 -> v5 adds the user-visible title of a scan.
+         *
+         * One nullable column, no table rewrite, no data loss: existing records
+         * keep their OCR page label and simply show it until the user renames
+         * them.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE records ADD COLUMN title TEXT")
+            }
+        }
+
+        /**
+         * 1.16.0 — the correction workspace.
+         *
+         * Three nullable columns on `training_samples`: what the engine predicted,
+         * the geometry that produced the crop, and which page it came from.  All
+         * three are additive and nullable, so every row collected by 1.15.0 keeps
+         * working and no migration has to invent values.  Nothing is dropped and
+         * no table is rebuilt.
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE training_samples ADD COLUMN prediction TEXT")
+                db.execSQL("ALTER TABLE training_samples ADD COLUMN cellBox TEXT")
+                db.execSQL("ALTER TABLE training_samples ADD COLUMN pagePath TEXT")
+            }
+        }
+
         @Volatile
         private var INSTANCE: FormDatabase? = null
 
@@ -91,7 +121,10 @@ abstract class FormDatabase : RoomDatabase() {
                     FormDatabase::class.java,
                     NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(
+                        MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                        MIGRATION_5_6
+                    )
                     // No destructive fallback: silently dropping a user's
                     // scanned forms because of a schema change is unacceptable.
                     .build()
