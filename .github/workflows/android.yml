@@ -139,7 +139,7 @@ jobs:
       - name: Unit tests
         run: |
           set -o pipefail
-          ./gradlew --no-daemon --stacktrace testDebugUnitTest testReleaseUnitTest 2>&1 | tee build-test.log
+          ./gradlew --no-daemon --stacktrace testDebugUnitTest testReleaseUnitTest :DocumentScanner:testDebugUnitTest :DocumentScanner:testReleaseUnitTest 2>&1 | tee build-test.log
 
       - name: Surface build failures as annotations
         # The job log is not retrievable from outside the runner for this

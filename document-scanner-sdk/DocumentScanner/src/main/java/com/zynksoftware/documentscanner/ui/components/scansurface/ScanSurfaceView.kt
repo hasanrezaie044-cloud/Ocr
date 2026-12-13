@@ -26,10 +26,23 @@ import android.util.AttributeSet
 import android.util.Log
 import android.view.LayoutInflater
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.camera.core.*
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import com.zynksoftware.documentscanner.common.utils.CaptureBrightness
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import com.zynksoftware.documentscanner.R
 import com.zynksoftware.documentscanner.common.extensions.yuvToRgba
 import com.zynksoftware.documentscanner.common.utils.ImageDetectionProperties
@@ -53,7 +66,7 @@ internal class ScanSurfaceView : FrameLayout {
     companion object {
         private val TAG = ScanSurfaceView::class.simpleName
 
-        private const val TIME_POST_PICTURE = 1500L
+        private const val CAPTURE_SETTLE_MS = 500L
         private const val DEFAULT_TIME_POST_PICTURE = 1500L
         private const val IMAGE_ANALYSIS_SCALE_WIDTH = 400
     }
@@ -71,6 +84,7 @@ internal class ScanSurfaceView : FrameLayout {
     private var millisLeft = 0L
     private var isAutoCaptureScheduled = false
     private var isCapturing = false
+    private var captureJob: Job? = null
 
     private var imageAnalysis: ImageAnalysis? = null
     private var camera: Camera? = null
@@ -205,6 +219,7 @@ internal class ScanSurfaceView : FrameLayout {
     }
 
     private fun scheduleAutoCapture() {
+        if (isCapturing) return
         isAutoCaptureScheduled = true
         millisLeft = 0L
         autoCaptureTimer = object : CountDownTimer(DEFAULT_TIME_POST_PICTURE, 100) {
@@ -230,32 +245,67 @@ internal class ScanSurfaceView : FrameLayout {
     }
 
     fun takePicture() {
-        Log.d(TAG, "ZDCtakePicture Starts ${System.currentTimeMillis()}")
-        listener.scanSurfaceShowProgress()
+        // Lock immediately, including the settling delay and validation, so rapid
+        // taps and auto-capture cannot overwrite the same CameraX output file.
+        if (isCapturing || imageCapture == null || !isAttachedToWindow) return
+        if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         isCapturing = true
-
-        val imageCapture = imageCapture ?: return
-        val outputOptions = ImageCapture.OutputFileOptions.Builder(originalImageFile).build()
-
-        imageCapture.takePicture(outputOptions, ContextCompat.getMainExecutor(context),
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onError(exc: ImageCaptureException) {
-                    listener.scanSurfaceHideProgress()
-                    Log.e(TAG, "${ErrorMessage.PHOTO_CAPTURE_FAILED.error}: ${exc.message}", exc)
-                    listener.onError(DocumentScannerErrorModel(ErrorMessage.PHOTO_CAPTURE_FAILED, exc))
+        cancelAutoCapture()
+        listener.scanSurfaceShowProgress()
+        captureJob = lifecycleOwner.lifecycleScope.launch {
+            try {
+                // Non-blocking: allow AE/AF to settle while preview remains active.
+                delay(CAPTURE_SETTLE_MS)
+                if (!isAttachedToWindow ||
+                    !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
+                val capture = imageCapture ?: return@launch
+                val photo = originalImageFile
+                val outputOptions = ImageCapture.OutputFileOptions.Builder(photo).build()
+                suspendCancellableCoroutine<Unit> { continuation ->
+                    capture.takePicture(outputOptions, ContextCompat.getMainExecutor(context),
+                        object : ImageCapture.OnImageSavedCallback {
+                            override fun onError(exc: ImageCaptureException) {
+                                if (continuation.isActive) continuation.resumeWithException(exc)
+                            }
+                            override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                                if (continuation.isActive) continuation.resume(Unit)
+                            }
+                        })
                 }
-
-                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    listener.scanSurfaceHideProgress()
-
-                    unbindCamera()
-
-                    clearAndInvalidateCanvas()
-                    listener.scanSurfacePictureTaken()
-                    postDelayed({ isCapturing = false }, TIME_POST_PICTURE)
-                    Log.d(TAG, "ZDCtakePicture ends ${System.currentTimeMillis()}")
+                val brightness = withContext(Dispatchers.IO) { CaptureBrightness.read(photo) }
+                if (!isAttachedToWindow ||
+                    !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
+                Log.d(TAG, "Raw capture brightness=$brightness")
+                if (brightness == null || !CaptureBrightness.isAcceptable(brightness)) {
+                    // Keep preview/analysis bound for a retry. No crop, OCR or result callback.
+                    withContext(Dispatchers.IO) { photo.delete() }
+                    showCaptureRetry()
+                    return@launch
                 }
-            })
+                unbindCamera()
+                clearAndInvalidateCanvas()
+                listener.scanSurfacePictureTaken()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e(TAG, "Capture or brightness validation failed", error)
+                if (isAttachedToWindow &&
+                    lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) showCaptureRetry()
+            } finally {
+                isCapturing = false
+                listener.scanSurfaceHideProgress()
+            }
+        }
+    }
+
+    private fun showCaptureRetry() {
+        Toast.makeText(context, "لطفاً دوربین را ثابت نگه دارید و دوباره عکس بگیرید", Toast.LENGTH_LONG).show()
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelAutoCapture()
+        captureJob?.cancel()
+        super.onDetachedFromWindow()
     }
 
     private fun checkIfFlashIsPresent() {

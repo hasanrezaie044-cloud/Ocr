@@ -26,3 +26,7 @@ Raw capture fallback (1.17.5): CameraScreenFragment returns the original CameraX
 JPEG directly through ScannerResults.originalImageFile. Crop/edit fragments,
 Mat conversions and Compressor are bypassed after capture. The host copies the
 JPEG unchanged to its private cache and runs its existing page-detection pipeline.
+
+Capture guard (1.17.6): delay manual and auto capture by 500 ms, then sample
+saved JPEG luminance on IO. Reject mean brightness >240 or <10 and remain on
+camera with a Persian retry toast. The original JPEG is unchanged on success.
