@@ -47,9 +47,10 @@ class CellUpscalerTest {
 
     @Test
     fun `the ink survives the enlargement`() {
+        // 30 px is doubled (ceil(48/30) = 2), not tripled.
         val up = CellUpscaler.forText(inked(120, 30))
-        assertEquals(90, up.h)
-        assertEquals(360, up.w)
+        assertEquals(60, up.h)
+        assertEquals(240, up.w)
         // Lanczos can ring, so the test asks for dark ink in the middle and
         // white paper at the corners, not for exact values.
         assertTrue("centre is still ink", up[up.w / 2, up.h / 2] < 60)
@@ -62,11 +63,14 @@ class CellUpscalerTest {
     }
 
     @Test
-    fun `a very wide cell is capped instead of exhausting the heap`() {
-        val up = CellUpscaler.forText(cell(3000, 30))
-        assertTrue("width capped", up.w <= 4096)
-        assertTrue("height capped", up.h <= 480)
-        assertTrue("still enlarged", up.h > 30)
+    fun `a very wide cell is left at its own size instead of being stretched`() {
+        // 2000 px doubles to 4000, inside the cap.
+        assertEquals(60, CellUpscaler.forText(cell(2000, 30)).h)
+        // 3000 px cannot double without exceeding it, so it is not enlarged at
+        // all — capping one axis would stretch the glyphs.
+        val wide = cell(3000, 30)
+        assertSame(wide, CellUpscaler.forText(wide))
+        assertEquals("never more than the cap", 4096, CellUpscaler.forText(cell(2048, 30)).w)
     }
 
     @Test

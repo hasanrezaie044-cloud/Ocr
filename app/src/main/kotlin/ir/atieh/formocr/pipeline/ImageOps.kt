@@ -216,7 +216,11 @@ object ImageOps {
             var run = l - 1
             for (x in 0 until bin.w) {
                 if (d.data[row + x].toInt() and 0xFF != 0) run++ else run = 0
-                if (run >= l) e[x - l + 1, y] = 255
+                // The window may start left of the image (the seed), and a
+                // negative index would land on the previous row of the flat
+                // buffer — 39 stray pixels on the row above the rule.
+                val sx = x - l + 1
+                if (run >= l && sx >= 0) e[sx, y] = 255
             }
             val tail = min(run, bin.w)
             for (x in bin.w - tail until bin.w) if (tail > 0) e[x, y] = 255
@@ -240,7 +244,8 @@ object ImageOps {
             var run = l - 1
             for (y in 0 until bin.h) {
                 if (d[x, y] != 0) run++ else run = 0
-                if (run >= l) e[x, y - l + 1] = 255
+                val sy = y - l + 1
+                if (run >= l && sy >= 0) e[x, sy] = 255
             }
             val tail = min(run, bin.h)
             for (y in bin.h - tail until bin.h) if (tail > 0) e[x, y] = 255

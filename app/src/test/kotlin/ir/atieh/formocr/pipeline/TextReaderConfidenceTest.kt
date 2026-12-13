@@ -27,9 +27,21 @@ class TextReaderConfidenceTest {
         }
     }
 
+    /**
+     * Three upright strokes, the shape of "۱۱۱".
+     *
+     * A solid block is not usable here: `CellPreparer.hasMeaningfulInk` filters
+     * out components that look like rule residue or a placeholder dot, and the
+     * test would then measure the guard instead of the gate.
+     */
     private fun inked(w: Int = 160, h: Int = 35): Gray {
         val g = Gray.of(w, h, fill = 255)
-        for (y in h / 3 until 2 * h / 3) for (x in w / 5 until 4 * w / 5) g[x, y] = 0
+        val top = (h * 0.2).toInt()
+        val bottom = (h * 0.8).toInt()
+        for (bar in 0 until 3) {
+            val x0 = w / 4 + bar * (w / 5)
+            for (x in x0 until x0 + 5) for (y in top until bottom) g[x, y] = 0
+        }
         return g
     }
 

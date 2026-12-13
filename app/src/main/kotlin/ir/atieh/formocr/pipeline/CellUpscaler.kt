@@ -49,10 +49,14 @@ object CellUpscaler {
      * of text, and past [MAX_WIDTH] pixels the enlargement is thrown away again.
      */
     fun upscale(src: Gray, factor: Int): Gray {
-        val f = factor.coerceIn(1, MAX_FACTOR)
+        // Lower the factor rather than cap one axis: capping the width alone
+        // would stretch the glyphs sideways and change the very shape the
+        // recogniser is reading.
+        var f = factor.coerceIn(1, MAX_FACTOR)
+        while (f > 1 && (src.w.toLong() * f > MAX_WIDTH || src.h.toLong() * f > MAX_HEIGHT)) f--
         if (f == 1) return src
-        val w = (src.w * f).coerceAtMost(MAX_WIDTH)
-        val h = (src.h.toLong() * f).coerceAtMost(MAX_HEIGHT.toLong()).toInt()
+        val w = src.w * f
+        val h = src.h * f
         // Lanczos-3 works on floats; a Grey crop goes in and comes back out.
         val plane = FloatArray(src.w * src.h) { (src.data[it].toInt() and 0xFF).toFloat() }
         val resampled = Lanczos3.resample(plane, src.w, src.h, w, h)
