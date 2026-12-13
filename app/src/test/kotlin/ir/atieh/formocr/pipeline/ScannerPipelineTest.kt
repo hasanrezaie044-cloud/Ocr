@@ -365,9 +365,18 @@ class ScanPipelineTest {
             result.rectified.h > result.rectified.w
         )
         val longEdge = maxOf(result.rectified.w, result.rectified.h)
+        // The page is no longer shrunk to the gallery target: the 2026-12-13
+        // report measured a 1950x2600 capture warped down to 1418x1759, i.e.
+        // 45 px per printed row, and every cell reader failed on it.  The
+        // contract is now "at least the working size, at most the warp cap", so
+        // that 38 rows get ~66 px each.
         assertTrue(
-            "the OCR page must not exceed the target: $longEdge",
-            longEdge <= ScanPipeline.TARGET_LONG_EDGE
+            "the OCR page must be at least the working size: $longEdge",
+            longEdge >= ScanPipeline.TARGET_LONG_EDGE
+        )
+        assertTrue(
+            "the OCR page must not exceed the warp cap: $longEdge",
+            longEdge <= ScanPipeline.MAX_WARP_LONG_EDGE
         )
         assertEquals(result.rectified.w, result.corrected.w)
         assertEquals(result.rectified.h, result.corrected.h)

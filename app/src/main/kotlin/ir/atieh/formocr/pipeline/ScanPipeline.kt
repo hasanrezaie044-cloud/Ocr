@@ -90,7 +90,7 @@ object ScanPipeline {
     const val MIN_LONG_EDGE = 1500
 
     /** Corner snapping is only meaningful while the page has real pixels. */
-    private const val MAX_WARP_LONG_EDGE = 3200
+    const val MAX_WARP_LONG_EDGE = 3200
 
     /**
      * Floors for the warp's long edge.
@@ -100,7 +100,7 @@ object ScanPipeline {
      * readers need.  These two numbers are the difference between "the rows are
      * there" and "the rows are too thin to segment".
      */
-    private const val MIN_WARP_LONG_EDGE = 2600
+    const val MIN_WARP_LONG_EDGE = 2600
 
     data class Result(
         /** The capture exactly as it arrived, for "show me the original". */
