@@ -23,9 +23,7 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.RectF
 import org.opencv.android.Utils
-import org.opencv.core.CvType
 import org.opencv.core.Mat
-import org.opencv.core.Scalar
 
 internal fun Bitmap.rotateBitmap(angle: Int): Bitmap {
     val matrix = Matrix()
@@ -34,10 +32,22 @@ internal fun Bitmap.rotateBitmap(angle: Int): Bitmap {
 }
 
 internal fun Bitmap.toMat(): Mat {
-    val mat = Mat(this.height, this.width, CvType.CV_8U, Scalar(4.toDouble()))
-    val bitmap32 = this.copy(Bitmap.Config.ARGB_8888, true)
-    Utils.bitmapToMat(bitmap32, mat)
-    return mat
+    check(!isRecycled) { "Cannot convert a recycled bitmap" }
+    // Hardware bitmaps cannot be locked by OpenCV JNI. Normalize all inputs to
+    // software ARGB_8888, and let bitmapToMat allocate the correct RGBA Mat type.
+    val software = if (config == Bitmap.Config.ARGB_8888) this
+        else checkNotNull(copy(Bitmap.Config.ARGB_8888, false)) { "Software bitmap copy failed" }
+    val mat = Mat()
+    try {
+        Utils.bitmapToMat(software, mat)
+        check(!mat.empty()) { "Bitmap conversion returned an empty Mat" }
+        return mat
+    } catch (error: Exception) {
+        mat.release()
+        throw error
+    } finally {
+        if (software !== this) software.recycle()
+    }
 }
 
 internal fun Bitmap.scaledBitmap(width: Int, height: Int): Bitmap {

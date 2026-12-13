@@ -70,7 +70,10 @@ internal class ImageCropFragment : BaseFragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        val sourceBitmap = BitmapFactory.decodeFile(getScanActivity().originalImageFile.absolutePath)
+        val sourceBitmap = BitmapFactory.decodeFile(
+            getScanActivity().originalImageFile.absolutePath,
+            BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        )
         if (sourceBitmap != null) {
             selectedImage = determineImageRotation(getScanActivity().originalImageFile, sourceBitmap)
         } else {

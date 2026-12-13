@@ -25,9 +25,20 @@ import org.opencv.core.*
 import java.util.*
 
 internal fun Mat.toBitmap(): Bitmap {
-    val bitmap = Bitmap.createBitmap(this.cols(), this.rows(), Bitmap.Config.ARGB_8888)
-    Utils.matToBitmap(this, bitmap)
-    return bitmap
+    val mat = this
+    require(!mat.empty()) { "Cannot convert an empty cropped Mat" }
+    require(mat.depth() == CvType.CV_8U && mat.channels() in listOf(1, 3, 4)) {
+        "Unsupported cropped Mat type: ${mat.type()}"
+    }
+    // Always allocate mutable software pixels, never a hardware-backed bitmap.
+    val bitmap = Bitmap.createBitmap(mat.cols(), mat.rows(), Bitmap.Config.ARGB_8888)
+    try {
+        Utils.matToBitmap(mat, bitmap)
+        return bitmap
+    } catch (error: Exception) {
+        bitmap.recycle()
+        throw error
+    }
 }
 
 internal fun MatOfPoint2f.scaleRectangle(scale: Double): MatOfPoint2f {

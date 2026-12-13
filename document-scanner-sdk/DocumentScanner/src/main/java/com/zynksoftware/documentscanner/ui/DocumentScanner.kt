@@ -22,12 +22,27 @@ package com.zynksoftware.documentscanner.ui
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.util.Log
 import com.zynksoftware.documentscanner.manager.SessionManager
+import org.opencv.android.OpenCVLoader
 
 object DocumentScanner {
 
     fun init(context: Context, configuration: Configuration = Configuration()) {
-        System.loadLibrary("opencv_java4")
+        // Use the packaged OpenCV runtime's loader before any Mat is created.
+        // Do not continue into capture/cropping with an unavailable native runtime.
+        val initialized = try {
+            OpenCVLoader.initLocal()
+        } catch (error: LinkageError) {
+            Log.e("OpenCV", "Initialization failed", error)
+            throw error
+        }
+        if (!initialized) {
+            Log.e("OpenCV", "Initialization failed")
+            // The host scanner activity handles LinkageError and returns a failure.
+            throw UnsatisfiedLinkError("OpenCV initialization failed")
+        }
+        Log.d("OpenCV", "Initialization succeeded")
         val sessionManager = SessionManager(context)
         if(configuration.imageQuality in 1..100) {
             sessionManager.setImageQuality(configuration.imageQuality)

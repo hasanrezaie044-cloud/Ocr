@@ -57,8 +57,18 @@ internal class OpenCvNativeBridge {
             Point(x3.toDouble(), y3.toDouble()),
             Point(x4.toDouble(), y4.toDouble())
         )
-        val dstMat = PerspectiveTransformation.transform(bitmap.toMat(), rectangle)
-        return dstMat.toBitmap()
+        val sourceMat = bitmap.toMat()
+        try {
+            val dstMat = PerspectiveTransformation.transform(sourceMat, rectangle)
+            try {
+                return dstMat.toBitmap()
+            } finally {
+                dstMat.release()
+            }
+        } finally {
+            sourceMat.release()
+            rectangle.release()
+        }
     }
 
     fun getContourEdgePoints(tempBitmap: Bitmap): List<PointF> {
