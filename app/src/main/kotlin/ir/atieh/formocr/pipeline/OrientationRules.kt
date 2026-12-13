@@ -23,6 +23,58 @@ internal object OrientationRules {
      */
     val PLAUSIBLE_ROWS = 22..46
 
+    /**
+     * The printed form's own row count, ±4: 38 rows in the reference form.
+     *
+     * Narrower than [PLAUSIBLE_ROWS] on purpose.  That band answers "could this
+     * be some page of this form at all" and refuses garbage; this one answers
+     * "does this grid look like *the* form", and is used against a lattice that
+     * matched no printed rule.  A generic 24-row lattice on a 38-row form is a
+     * misread table, not a short one — see [genericGridRefused].
+     */
+    val FORM_ROWS_BAND = 28..42
+
+    /**
+     * True when a table that does not fit the printed template cannot be the
+     * form either, and must not be exported.
+     *
+     * The device report of 2026-12-13 is the case: a dark hand-held capture
+     * produced a generic 24-row × 14-column lattice, the app warned "rows outside
+     * the form range (28..42)" and then exported 23 rows of junk with no dates.
+     * A warning the user cannot act on is a lie about the artifact; refusing is
+     * the honest answer, and the message tells them to retake or adjust corners.
+     */
+    fun genericGridRefused(templateMatched: Boolean, rows: Int): Boolean =
+        !templateMatched && rows !in FORM_ROWS_BAND
+
+    /**
+     * What one candidate warp measured: its score, and whether its columns came
+     * from the printed template.
+     */
+    data class PageProbe(val score: Int, val isForm: Boolean)
+
+    /**
+     * Which quarter turn to accept, or 0 for "keep the page as it was measured".
+     *
+     * The rule is the same one [mayRotate] states, and it is here because the
+     * device report of 2026-12-13 shows what happens without it: on a dark
+     * hand-held capture the upright page scored 0, the 90° and 270° *generic*
+     * lattices scored 24 each (they had 24 rows and matched no printed rule),
+     * and the page was turned a quarter — a portrait sheet exported as
+     * 2349×1903 landscape with 23 rows and zero dates.
+     *
+     * A generic lattice's row count is a measurement of *some* table.  It is not
+     * evidence of orientation, and 24 rows is not a better answer than the
+     * upright page; it is only a bigger number.  So a turn is accepted **only**
+     * when the turned page fits the printed template, and the first such turn
+     * wins — generic scores are shown in the trace and never compared.
+     */
+    fun chooseTurn(natural: PageProbe, turns: List<Pair<Int, PageProbe>>): Int {
+        if (natural.isForm) return 0
+        for ((deg, probe) in turns) if (probe.isForm) return deg
+        return 0
+    }
+
     /** Bonus when the detected grid plausibly contains the whole form. */
     const val PLAUSIBLE_BONUS = 1000f
 

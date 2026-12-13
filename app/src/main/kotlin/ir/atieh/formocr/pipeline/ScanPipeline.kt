@@ -256,30 +256,39 @@ object ScanPipeline {
                 val natural = Perspective.rectify(
                     source, quad, probeTarget, aspectOverride = prior
                 )
-                var best = natural
-                var bestTurn = 0
-                var bestScore = natural?.let { probeScore(it) } ?: 0
-                var scores = "۰°=$bestScore"
-                if (bestScore < TEMPLATE_MATCH_SCORE) {
+                val naturalProbe = probe(natural)
+                var scores = "۰°=${naturalProbe.score}"
+                // The decision itself is a pure rule with tests
+                // (OrientationRules.chooseTurn): only a page that fits the
+                // printed template may turn the sheet.
+                val candidates = ArrayList<Pair<Int, OrientationRules.PageProbe>>(3)
+                if (!naturalProbe.isForm) {
                     for (deg in intArrayOf(90, 180, 270)) {
                         val cand = Perspective.rectify(
                             source, quad, probeTarget, quarterTurn = deg, aspectOverride = prior
                         )
-                        val score = cand?.let { probeScore(it) } ?: 0
-                        scores += "، ${deg}°=$score"
-                        if (score > bestScore) {
-                            best = cand
-                            bestTurn = deg
-                            bestScore = score
-                        }
+                        val pr = probe(cand)
+                        candidates.add(deg to pr)
+                        scores += "، ${deg}°=${pr.score}"
                     }
                 }
-                AppLog.add(
-                    "اسکن: جهت با محتوا سنجیده شد — $scores → " +
-                        (if (bestTurn == 0) "صفحه همان‌طور که هست" else "صفحه ${bestTurn}° چرخیده")
-                )
+                val bestTurn = OrientationRules.chooseTurn(naturalProbe, candidates)
+                val ignored = candidates.any {
+                    !it.second.isForm && it.second.score > naturalProbe.score
+                }
+                val base = if (bestTurn == 0) {
+                    "صفحه همان‌طور که هست"
+                } else {
+                    "صفحه ${bestTurn}° چرخیده"
+                }
+                val verdict = base + if (ignored) {
+                    " (امتیاز بالاترِ شبکهٔ ژنریک نادیده گرفته شد؛ چرخش فقط با تطبیق قالب)"
+                } else {
+                    ""
+                }
+                AppLog.add("اسکن: جهت با محتوا سنجیده شد — $scores → $verdict")
                 if (bestTurn == 0) {
-                    best
+                    natural
                 } else {
                     Perspective.rectify(
                         source, quad, warpTarget, quarterTurn = bestTurn, aspectOverride = prior
@@ -403,16 +412,18 @@ object ScanPipeline {
      * 1039 -- the same capture, one of them the form's eleven columns and 38
      * dates, the other a generic lattice and no dates at all.
      */
-    private fun probeScore(page: Gray): Int = try {
-        val grid = FormGridDetector().detect(page)
+    private fun probe(page: Gray?): OrientationRules.PageProbe = try {
+        val grid = page?.let { FormGridDetector().detect(it) }
         when {
-            grid == null -> 0
+            grid == null -> OrientationRules.PageProbe(0, false)
             grid.templateMatched && grid.columns.size >= 8 ->
-                TEMPLATE_MATCH_SCORE + grid.rows.coerceAtMost(200)
-            else -> grid.rows.coerceAtMost(200)
+                OrientationRules.PageProbe(TEMPLATE_MATCH_SCORE + grid.rows.coerceAtMost(200), true)
+            // A generic lattice still gets a score, for the trace — but the
+            // score can never win a turn (see OrientationRules.chooseTurn).
+            else -> OrientationRules.PageProbe(grid.rows.coerceAtMost(200), false)
         }
     } catch (t: Throwable) {
-        0
+        OrientationRules.PageProbe(0, false)
     }
 
     /** Score floor for a warp whose columns came from the printed template. */

@@ -552,8 +552,22 @@ class OcrEngine(context: Context) {
                 "اولین‌ستون=${grid.firstVisibleColumn} " +
                 "مرزها=${grid.columnBounds.joinToString(",")}"
         )
-        if (grid.rows !in 28..42) {
-            AppLog.add("هشدار: تعداد ردیف ${grid.rows} بیرون از محدودهٔ فرم (۲۸..۴۲)")
+        if (confirmedHere == null &&
+            OrientationRules.genericGridRefused(grid.templateMatched, grid.rows)
+        ) {
+            AppLog.add(
+                "جدول رد شد: شبکهٔ ژنریک با ${grid.rows} ردیف × ${grid.columns.size} ستون " +
+                    "(فرم ۲۸ تا ۴۲ ردیف دارد، و این شبکه هیچ خط چاپی را تطبیق نداد) — " +
+                    "خروجی صادر نشد؛ در نور بهتر و با برگهٔ کامل در کادر دوباره بگیرید " +
+                    "یا از «گوشه‌ها» استفاده کنید"
+            )
+            return null
+        }
+        if (grid.rows !in OrientationRules.FORM_ROWS_BAND) {
+            AppLog.add(
+                "هشدار: تعداد ردیف ${grid.rows} بیرون از محدودهٔ فرم " +
+                    "(${OrientationRules.FORM_ROWS_BAND.first}..${OrientationRules.FORM_ROWS_BAND.last})"
+            )
         }
 
         // Rectangles are in the *deskewed, rectified* frame.  The stored page
