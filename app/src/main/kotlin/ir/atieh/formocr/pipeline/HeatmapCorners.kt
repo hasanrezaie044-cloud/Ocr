@@ -72,20 +72,22 @@ object HeatmapCorners {
             1 -> singleChannel(heatmap, w, h, scaleX, scaleY)
             // Some exports carry a background channel plus four corners; the
             // background is skipped rather than mistaken for a corner.
-            5 -> offsets(heatmap, w, h, channels = 1, scaleX, scaleY)
+            // Background channel 0 plus four corner channels: start at 1, or
+            // the background's brightest pixel becomes the top-left corner.
+            5 -> offsets(heatmap, w, h, start = 1, sx = scaleX, sy = scaleY)
             else -> null
         }
     }
 
     /** One channel per corner — the layout `docaligner_heatmap` uses. */
     private fun fourChannel(heatmap: FloatArray, w: Int, h: Int, sx: Float, sy: Float): Result? =
-        offsets(heatmap, w, h, channels = 4, sx, sy)
+        offsets(heatmap, w, h, start = 0, sx = sx, sy = sy)
 
     private fun offsets(
         heatmap: FloatArray,
         w: Int,
         h: Int,
-        channels: Int,
+        start: Int,
         sx: Float,
         sy: Float
     ): Result? {
@@ -95,7 +97,7 @@ object HeatmapCorners {
         for (c in 0 until 4) {
             var best = -1
             var bestV = Float.NEGATIVE_INFINITY
-            val base = c * w * h
+            val base = (start + c) * w * h
             for (i in 0 until w * h) {
                 val v = heatmap[base + i]
                 if (v > bestV) { bestV = v; best = i }
@@ -172,11 +174,13 @@ object HeatmapCorners {
         val qy = FloatArray(4) { ordered.second[it] * sy }
         if (!ImageOps.isConvexQuad(qx, qy, minEdge = MIN_EDGE.toDouble())) return null
         // A quad pinned to the heatmap border is the model answering "the page
-        // is the frame", which is not an answer.
-        val marginX = 0.5f
-        val marginY = 0.5f
-        val edgeHugging = qx.all { it <= marginX || it >= w * sx - marginX } &&
-            qy.all { it <= marginY || it >= h * sy - marginY }
+        // is the frame", which is not an answer.  The margin is 1.5 heatmap
+        // pixels — the peak sits on the last pixel index, one short of the
+        // border — and is scaled with the coordinates.
+        val mX = 1.5f * sx
+        val mY = 1.5f * sy
+        val edgeHugging = qx.all { it <= mX || it >= w * sx - mX } &&
+            qy.all { it <= mY || it >= h * sy - mY }
         if (edgeHugging) return null
         if (!(confidence in 0.0..1.0) || confidence < MIN_PEAK) return null
         return Result(qx, qy, confidence, channels)

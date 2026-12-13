@@ -141,27 +141,30 @@ jobs:
           set -o pipefail
           ./gradlew --no-daemon --stacktrace testDebugUnitTest testReleaseUnitTest 2>&1 | tee build-test.log
 
-      - name: Surface compiler errors as annotations
+      - name: Surface build failures as annotations
         # The job log is not retrievable from outside the runner for this
-        # repository (the logs blob download ends in an EOF), so a red build used
-        # to say only "exit code 1".  Turn the first Kotlin/Java errors and the
-        # failed test names into check-run annotations, which are readable
-        # through the API and name the exact file, line and message.
+        # repository (the blob download ends in an EOF), so a red build used to
+        # say only "exit code 1".  Three sources become check-run annotations,
+        # which are readable through the API and name the file and the
+        # assertion: the compiler's error lines, the JUnit XML, and Gradle's own
+        # "What went wrong" paragraph.
         if: failure()
         run: |
           set +e
           LOG=build-test.log
           [ -f "$LOG" ] || exit 0
-          echo "--- kotlin/java errors ---"
-          grep -nE "^e: |error: |^.*\.kt:[0-9]+:[0-9]+ " "$LOG"             | grep -v "^.*warning:" | head -n 12             | while IFS= read -r line; do
-                printf '%s\n' "$line" | head -c 900
-                echo
-                echo "::error::$(printf '%s' "$line" | tr '\n' ' ' | head -c 900)"
-              done
+          echo "--- compiler errors ---"
+          # No grep -n here: the line-number prefix defeated the ^ anchors in
+          # the previous version of this step, so an "e:" line never surfaced.
+          grep -E "(^| )e: |(^| )error: |\.kt:[0-9]+:[0-9]+ error" "$LOG" | grep -v "w: " | head -n 10 | while IFS= read -r line; do
+            echo "::error::$(printf '%s' "$line" | tr '\n' ' ' | head -c 900)"
+          done
           echo "--- failed tests ---"
-          grep -nE "FAILED|AssertionError|Caused by" "$LOG" | head -n 8             | while IFS= read -r line; do
-                echo "::error::$(printf '%s' "$line" | tr '\n' ' ' | head -c 900)"
-              done
+          python3 -c 'import glob, xml.etree.ElementTree as E; f = lambda q: [print("::error file=%s::%s.%s :: %s" % (q, c.get("classname"), c.get("name"), " ".join(((b.get("message") or b.text or "").splitlines() or [""])[:3])[:600])) for c in E.parse(q).getroot().iter("testcase") for b in list(c.findall("failure")) + list(c.findall("error"))]; [f(q) for q in sorted(glob.glob("app/build/test-results/**/TEST-*.xml", recursive=True))]' | head -n 12
+          echo "--- gradle reason ---"
+          grep -A8 "What went wrong" "$LOG" | tail -n 8 | grep -v "^--$" | while IFS= read -r line; do
+            [ -n "$line" ] && echo "::error::$(printf '%s' "$line" | head -c 900)"
+          done
 
       - name: Upload unit test report
         if: always()

@@ -250,6 +250,11 @@ def network_lane(repo: Path) -> tuple[bool, list[str], list[str]]:
     return not problems, hosts, problems
 
 
+_XML_IDENTIFIER = re.compile(
+    r"xmlns|<!DOCTYPE|PUBLIC\s+[\"']|xhtml1-|xsi:schemaLocation|w3\.org/(?:1999|2001|TR)/"
+)
+
+
 def network_uses(repo: Path) -> list[tuple[Path, int, str, str]]:
     """Every URL literal in the app's sources, as (file, line, url, host)."""
     out: list[tuple[Path, int, str, str]] = []
@@ -266,6 +271,13 @@ def network_uses(repo: Path) -> list[tuple[Path, int, str, str]]:
                 continue
             for number, line in enumerate(text.splitlines(), start=1):
                 if line.lstrip().startswith("<!--") or "schemas.android.com" in line or "schemas.openxmlformats.org" in line:
+                    continue
+                # An XML namespace or DTD is an identifier, not an endpoint: no
+                # socket is opened for "http://www.w3.org/1999/xhtml", the string
+                # is how a parser recognises the dialect.  Treating it as a
+                # network lane violation would make hOCR and any future XHTML
+                # output impossible to ship.
+                if _XML_IDENTIFIER.search(line):
                     continue
                 host = host_of(line)
 

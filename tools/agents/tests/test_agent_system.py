@@ -153,6 +153,24 @@ class DetectionTest(unittest.TestCase):
             codes = [f.code for f in analyst._invariants(repo)]
             self.assertIn("ANALYST-NETWORK-HOST", codes)
 
+    def test_an_xml_namespace_is_not_a_network_use(self):
+        """'http://www.w3.org/1999/xhtml' is an identifier, not an endpoint.
+
+        The hOCR writer names the XHTML namespace and the strict DTD; a lane
+        rule that counted those as sockets would forbid valid output formats.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "app/src/main/kotlin"
+            root.mkdir(parents=True)
+            (root / "Doc.kt").write_text(
+                'val ns = "http://www.w3.org/1999/xhtml"\n'
+                'val dtd = "<!DOCTYPE html PUBLIC \\"-//W3C//DTD XHTML 1.0 Strict//EN\\">"\n'
+                'val api = "https://api.github.com/repos/owner/name"\n',
+                encoding="utf-8",
+            )
+            hosts = [host for _p, _n, _u, host in agentlib.network_uses(Path(tmp))]
+            self.assertEqual(["api.github.com"], hosts)
+
     def test_cleartext_permitted_is_an_error(self):
         """Pinning the host is worthless if the connection may be plaintext."""
         with tempfile.TemporaryDirectory() as tmp:

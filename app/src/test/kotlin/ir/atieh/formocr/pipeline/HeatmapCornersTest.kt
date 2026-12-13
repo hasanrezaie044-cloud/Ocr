@@ -129,6 +129,36 @@ class HeatmapCornersTest {
     }
 
     @Test
+    fun `a five channel map skips the background channel`() {
+        val w = 32; val h = 32
+        val map = heatmap(w, h, 5)
+        // The background channel is the brightest thing in the tensor; reading
+        // it as the first corner would put a corner in the middle of the page.
+        peak(map, w, h, 0, 16, 16, 0.99f)
+        peak(map, w, h, 1, 6, 6, 0.90f)
+        peak(map, w, h, 2, 26, 6, 0.90f)
+        peak(map, w, h, 3, 26, 26, 0.90f)
+        peak(map, w, h, 4, 6, 26, 0.90f)
+        val r = HeatmapCorners.decode(map, w, h, 5)
+        assertNotNull(r)
+        assertEquals(6f, r!!.x[0], 0.01f); assertEquals(6f, r.y[0], 0.01f)
+        assertTrue(r.x.toList().none { kotlin.math.abs(it - 16f) < 2f })
+    }
+
+    @Test
+    fun `touching one border is a crop, not the whole frame`() {
+        val w = 32; val h = 32
+        val map = heatmap(w, h, 4)
+        // The sheet runs off the top-left of the frame: honest, and the warp
+        // still has three sides to work with.
+        peak(map, w, h, 0, 0, 0, 0.9f)
+        peak(map, w, h, 1, 26, 4, 0.9f)
+        peak(map, w, h, 2, 26, 27, 0.9f)
+        peak(map, w, h, 3, 3, 27, 0.9f)
+        assertNotNull(HeatmapCorners.decode(map, w, h, 4))
+    }
+
+    @Test
     fun `a quad that hugs the heatmap border is the frame, not a page`() {
         val w = 32; val h = 32
         val map = heatmap(w, h, 4)
