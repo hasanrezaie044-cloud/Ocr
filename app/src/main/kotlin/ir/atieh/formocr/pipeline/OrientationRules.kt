@@ -51,7 +51,16 @@ internal object OrientationRules {
      * What one candidate warp measured: its score, and whether its columns came
      * from the printed template.
      */
-    data class PageProbe(val score: Int, val isForm: Boolean)
+    data class PageProbe(
+        val score: Int,
+        val isForm: Boolean,
+        /**
+         * How well the columns fitted the printed template (0..1).  Only
+         * meaningful when [isForm]; a generic lattice is filed at 1 and never
+         * wins a turn anyway.
+         */
+        val trust: Float = 1f
+    )
 
     /**
      * Which quarter turn to accept, or 0 for "keep the page as it was measured".
@@ -69,9 +78,15 @@ internal object OrientationRules {
      * when the turned page fits the printed template, and the first such turn
      * wins — generic scores are shown in the trace and never compared.
      */
-    fun chooseTurn(natural: PageProbe, turns: List<Pair<Int, PageProbe>>): Int {
-        if (natural.isForm) return 0
-        for ((deg, probe) in turns) if (probe.isForm) return deg
+    fun chooseTurn(
+        natural: PageProbe,
+        turns: List<Pair<Int, PageProbe>>,
+        minTrust: Float = 0.80f
+    ): Int {
+        if (natural.isForm && natural.trust >= minTrust) return 0
+        for ((deg, probe) in turns) {
+            if (probe.isForm && probe.trust >= minTrust) return deg
+        }
         return 0
     }
 

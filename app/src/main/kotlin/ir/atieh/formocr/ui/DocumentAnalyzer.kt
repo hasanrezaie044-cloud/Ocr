@@ -12,6 +12,7 @@ import ir.atieh.formocr.pipeline.TableAnchoredPage
 import ir.atieh.formocr.pipeline.Gray
 import ir.atieh.formocr.pipeline.ImageOps
 import ir.atieh.formocr.pipeline.LiveDocumentGuard
+import ir.atieh.formocr.pipeline.PaperGate
 import ir.atieh.formocr.pipeline.ScanQuality
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -286,10 +287,41 @@ class DocumentAnalyzer(
                 gray.w, gray.h, widgetWidth, widgetHeight
             )
         }
-        val reason = if (docResult.quad != null && docRaw == null)
-            "همهٔ لبه‌های برگه را داخل کادر دوربین قرار دهید" else docResult.reason
+        // ---- is the thing we locked onto actually paper? ------------------
+        //
+        // The measured outline is the one the user is told to aim at, so it has
+        // to survive one more question than "is it a quadrilateral": on a
+        // patterned carpet a fold forms a perfectly good quad, and the frames in
+        // the 2026-12-13 report locked onto it and offered the shutter.  Paper
+        // is flat, fills a sensible part of the frame, is not a sliver, and has
+        // a brightness step at its edge; a carpet is none of those.  See
+        // [PaperGate].
+        //
+        // Only a *measured* outline is gated.  The table-anchored estimate is
+        // kept: it is drawn dashed and described as an estimate, and on a white
+        // sheet on a white floor it is the only evidence there is.
+        var gateReason: String? = null
+        val gatedRaw = docRaw?.let { q ->
+            val verdict = runCatching { PaperGate.inspect(gray, q) }.getOrNull()
+            if (verdict == null) {
+                q
+            } else if (verdict.ok) {
+                q
+            } else {
+                gateReason = verdict.reason
+                AppLog.add("دوربین: ${verdict.lineFa()}")
+                null
+            }
+        }
+        val reason = when {
+            gateReason != null ->
+                "چیزی که پیدا شد برگه نیست ($gateReason) — گوشه‌ها را دستی تنظیم کنید"
+            docResult.quad != null && docRaw == null ->
+                "همهٔ لبه‌های برگه را داخل کادر دوربین قرار دهید"
+            else -> docResult.reason
+        }
         lastReason = reason
-        val doc = smoothDocument(docRaw) ?: anchoredRaw?.let { q ->
+        val doc = smoothDocument(gatedRaw) ?: anchoredRaw?.let { q ->
             // The estimate is passed through the same smoothing as a measured
             // quad so the overlay does not jump between the two sources.
             smoothDocument(

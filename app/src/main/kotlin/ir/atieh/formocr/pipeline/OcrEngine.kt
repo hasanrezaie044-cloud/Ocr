@@ -480,8 +480,7 @@ class OcrEngine(context: Context) {
                 "${grid.rows} ردیف بیرون از محدودهٔ فرم (۲۲ تا ۴۶) — اسکن ناقص بود؛ خروجی ناقص صادر نشد"
             }
             AppLog.add(
-                "جدول رد شد (${deskewed.w}x${deskewed.h}): $why — " +
-                    "برای رفع: کادر را گرد برگه بگیرید یا از حالت دستی تنظیم گوشه استفاده کنید"
+                "جدول رد شد (${deskewed.w}x${deskewed.h}): $why — " + TABLE_NOT_FOUND_FA
             )
             return null
         }
@@ -558,8 +557,7 @@ class OcrEngine(context: Context) {
             AppLog.add(
                 "جدول رد شد: شبکهٔ ژنریک با ${grid.rows} ردیف × ${grid.columns.size} ستون " +
                     "(فرم ۲۸ تا ۴۲ ردیف دارد، و این شبکه هیچ خط چاپی را تطبیق نداد) — " +
-                    "خروجی صادر نشد؛ در نور بهتر و با برگهٔ کامل در کادر دوباره بگیرید " +
-                    "یا از «گوشه‌ها» استفاده کنید"
+                    TABLE_NOT_FOUND_FA
             )
             return null
         }
@@ -1046,3 +1044,16 @@ object Deskew {
         return if (abs(s) < MIN_CORRECTION) g else ImageOps.rotate(g, s)
     }
 }
+
+/**
+ * The sentence the user is shown when the table cannot be trusted.
+ *
+ * Every refusal path in this engine ends with it, so the three cases that are
+ * indistinguishable from the outside -- no lattice at all, a lattice with the
+ * wrong number of rows, a generic lattice that matched no printed rule -- ask the
+ * user for the same thing: better light, or their own corners.  Holding it in one
+ * constant is what stopped the paths drifting apart (the 1.16.12 report found a
+ * warning at «۲۸..۴۲» and a refusal at «۲۲ تا ۴۶» in the same function).
+ */
+internal const val TABLE_NOT_FOUND_FA =
+    "شبکه جدول تشخیص داده نشد. لطفاً در نور بهتر عکس بگیرید یا از تنظیم دستی گوشه‌ها استفاده کنید."

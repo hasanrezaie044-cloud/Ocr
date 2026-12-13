@@ -272,7 +272,9 @@ object ScanPipeline {
                         scores += "، ${deg}°=${pr.score}"
                     }
                 }
-                val bestTurn = OrientationRules.chooseTurn(naturalProbe, candidates)
+                val bestTurn = OrientationRules.chooseTurn(
+                    naturalProbe, candidates, TEMPLATE_TRUST_SCORE
+                )
                 val ignored = candidates.any {
                     !it.second.isForm && it.second.score > naturalProbe.score
                 }
@@ -417,7 +419,11 @@ object ScanPipeline {
         when {
             grid == null -> OrientationRules.PageProbe(0, false)
             grid.templateMatched && grid.columns.size >= 8 ->
-                OrientationRules.PageProbe(TEMPLATE_MATCH_SCORE + grid.rows.coerceAtMost(200), true)
+                OrientationRules.PageProbe(
+                    TEMPLATE_MATCH_SCORE + grid.rows.coerceAtMost(200),
+                    isForm = true,
+                    trust = grid.confidence
+                )
             // A generic lattice still gets a score, for the trace — but the
             // score can never win a turn (see OrientationRules.chooseTurn).
             else -> OrientationRules.PageProbe(grid.rows.coerceAtMost(200), false)
@@ -428,6 +434,25 @@ object ScanPipeline {
 
     /** Score floor for a warp whose columns came from the printed template. */
     private const val TEMPLATE_MATCH_SCORE = 1000
+
+    /**
+     * How well the columns must fit the printed template before a warp may turn
+     * the sheet.
+     *
+     * `templateMatched` alone says the template branch ran, not that it fitted
+     * well: a page showing four of the eleven columns on a steeply foreshortened
+     * sheet can match with confidence 0.6 and still be the form.  Such a page
+     * must be *kept upright* rather than rotated on weak evidence -- the rule the
+     * user stated is "no template match above 0.80, no rotation", and this is
+     * that number.  A page that is the form but scores below it simply does not
+     * get rotated, which is the safe direction: an upright page is read, a
+     * quarter-turned one is not.
+     *
+     * It also decides whether the three other right angles are worth warping at
+     * all: a page whose columns already fitted the template is kept as measured,
+     * whatever its score, because no rotation can improve on "this is the form".
+     */
+    private const val TEMPLATE_TRUST_SCORE = 0.80f
 
     /** True when the page box is wider than it is tall. */
     private fun boxIsLandscape(q: DocumentDetector.Quad): Boolean {

@@ -66,6 +66,33 @@ class OrientationTurnTest {
     }
 
     @Test
+    fun `a weak template match is not enough to turn the page`() {
+        // The user's rule: no template fit above 0.80, no rotation.  A page
+        // showing four of the eleven columns on a foreshortened sheet can match
+        // with 0.62 and still be the form -- and keeping it upright costs one
+        // unread column, while turning it costs the page.
+        val weak = OrientationRules.PageProbe(1038, true, trust = 0.62f)
+        assertEquals(0, OrientationRules.chooseTurn(generic(0), listOf(90 to weak)))
+    }
+
+    @Test
+    fun `a strong template match still turns a sideways page`() {
+        val strong = OrientationRules.PageProbe(1038, true, trust = 0.85f)
+        assertEquals(90, OrientationRules.chooseTurn(generic(0), listOf(90 to strong)))
+    }
+
+    @Test
+    fun `an upright page whose fit is weak is left as measured`() {
+        assertEquals(
+            0,
+            OrientationRules.chooseTurn(
+                OrientationRules.PageProbe(1030, true, trust = 0.70f),
+                emptyList()
+            )
+        )
+    }
+
+    @Test
     fun `a generic misread with the wrong row count is refused, not exported`() {
         assertTrue("24 generic rows on a 38-row form", OrientationRules.genericGridRefused(false, 24))
         assertTrue("22 generic rows — the old plausibility floor", OrientationRules.genericGridRefused(false, 22))

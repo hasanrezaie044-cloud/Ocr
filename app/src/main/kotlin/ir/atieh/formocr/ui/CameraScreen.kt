@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
@@ -1156,6 +1157,32 @@ fun CameraScreen(
             }
         }
 
+        // The manual-corner escape hatch, from two places: the «تنظیم دستی» label
+        // in the top bar and the disc beside the shutter.  One lambda, so the two
+        // cannot disagree -- and so the *seed* is always the same: the live
+        // outline when the detector has one, a guide rectangle when it has
+        // nothing, which is exactly the case this button exists for.
+        val toggleAdjust: () -> Unit = {
+            if (adjusting) {
+                adjusting = false
+                dragCorner = -1
+                AppLog.add(
+                    "گوشه‌ها: تنظیم تمام شد — " +
+                        (manualQuad?.let { ManualCorners.describe(it) } ?: "بدون کادر")
+                )
+            } else {
+                val seed = overlay.documentQuad?.copyOf()
+                    ?: ManualCorners.guideRect(
+                        analyzer.widgetWidth.toFloat().coerceAtLeast(1f),
+                        analyzer.widgetHeight.toFloat().coerceAtLeast(1f)
+                    )
+                manualQuad = seed
+                adjusting = true
+                dragCorner = -1
+                AppLog.add("گوشه‌ها: تنظیم دستی شروع شد — " + ManualCorners.describe(seed))
+            }
+        }
+
         Row(
             Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(bottom = 40.dp, start = 28.dp, end = 28.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1221,9 +1248,30 @@ fun CameraScreen(
                     )
                 }
             }
-            // Spacer keeps the shutter optically centered while the gallery
-            // button anchors the opposite corner.
-            Box(Modifier.size(52.dp))
+            // The opposite corner from the gallery shortcut, and the same
+            // affordance CamScanner puts there: when the detector has nothing to
+            // show, the user's next move is to place the corners themselves.  It
+            // is amber while there is no outline, so it reads as "this is what
+            // to do" rather than as another icon in a row.
+            Box(
+                Modifier
+                    .size(52.dp)
+                    .background(
+                        if (overlay.documentQuad == null) Color(0x33FFB300) else Color(0x33FFFFFF),
+                        CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                IconButton(onClick = toggleAdjust) {
+                    Icon(
+                        Icons.Default.CropFree,
+                        contentDescription = "تنظیم دستی گوشه‌ها",
+                        tint = if (adjusting) OverlayColors.ready
+                        else if (overlay.documentQuad == null) OverlayColors.caution
+                        else Color.White
+                    )
+                }
+            }
         }
 
         IconButton(
@@ -1240,30 +1288,9 @@ fun CameraScreen(
         Row(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
             // The escape hatch, always available: when no edge can be measured
             // the user places the corners, and the crop then uses them.
-            TextButton(
-                onClick = {
-                    if (adjusting) {
-                        adjusting = false
-                        dragCorner = -1
-                        AppLog.add(
-                            "گوشه‌ها: تنظیم تمام شد — " +
-                                (manualQuad?.let { ManualCorners.describe(it) } ?: "بدون کادر")
-                        )
-                    } else {
-                        val seed = overlay.documentQuad?.copyOf()
-                            ?: ManualCorners.guideRect(
-                                analyzer.widgetWidth.toFloat().coerceAtLeast(1f),
-                                analyzer.widgetHeight.toFloat().coerceAtLeast(1f)
-                            )
-                        manualQuad = seed
-                        adjusting = true
-                        dragCorner = -1
-                        AppLog.add("گوشه‌ها: تنظیم دستی شروع شد — " + ManualCorners.describe(seed))
-                    }
-                }
-            ) {
+            TextButton(onClick = toggleAdjust) {
                 Text(
-                    if (adjusting) "پایان" else "گوشه‌ها",
+                    if (adjusting) "پایان" else "تنظیم دستی",
                     color = if (adjusting) OverlayColors.ready else Color.White
                 )
             }

@@ -619,9 +619,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         "آزمون موتور: ${it.name}=${if (it.ok) "سالم" else "خراب"} (${it.detail})"
                     )
                 }
+                // The one sentence the user is asked to act on, verbatim and
+                // first.  The bullets below explain *how*; the trace above in
+                // AppLog carries the numbers (rows found, columns, scale) for a
+                // report.  A refusal without a reason was the complaint this
+                // answers.
                 _progress.value = Progress(
                     stage = "تشخیص جدول", finished = true,
-                    error = ("جدول فرم در تصویر پیدا نشد.\n" +
+                    error = (ir.atieh.formocr.pipeline.TABLE_NOT_FOUND_FA + "\n" +
                         "• صفحه را صاف و موازی دوربین بگیرید (کجی بیش از ۲ درجه جدول را خراب می‌کند)\n" +
                         "• کل جدول، با حاشیه، داخل کادر باشد\n" +
                         "• نور یکنواخت باشد و سایه روی جدول نیفتد" + engineBlock)
