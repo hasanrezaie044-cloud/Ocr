@@ -16,6 +16,8 @@ import ir.atieh.formocr.pipeline.OcrEngine
 import ir.atieh.formocr.pipeline.ImageOps
 import ir.atieh.formocr.pipeline.Perspective
 import ir.atieh.formocr.pipeline.ScanMode
+import ir.atieh.formocr.pipeline.run
+import ir.atieh.formocr.pipeline.loadScannerBitmap
 import ir.atieh.formocr.pipeline.ScanPipeline
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -716,9 +718,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     total = uris.size
                 )
                 val loaded = withContext(Dispatchers.IO) {
-                    ImageLoader.fromUriDetailed(appCtx, uris[i])
+                    runCatching {
+                        val bitmap = loadScannerBitmap(appCtx, uris[i])
+                        try {
+                            ScanPipeline.run(bitmap)
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    }
                 }
-                val gray = loaded.getOrNull()?.gray
+                val gray = loaded.getOrNull()?.ocr
                 if (gray == null) {
                     failures += 1
                     loaded.onFailure { t ->

@@ -115,23 +115,7 @@ fun FormOcrNavHost(
      */
     val scanner = rememberMlKitScanner(
         onMessage = { message -> vm.reportError(message) },
-        // A scanner fault never leaves the user on a dead screen: the message
-        // says which fault it was in Persian, and the app's own camera opens so
-        // the scan can still happen.  The retry is the same pill on the home
-        // screen — no hidden state, no "try again" that does nothing.
-        onFailure = { failure ->
-            // The fallback is offered, not forced: «not ready» means the scanner
-            // works if the user taps again a moment later, and pushing the camera
-            // in that case is how a working button starts feeling broken.
-            val fallback = failure.kind.fallbackRecommended
-            vm.reportError(
-                failure.messageFa() +
-                    if (fallback && !failure.kind.needsNetwork) "\n(دوربین خود برنامه باز شد.)" else ""
-            )
-            if (fallback) {
-                runCatching { nav.navigate(Routes.CAMERA) { launchSingleTop = true } }
-            }
-        },
+        onFailure = { failure -> vm.reportError(failure.messageFa()) },
         onCancelled = {
             // Backing out is a decision: nothing to report, nothing to fall back
             // to, and the scanner must be usable again immediately.
@@ -258,12 +242,11 @@ fun FormOcrNavHost(
             )
         }
         composable(Routes.CAMERA) {
-            CameraScreen(
-                onCaptured = { gray, hint -> start(gray, "دوربین", hint, fromCamera = true) },
-                onError = { message -> vm.reportError(message) },
-                onImport = { importer.pickImage() },
-                onBack = { nav.popBackStack() }
-            )
+            // Legacy navigation entry: capture is exclusively Google's scanner.
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                nav.popBackStack()
+                scanner.scan(10)
+            }
         }
         composable(Routes.SCAN_REVIEW) {
             val app = context.applicationContext as ir.atieh.formocr.FormOcrApp

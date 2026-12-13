@@ -5,7 +5,6 @@
     <!-- Camera capture only. No INTERNET permission: the app performs
          recognition fully on-device and must be unable to upload the user's
          private forms even by accident. -->
-    <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
 
     <!-- Network access, and exactly what it is for.

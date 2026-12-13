@@ -319,19 +319,19 @@ private fun HeroCard(
                 if (scannerAvailable) {
                     "تشخیص لبه، برش و بهبود تصویر با اسکنر گوگل — خواندن متن روی همین گوشی"
                 } else {
-                    "دوربین، گالری یا PDF — خواندن متن روی همین گوشی"
+                    "اسکن فرم به سرویس‌های Google Play نیاز دارد"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = Color(0xFFB6DCCF)
             )
             Spacer(Modifier.height(16.dp))
-            if (scannerAvailable) {
+            run {
                 // The scanner is the primary capture path: it does the geometry
                 // (edge detection, crop, perspective, enhancement) far better
                 // than a bare camera frame, and the OCR pipeline then starts from
                 // a straight, evenly lit page.  It performs no recognition.
                 PrimaryPill(
-                    text = "اسکن سند — اسکنر گوگل",
+                    text = "اسکن فرم",
                     onClick = onScanner,
                     icon = Icons.Default.DocumentScanner,
                     height = 54.dp
@@ -339,7 +339,7 @@ private fun HeroCard(
                 Spacer(Modifier.height(10.dp))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassActionColumn("دوربین", Icons.Default.CameraAlt, onCamera, Modifier.weight(1f))
+                GlassActionColumn("اسکن فرم", Icons.Default.DocumentScanner, onScanner, Modifier.weight(1f))
                 GlassActionColumn("گالری", Icons.Default.Image, onGallery, Modifier.weight(1f))
                 GlassActionColumn("PDF", Icons.Default.PictureAsPdf, onPdf, Modifier.weight(1f))
             }
@@ -347,7 +347,7 @@ private fun HeroCard(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "اسکنر گوگل روی این گوشی در دسترس نیست (سرویس‌های Google Play). " +
-                        "دوربین خود برنامه همان کار را انجام می‌دهد.",
+                        "سرویس‌های Google Play را نصب یا به‌روز کنید.",
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFFB6DCCF)
                 )

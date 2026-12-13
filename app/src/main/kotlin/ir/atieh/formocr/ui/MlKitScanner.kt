@@ -58,18 +58,11 @@ import kotlinx.coroutines.launch
  * So every task failure is now mapped to a [FailureKind] with the *actual*
  * exception class, status code and status-code string written to the log and
  * the crash log, and the UI is told which one it was so it can say something
- * actionable in Persian and fall back to the app's own camera.
+ * actionable in Persian and retry the Google scanner.
  *
  * Cancellation and failure are kept apart on purpose: cancelling is a decision,
  * and telling the user off for it is how a good button starts feeling broken.
  */
-/**
- * How soon after the launch a `RESULT_CANCELED` stops being believable as a
- * human decision.  1.5 s is well under the time it takes to read a scanned page
- * and reach the back gesture, and well over the ~200 ms an immediate abort takes.
- */
-private const val ABORT_WINDOW_MS = 1500L
-
 class MlKitScanHandle internal constructor() {
 
     /** True while the scanner activity is on screen. */
@@ -109,7 +102,7 @@ class MlKitScanHandle internal constructor() {
  * Why the scanner could not run, in the terms the user needs.
  *
  * Each one has its own Persian sentence and its own remedy: install/update Play
- * Services, connect to the network once, free up space, or just use the camera.
+ * Services, connect to the network once, free up space, or retry scanning.
  */
 enum class FailureKind {
     PLAY_SERVICES_MISSING,
@@ -128,16 +121,7 @@ enum class FailureKind {
     val needsNetwork: Boolean
         get() = this == MODULE_UNAVAILABLE || this == MODULE_DOWNLOAD_FAILED
 
-    /**
-     * Whether opening the app's own camera is the right next step.
-     *
-     * For a fault inside Google's scanner it is: the camera works and the user
-     * wanted a page.  For «not ready» it is not — the scanner will work if the
-     * user taps again a moment later, and hijacking the screen in that case is
-     * how a working feature starts looking broken.
-     */
-    val fallbackRecommended: Boolean
-        get() = this != SCANNER_NOT_READY
+
 }
 
 /**
@@ -176,33 +160,13 @@ data class ScannerFailure(
 
     /** What the user is told, with what to do next. */
     fun messageFa(): String = when (kind) {
-        FailureKind.PLAY_SERVICES_MISSING ->
-            "اسکنر گوگل به «سرویس‌های Google Play» نیاز دارد و روی این گوشی نصب نیست. " +
-                "دوربین خود برنامه همان کار را انجام می‌دهد."
-        FailureKind.PLAY_SERVICES_OUTDATED ->
-            "«سرویس‌های Google Play» این گوشی قدیمی است و اسکنر گوگل با آن کار نمی‌کند. " +
-                "اگر می‌خواهید از اسکنر گوگل استفاده کنید، Play Store را باز کنید و سرویس‌ها را " +
-                "به‌روز کنید؛ تا آن وقت دوربین خود برنامه کار می‌کند."
+        FailureKind.PLAY_SERVICES_MISSING, FailureKind.PLAY_SERVICES_OUTDATED,
         FailureKind.PLAY_SERVICES_DISABLED ->
-            "«سرویس‌های Google Play» روی این گوشی غیرفعال است. اسکنر گوگل بدون آن اجرا نمی‌شود؛ " +
-                "از دوربین خود برنامه استفاده کنید."
+            "برای اسکن فرم، سرویس‌های Google Play را نصب، فعال یا به‌روز کنید."
         FailureKind.MODULE_UNAVAILABLE, FailureKind.MODULE_DOWNLOAD_FAILED ->
-            "ماژول اسکنر گوگل هنوز روی این گوشی نصب نشده و دانلودش انجام نشد. " +
-                "یک‌بار به اینترنت وصل شوید و دوباره «اسکن سند» را بزنید تا ماژول دانلود شود؛ " +
-                "الان می‌توانید با دوربین خود برنامه اسکن کنید."
-        FailureKind.NO_DISK_SPACE ->
-            "حافظهٔ گوشی برای نصب ماژول اسکنر کافی نیست. کمی فضا آزاد کنید و دوباره تلاش کنید."
-        FailureKind.ACTIVITY_ERROR ->
-            "اسکنر گوگل با خطا برگشت. متن خطا در گزارش تشخیص ثبت شد. " +
-                "می‌توانید دوباره تلاش کنید یا با دوربین خود برنامه اسکن کنید."
-        FailureKind.SCANNER_ABORTED ->
-            "اسکنر گوگل پیش از نمایش صفحه بستم شد (Play Services). این خطا در گزارش ثبت شد؛ " +
-                "می‌توانید دوباره تلاش کنید یا با دوربین خود برنامه اسکن کنید."
-        FailureKind.SCANNER_NOT_READY ->
-            "اسکنر همین لحظه آماده نبود. یک لحظه صبر کنید و دوباره «اسکن سند» را بزنید."
-        FailureKind.UNKNOWN ->
-            "اسکنر گوگل اجرا نشد و دلیل آن مشخص نبود. متن خطا در گزارش تشخیص ثبت شد. " +
-                "دوباره تلاش کنید یا از دوربین خود برنامه استفاده کنید."
+            "ماژول اسکنر آماده نیست؛ برای دریافت اولیه به اینترنت وصل شوید و دوباره تلاش کنید."
+        FailureKind.NO_DISK_SPACE -> "حافظهٔ گوشی کافی نیست؛ کمی فضا آزاد کنید."
+        else -> "اسکنر آماده نشد؛ دوباره «اسکن فرم» را بزنید. جزئیات خطا در گزارش ثبت شد."
     }
 }
 
@@ -285,41 +249,15 @@ fun rememberMlKitScanner(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         val intent = result.data
-        val launchedAt = handle.launchedAt
-        val elapsed = if (launchedAt > 0) System.currentTimeMillis() - launchedAt else -1L
         handle.launchedAt = 0L
         handle.running = false
 
+        if (result.resultCode == Activity.RESULT_CANCELED) {
+            cancelledCb.value()
+            return@rememberLauncherForActivityResult
+        }
         if (result.resultCode != Activity.RESULT_OK) {
-            // 1.15.0 threw an IllegalStateException for *every* non-OK result and
-            // then classified it as UNKNOWN, which is how a device report ended up
-            // saying only "scanner cancelled or aborted (code 0)" — a sentence the
-            // app wrote about itself, pointing at nothing.
-            //
-            // RESULT_CANCELED (0) means two opposite things here:
-            //   * the user pressed back, after the scanner had drawn something;
-            //   * Play Services closed the activity before it drew anything.
-            // The clock is what separates them.  A human needs more than a second
-            // to read a page and back out; an abort that fast cannot be a choice.
-            if (elapsed in 0 until ABORT_WINDOW_MS) {
-                fail(
-                    ScannerAbortException(
-                        resultCode = result.resultCode,
-                        elapsedMs = elapsed,
-                        resumed = handle.launchedWhileResumed,
-                        detail = "data=${if (intent == null) "none" else "present"} " +
-                            "gms=${gmsVersion(context) ?: "?"}"
-                    )
-                )
-            } else {
-                // A decision.  Nothing is reported as an error, and the host is
-                // told so it can clear its own "busy" state.
-                AppLog.add(
-                    "اسکنر ML Kit: لغو شد توسط کاربر (کد ${result.resultCode}، " +
-                        "${if (elapsed >= 0) "${elapsed}ms" else "زمان نامشخص"})"
-                )
-                cancelledCb.value()
-            }
+            fail(IllegalStateException("Scanner result code: ${result.resultCode}"))
             return@rememberLauncherForActivityResult
         }
         if (intent == null) {
