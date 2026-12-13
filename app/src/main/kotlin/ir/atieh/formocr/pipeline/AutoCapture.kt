@@ -42,9 +42,22 @@ class AutoCapture(val config: Config = Config()) {
 
     data class Config(
         /** Consecutive acceptable frames before the countdown starts. */
-        val stableFrames: Int = 5,
+        val stableFrames: Int = 3,
         /** Mean corner movement allowed per frame, as a fraction of the diagonal. */
         val maxCornerMove: Float = 0.020f,
+        /**
+         * The same movement, in analysis-frame pixels (`< 10` in the 2026-12-13
+         * specification).
+         *
+         * Both limits apply: the fraction keeps the rule scale-free for a big
+         * page, the pixel cap keeps a *small* page from being waved through --
+         * 2 % of a short diagonal is fewer pixels than the detector's own
+         * frame-to-frame noise, and that is how a box can look stable while it
+         * is still sliding.
+         */
+        val maxCornerMovePx: Float = 10f,
+        /** The page must fill at least this share of the frame (> 40 %). */
+        val minAreaShare: Float = 0.40f,
         /** Allowed change of the quadrilateral's area, as a fraction. */
         val maxAreaChange: Float = 0.12f,
         /** Laplacian variance on the 640x480 analysis frame. */
@@ -52,8 +65,14 @@ class AutoCapture(val config: Config = Config()) {
         val minMean: Double = 55.0,
         val maxMean: Double = 238.0,
         val maxDarkFraction: Double = 0.55,
-        /** How long the frame must stay good before the shutter fires. */
-        val countdownMs: Long = 900L,
+        /**
+         * How long the frame must stay good before the shutter fires.
+         *
+         * 1.5 s is the 2026-12-13 specification and was measured on a handheld
+         * phone: shorter and a page still settling from being placed is
+         * captured, longer and the user starts pressing the button.
+         */
+        val countdownMs: Long = 1500L,
         /** Refusal window after a capture. */
         val cooldownMs: Long = 2500L,
         /** Frame gap that means the camera stopped feeding us. */
@@ -61,7 +80,7 @@ class AutoCapture(val config: Config = Config()) {
     )
 
     /** Why auto capture is *not* firing. `null` with [Status.ready] means "now". */
-    enum class Blocker { NO_DOCUMENT, MOVING, BLURRY, TOO_DARK, TOO_BRIGHT, COUNTDOWN, COOLDOWN }
+    enum class Blocker { NO_DOCUMENT, SMALL, MOVING, BLURRY, TOO_DARK, TOO_BRIGHT, COUNTDOWN, COOLDOWN }
 
     data class Status(
         val ready: Boolean,
@@ -104,7 +123,14 @@ class AutoCapture(val config: Config = Config()) {
         quad: FloatArray?,
         sharpness: Double,
         mean: Double,
-        darkFraction: Double
+        darkFraction: Double,
+        /**
+         * Share of the frame the quad covers, 0..1.  Default 1 keeps every
+         * existing caller honest: a caller that does not measure the area is
+         * asked for a *smaller* page than anyone would photograph, never for a
+         * larger one.
+         */
+        areaShare: Float = 1f
     ): Status {
         if (quad == null || quad.size != 8) return blocked(now, Blocker.NO_DOCUMENT, "کادری دیده نمی‌شود")
 
@@ -121,18 +147,34 @@ class AutoCapture(val config: Config = Config()) {
             return blocked(now, Blocker.COOLDOWN, "${(cooldownUntil - now)}ms تا عکس بعدی")
         }
 
+        // ---- the page is big enough to be read -----------------------------
+        if (areaShare < config.minAreaShare) {
+            streak = 0
+            stableSince = -1L
+            lastQuad = quad.copyOf()
+            lastNow = now
+            return blocked(
+                now, Blocker.SMALL,
+                "کادر ${"%.0f".format(areaShare * 100)}٪ از صفحه را گرفته (دست‌کم ${"%.0f".format(config.minAreaShare * 100)}٪)"
+            )
+        }
+
         // ---- movement ------------------------------------------------------
         val diag = diagonal(quad)
         if (diag <= 1f) return blocked(now, Blocker.NO_DOCUMENT, "کادر بی‌اندازه")
         if (previous != null && previous.size == 8) {
-            val move = meanCornerMove(previous, quad) / diag
+            val meanPx = meanCornerMove(previous, quad)
+            val move = meanPx / diag
             val areaChange = abs(area(quad) - area(previous)) / max(1f, area(previous))
-            if (move > config.maxCornerMove || areaChange > config.maxAreaChange) {
+            if (move > config.maxCornerMove || meanPx > config.maxCornerMovePx ||
+                areaChange > config.maxAreaChange
+            ) {
                 streak = 0
                 stableSince = -1L
                 return blocked(
                     now, Blocker.MOVING,
-                    "جابه‌جایی=${"%.3f".format(move)} مساحت=${"%.2f".format(areaChange)}"
+                    "جابه‌جایی=${"%.1f".format(meanPx)}px (${"%.3f".format(move)}) " +
+                        "مساحت=${"%.2f".format(areaChange)}"
                 )
             }
         } else {

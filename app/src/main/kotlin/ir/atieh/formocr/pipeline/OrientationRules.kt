@@ -123,7 +123,21 @@ internal object OrientationRules {
      * the upright attempt, and the guard that rejects an unreadable grid then
      * fires instead of exporting one.
      */
-    fun mayRotate(grid: FormGridDetector.Grid?): Boolean = grid != null && grid.templateMatched
+    fun mayRotate(grid: FormGridDetector.Grid?, minTrust: Float = MIN_ROTATE_TRUST): Boolean =
+        grid != null && grid.templateMatched && grid.confidence >= minTrust
+
+    /**
+     * How well the printed template must fit before *any* stage may turn the
+     * page.
+     *
+     * One number for the three stages that ask: the warped-page check
+     * ([SidewaysPage]), this engine's own right-angle search, and the camera's
+     * preview probe.  Below it, a page is left exactly as the user framed it and
+     * the Manual Corners tool is theirs to use -- which is the instruction the
+     * 2026-12-13 report gives, in its own words: *"NEVER auto-rotate the image
+     * based on the table grid"*.
+     */
+    const val MIN_ROTATE_TRUST = 0.80f
 
     /**
      * Score one orientation attempt.  Higher is better; a geometrically

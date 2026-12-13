@@ -61,18 +61,30 @@ data class LevelState(
     val isNearlyLevel: Boolean
         get() = available && abs(roll) <= LEVEL_TOLERANCE * 2.5f && abs(pitch) <= PITCH_TOLERANCE * 2f
 
-    /** Short Persian instruction for the current state. */
-    val hintFa: String
-        get() = when {
-            !available -> "برای راهنمای صاف‌بودن، گوشی را کمی حرکت دهید"
-            isLevel -> "آماده است — الان عکس بگیرید"
-            abs(pitch) > PITCH_TOLERANCE ->
-                if (pitch > 0) "گوشی را کمی به عقب بخوابانید (از بالا نگاه نکنید)"
-                else "گوشی را کمی جلو بیاورید (از پایین نگاه نکنید)"
-            roll > LEVEL_TOLERANCE -> "گوشی را کمی در جهت ساعت بچرخانید"
-            roll < -LEVEL_TOLERANCE -> "گوشی را کمی خلاف ساعت بچرخانید"
-            else -> "نزدیک است…"
-        }
+    /**
+     * Short Persian instruction for the current state.
+     *
+     * @param documentVisible whether a page has been found in this frame.  The
+     *   2026-12-13 screenshots show why this parameter exists: the phone was
+     *   level over an empty stretch of floor and the screen said «آماده است —
+     *   الان عکس بگیرید».  Being level is about the *phone*; it says nothing
+     *   about whether there is anything in front of it, and only the detector
+     *   can answer that.
+     */
+    fun hintFa(documentVisible: Boolean = true): String = when {
+        !available -> "برای راهنمای صاف‌بودن، گوشی را کمی حرکت دهید"
+        !documentVisible -> "در جست‌وجوی برگه… آن را کامل داخل کادر بگیرید"
+        isLevel -> "آماده است — الان عکس بگیرید"
+        abs(pitch) > PITCH_TOLERANCE ->
+            if (pitch > 0) "گوشی را کمی به عقب بخوابانید (از بالا نگاه نکنید)"
+            else "گوشی را کمی جلو بیاورید (از پایین نگاه نکنید)"
+        roll > LEVEL_TOLERANCE -> "گوشی را کمی در جهت ساعت بچرخانید"
+        roll < -LEVEL_TOLERANCE -> "گوشی را کمی خلاف ساعت بچرخانید"
+        else -> "نزدیک است…"
+    }
+
+    /** Backwards-compatible alias: "is the phone level", with no document claim. */
+    val hintFa: String get() = hintFa(documentVisible = true)
 
     companion object {
         /** Maximum roll, in degrees, before the guide stops calling it level. */

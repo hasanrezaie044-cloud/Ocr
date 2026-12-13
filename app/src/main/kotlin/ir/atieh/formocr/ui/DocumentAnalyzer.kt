@@ -67,6 +67,17 @@ data class ScanOverlay(
      * floor this is the only evidence available, but it is not the page edge.
      */
     val documentEstimated: Boolean = false,
+    /**
+     * The measured outline passed [PaperGate]: it is paper, not a carpet fold.
+     * Null when there is no outline at all.
+     *
+     * This is what colours the outline and what arms auto capture.  It is not
+     * what decides whether the outline is *drawn* -- a measured quad is always
+     * drawn, because the user is aiming at it.
+     */
+    val documentValid: Boolean? = null,
+    /** Share of the analysis frame the document quad covers, 0..1. */
+    val documentArea: Float = 0f,
     /** Measured capture quality of this frame (blur, light, glare, shadow). */
     val quality: ScanQuality.Quality? = null,
     /** Mean frame-to-frame difference; a large value means the phone moves. */
@@ -300,28 +311,29 @@ class DocumentAnalyzer(
         // Only a *measured* outline is gated.  The table-anchored estimate is
         // kept: it is drawn dashed and described as an estimate, and on a white
         // sheet on a white floor it is the only evidence there is.
-        var gateReason: String? = null
-        val gatedRaw = docRaw?.let { q ->
-            val verdict = runCatching { PaperGate.inspect(gray, q) }.getOrNull()
-            if (verdict == null) {
-                q
-            } else if (verdict.ok) {
-                q
-            } else {
-                gateReason = verdict.reason
-                AppLog.add("دوربین: ${verdict.lineFa()}")
-                null
-            }
+        // The verdict is kept, but it no longer decides *whether* an outline is
+        // shown: a measured quad is drawn wherever it is, so the user can see it
+        // move with the camera and judge it.  It decides only what the outline
+        // *claims* (green = paper, amber = don't trust it) and whether auto
+        // capture may fire.  Hiding the outline on a failed verdict is what the
+        // 2026-12-13 screenshots show: a paper sitting in plain view, no outline
+        // on it, and a static green rectangle drawn instead -- which reads as
+        // "the app thinks the paper is here", the opposite of the truth.
+        val verdict = docRaw?.let { q ->
+            runCatching { PaperGate.inspect(gray, q) }.getOrNull()
+        }
+        if (verdict != null && !verdict.ok) {
+            AppLog.add("دوربین: ${verdict.lineFa()}")
         }
         val reason = when {
-            gateReason != null ->
-                "چیزی که پیدا شد برگه نیست ($gateReason) — گوشه‌ها را دستی تنظیم کنید"
             docResult.quad != null && docRaw == null ->
                 "همهٔ لبه‌های برگه را داخل کادر دوربین قرار دهید"
+            verdict != null && !verdict.ok ->
+                "کادر روی برگه نیست (${verdict.reason}) — گوشه‌ها را دستی تنظیم کنید"
             else -> docResult.reason
         }
         lastReason = reason
-        val doc = smoothDocument(gatedRaw) ?: anchoredRaw?.let { q ->
+        val doc = smoothDocument(docRaw) ?: anchoredRaw?.let { q ->
             // The estimate is passed through the same smoothing as a measured
             // quad so the overlay does not jump between the two sources.
             smoothDocument(
@@ -389,6 +401,8 @@ class DocumentAnalyzer(
                 frameH = gray.h,
                 quality = quality,
                 motion = motion,
+                documentValid = verdict?.ok,
+                documentArea = areaShare(doc, gray.w, gray.h),
                 // Only an *unmeasured* outline is described as an estimate: if
                 // the sheet's own edge was found, this stays false even though
                 // an anchored candidate was also available.
@@ -728,6 +742,17 @@ class DocumentAnalyzer(
 
     @Volatile
     private var loggedAt: Long = 0L
+
+    /** Share of the frame the quad covers: the area auto capture requires >40 %. */
+    private fun areaShare(quad: FloatArray, frameW: Int, frameH: Int): Float {
+        if (frameW <= 0 || frameH <= 0) return 0f
+        var a = 0.0
+        for (i in 0 until 4) {
+            val j = (i + 1) % 4
+            a += quad[i * 2].toDouble() * quad[j * 2 + 1] - quad[j * 2].toDouble() * quad[i * 2 + 1]
+        }
+        return (kotlin.math.abs(a) / 2.0 / (frameW.toDouble() * frameH)).toFloat()
+    }
 
     private fun maxCornerDistance(a: FloatArray, b: FloatArray): Float {
         var m = 0f

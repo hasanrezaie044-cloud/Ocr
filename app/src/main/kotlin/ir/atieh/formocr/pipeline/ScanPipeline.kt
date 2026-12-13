@@ -223,78 +223,38 @@ object ScanPipeline {
                 }
             }
             val warped = try {
-                // Which way is upright is decided by asking the grid, on two
-                // throwaway warps a fifth of the size.  The question is not
-                // "which orientation has more lines" -- a sideways page has the
-                // same number of them, swapped -- but "which one is a *table*",
-                // and only the detector answers that: a sideways form reports
-                // its twelve column boundaries as rows, which is not a table
-                // either.  The turn is taken only when it produces a plausible
-                // row count and the unturned page does not.
+                // ---- one warp, exactly as framed --------------------------
                 //
-                // Both warps also carry the form's *known* shape, because the
-                // corners cannot: see [formAspect].
+                // No orientation search here any more.  The corners -- measured
+                // on the preview or placed by the user -- are the user's
+                // measurement of where the sheet is, and the page is warped in
+                // exactly that orientation.  The previous version warped the
+                // same corners at 0/90/180/270 and kept whichever scored best,
+                // which is how a page came back a quarter turn sideways with a
+                // generic 11x38 lattice in the report of 2026-12-13.
                 //
-                // The probe runs on the real warps, not on small copies: the
-                // template decides a capture's orientation, and at 500 px the
-                // eleven-column pitch is 11 px, outside every scale the template
-                // has ever fitted.  A page that reads as the form on the first
-                // warp therefore costs one grid detection and nothing else; only
-                // a page that does not is warped twice.
-                val probeTarget = warpTarget
-                // A box that is wider than tall, for a form whose printed matter
-                // is taller than wide, is a contradiction the corners cannot
-                // resolve: the sheet is either lying sideways or was seen at an
-                // angle steep enough to squash it.  In that case -- and only in
-                // that case -- the warp is given the form's known shape, and the
-                // probe below decides which of the two is the truth.
+                // Upright-ness is decided afterwards, on the warped image, by
+                // [SidewaysPage]: a page is turned only when the *turned* page
+                // fits the printed template.  One warp and at most two grid
+                // detections, instead of four warps and four detections.
+                //
+                // The warp still carries the form's known shape when the box is
+                // wider than tall, because the corners cannot express that the
+                // sheet may be lying sideways: see [formAspect].
                 val prior = if (boxIsLandscape(quad)) formAspect(page.source) else null
-                // One probe on the page as it was measured; only a page that is
-                // *not* the form pays for the other three right angles.  This is
-                // the engine's own orientation search, done early enough that the
-                // page the reviewer sees is already the right way up.
                 val natural = Perspective.rectify(
-                    source, quad, probeTarget, aspectOverride = prior
+                    source, quad, warpTarget, aspectOverride = prior
                 )
-                val naturalProbe = probe(natural)
-                var scores = "۰°=${naturalProbe.score}"
-                // The decision itself is a pure rule with tests
-                // (OrientationRules.chooseTurn): only a page that fits the
-                // printed template may turn the sheet.
-                val candidates = ArrayList<Pair<Int, OrientationRules.PageProbe>>(3)
-                if (!naturalProbe.isForm) {
-                    for (deg in intArrayOf(90, 180, 270)) {
-                        val cand = Perspective.rectify(
-                            source, quad, probeTarget, quarterTurn = deg, aspectOverride = prior
-                        )
-                        val pr = probe(cand)
-                        candidates.add(deg to pr)
-                        scores += "، ${deg}°=${pr.score}"
+                if (natural == null) {
+                    null
+                } else {
+                    val choice = SidewaysPage.choose(natural, probe = { probe(it) }, minTrust = TEMPLATE_TRUST_SCORE)
+                    AppLog.add("اسکن: جهت صفحه — ${choice.reason}")
+                    if (choice.turn == 0) {
+                        natural
+                    } else {
+                        ImageOps.rotateRightAngle(natural, choice.turn)
                     }
-                }
-                val bestTurn = OrientationRules.chooseTurn(
-                    naturalProbe, candidates, TEMPLATE_TRUST_SCORE
-                )
-                val ignored = candidates.any {
-                    !it.second.isForm && it.second.score > naturalProbe.score
-                }
-                val base = if (bestTurn == 0) {
-                    "صفحه همان‌طور که هست"
-                } else {
-                    "صفحه ${bestTurn}° چرخیده"
-                }
-                val verdict = base + if (ignored) {
-                    " (امتیاز بالاترِ شبکهٔ ژنریک نادیده گرفته شد؛ چرخش فقط با تطبیق قالب)"
-                } else {
-                    ""
-                }
-                AppLog.add("اسکن: جهت با محتوا سنجیده شد — $scores → $verdict")
-                if (bestTurn == 0) {
-                    natural
-                } else {
-                    Perspective.rectify(
-                        source, quad, warpTarget, quarterTurn = bestTurn, aspectOverride = prior
-                    )
                 }
             } catch (t: Throwable) {
                 CrashLog.record("اصلاح پرسپکتیو صفحه شکست خورد", t)

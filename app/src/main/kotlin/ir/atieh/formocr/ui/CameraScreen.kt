@@ -59,6 +59,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -655,7 +656,10 @@ fun CameraScreen(
     }
 
     // ==== 1.16.3: auto capture, flash, lens ==============================
-    var autoCaptureOn by remember { mutableStateOf(false) }
+    // On by default: this is the CamScanner behaviour the screen is for.  The
+    // toggle still exists, because a user photographing a page they must not
+    // move (a bound register, a wall-mounted sheet) may prefer the button.
+    var autoCaptureOn by remember { mutableStateOf(true) }
     val autoEngine = remember { AutoCapture() }
     var autoStatus by remember { mutableStateOf(AutoCapture.idle()) }
     /** 0 = off, 1 = auto (flash on the capture only), 2 = torch on. */
@@ -679,16 +683,22 @@ fun CameraScreen(
             delay(80)
             val frame = overlay
             val quality = frame.quality
+            // The engine is given the *measured* corners only when the paper
+            // gate accepted them and the outline was measured rather than
+            // inferred from the printed table: an estimated outline is not
+            // evidence of a page edge, and auto-capturing on it is exactly the
+            // failure the 2026-12-13 report describes.
+            //
+            // The area share is passed too, so the "page fills > 40 % of the
+            // frame" rule is measured here rather than guessed by the engine.
+            val armed = frame.documentValid == true && !frame.documentEstimated
             val status = autoEngine.update(
                 now = android.os.SystemClock.elapsedRealtime(),
-                // An estimated outline is not evidence of a page edge, so the
-                // engine is told "no document" and cannot auto-capture on it.
-                // The user can still press the shutter: the estimate is a
-                // guide, the decision stays theirs.
-                quad = if (frame.documentEstimated) null else frame.frameQuad,
+                quad = if (armed) frame.frameQuad else null,
                 sharpness = quality?.laplacianVariance ?: 0.0,
                 mean = quality?.mean ?: 0.0,
-                darkFraction = quality?.darkFraction ?: 1.0
+                darkFraction = quality?.darkFraction ?: 1.0,
+                areaShare = frame.documentArea
             )
             if (status.shouldCapture && !busy) {
                 AppLog.add(
@@ -821,22 +831,35 @@ fun CameraScreen(
 
             val ready = level.isLevel
             val nearing = level.isNearlyLevel
+            // Only the *level line* uses these now.  The frame around the page
+            // is not the level sensor's to colour: a green rectangle that comes
+            // from the gyroscope is the single worst thing this screen did, and
+            // it is what the 2026-12-13 screenshots show -- a static green box
+            // around empty floor, with the app announcing it was ready.
             val frameColor = when {
-                ready -> OverlayColors.ready                 // green: take the photo
-                nearing -> OverlayColors.caution               // amber: nearly there
-                else -> Color(0x99FFFFFF)                  // white: keep adjusting
+                ready -> OverlayColors.ready
+                nearing -> OverlayColors.caution
+                else -> Color(0x99FFFFFF)
             }
 
-            // The fixed A4 guide is drawn *faintly* once real detection is
-            // working.  It is a hint for framing, not a measurement: leaving it
-            // bold next to a detected outline would suggest the app is marking
-            // where the paper is, when it is marking where the paper should be.
-            if (manualQuad == null && overlay.documentQuad == null) {
+            // ---- no detection yet: an amber dashed *guide*, never green ----
+            //
+            // The rectangle is a framing hint (A4 proportions, inset from the
+            // screen edge) and it is drawn dashed and amber so it cannot be
+            // mistaken for a measurement.  It also carries a caption, because a
+            // shape alone does not say "I am looking".  Under no circumstance is
+            // it drawn green, and it is never drawn while a measured outline
+            // exists.
+            val searching = manualQuad == null && overlay.documentQuad == null
+            if (searching) {
                 drawRect(
-                    color = frameColor,
+                    color = OverlayColors.caution.copy(alpha = 0.75f),
                     topLeft = Offset(left, top),
                     size = androidx.compose.ui.geometry.Size(guideW, guideH),
-                    style = Stroke(width = if (ready) 4f else 2f)
+                    style = Stroke(
+                        width = 2.5f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f))
+                    )
                 )
             }
 
@@ -871,18 +894,26 @@ fun CameraScreen(
                     lineTo(quad[6], quad[7])
                     close()
                 }
-                // A measured edge is drawn solid; an outline inferred from the
-                // printed table is drawn dashed, because the two are different
-                // claims and the user must be able to tell them apart without
-                // reading anything.
-                // Corners the user placed are measured, by them: solid.
-                val estimated = manualQuad == null && overlay.documentEstimated
+                // Three claims, three looks, and the user must be able to tell
+                // them apart without reading anything:
+                //
+                //  * **green, solid** -- measured paper, gate passed: aim at it
+                //    and the shutter (auto or by hand) will read it;
+                //  * **amber, dashed** -- a quad was measured, but either it was
+                //    inferred from the printed table (not the page edge) or the
+                //    paper gate says it is not paper.  It still moves with the
+                //    camera, because a box the user can see and correct is worth
+                //    more than no box at all;
+                //  * **green, solid, corners placed by the user** -- measured, by
+                //    them.
+                val untrusted = manualQuad == null &&
+                    (overlay.documentEstimated || overlay.documentValid == false)
                 drawPath(
                     path = path,
-                    color = if (estimated) OverlayColors.caution else OverlayColors.ready,
+                    color = if (untrusted) OverlayColors.caution else OverlayColors.ready,
                     style = Stroke(
                         width = 4f,
-                        pathEffect = if (estimated) {
+                        pathEffect = if (untrusted) {
                             PathEffect.dashPathEffect(floatArrayOf(16f, 11f))
                         } else {
                             null
@@ -897,7 +928,7 @@ fun CameraScreen(
                         drawCircle(color = Color(0xCC000000), radius = 17f, center = at)
                     }
                     drawCircle(
-                        color = if (estimated) OverlayColors.caution else OverlayColors.ready,
+                        color = if (untrusted) OverlayColors.caution else OverlayColors.ready,
                         radius = if (adjusting) 12f else 7f,
                         center = at
                     )
@@ -1041,7 +1072,7 @@ fun CameraScreen(
         // from detection is the primary signal, and the phone can still be
         // crooked inside a perfectly detected sheet.
         Text(
-            level.hintFa,
+            level.hintFa(overlay.documentQuad != null),
             color = if (level.isLevel) OverlayColors.ready else Color(0xCCFFFFFF),
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodySmall,
@@ -1055,6 +1086,26 @@ fun CameraScreen(
         // different action from the user, so each is named separately rather
         // than folded into one score.
         val q = overlay.quality
+        // Detection state, said in words as well as drawn.  A shape alone does
+        // not tell the user whether the app is *looking* or has found something
+        // it will refuse; the two need different actions.
+        val searchHint = when {
+            overlay.documentQuad == null -> "در جست‌وجوی برگه… (قاب را روی برگه بگیرید)"
+            overlay.documentValid == false && !adjusting ->
+                "کادر روی برگه نیست — «تنظیم دستی» را بزنید"
+            else -> null
+        }
+        if (searchHint != null) {
+            Text(
+                searchHint,
+                color = OverlayColors.caution,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 76.dp, start = 24.dp, end = 24.dp)
+            )
+        }
         val qualityHint = when {
             overlay.motion > ScanQuality.MOTION_MEAN -> "گوشی حرکت می‌کند؛ ثابت نگه دارید"
             q == null -> null
@@ -1090,6 +1141,11 @@ fun CameraScreen(
         // it, and shown even when idle so a failure is never a silent no-op.
         val shutterHint = when {
             busy -> captureStage ?: "در حال گرفتن عکس…"
+            // While the stability timer runs the user is told to hold, in
+            // seconds, rather than being left to guess why the shutter has not
+            // fired yet.  This is the sentence the screenshots are missing.
+            autoCaptureOn && autoStatus.blocker == AutoCapture.Blocker.COUNTDOWN ->
+                "ثابت نگه دارید… ${"%.1f".format(autoStatus.countdownRemainingMs / 1000.0)} ثانیه"
             cameraState == CameraState.Type.CLOSED -> "دوربین آماده نیست؛ یک لحظه صبر کنید"
             // The auto-capture readiness is stated in words, with the reason it
             // is not firing.  "Auto capture is on" and nothing else leaves the
@@ -1105,6 +1161,7 @@ fun CameraScreen(
                 AutoCapture.Blocker.TOO_BRIGHT -> "عکس خودکار: نور زیاد است"
                 AutoCapture.Blocker.COOLDOWN -> "عکس خودکار: عکس گرفته شد"
                 AutoCapture.Blocker.NO_DOCUMENT -> "عکس خودکار: برگه را در کادر بیاورید"
+                AutoCapture.Blocker.SMALL -> "عکس خودکار: دورتر بروید تا برگه کامل دیده شود"
             }
             else -> null
         }
@@ -1209,14 +1266,45 @@ fun CameraScreen(
                 readiness >= 0.25f -> OverlayColors.caution
                 else -> Color(0x33FFFFFF)
             }
-            Box(
-                Modifier
-                    .size(76.dp)
-                    .border(3.dp, readyColor, CircleShape)
-                    .background(Color.White, CircleShape)
-                    .padding(8.dp),
-                contentAlignment = Alignment.Center
-            ) {
+            // The ring around the shutter carries the auto-capture timer: it
+            // fills as the page stays still and closes when the shutter fires.
+            // A countdown the user cannot see is a countdown they will interrupt
+            // by pressing the button (or by moving, which is worse).
+            val autoTotalMs = 1500f
+            val ringProgress = when {
+                autoCaptureOn && autoStatus.blocker == AutoCapture.Blocker.COUNTDOWN ->
+                    1f - (autoStatus.countdownRemainingMs / autoTotalMs).coerceIn(0f, 1f)
+                autoCaptureOn && autoStatus.ready -> 1f
+                else -> (readiness * 0.5f).coerceIn(0f, 0.5f)
+            }
+            Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val stroke = 4.dp.toPx()
+                    val inset = stroke / 2f
+                    drawCircle(
+                        color = Color(0x40FFFFFF),
+                        radius = (size.minDimension - stroke) / 2f,
+                        style = Stroke(width = stroke)
+                    )
+                    drawArc(
+                        color = readyColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f * ringProgress,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = androidx.compose.ui.geometry.Size(
+                            size.width - stroke, size.height - stroke
+                        ),
+                        style = Stroke(width = stroke, cap = StrokeCap.Round)
+                    )
+                }
+                Box(
+                    Modifier
+                        .size(76.dp)
+                        .background(Color.White, CircleShape)
+                        .padding(8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                 IconButton(
                     // DISABLED ONLY WHILE A CAPTURE IS IN FLIGHT.
                     //
@@ -1246,6 +1334,7 @@ fun CameraScreen(
                                 CircleShape
                             )
                     )
+                }
                 }
             }
             // The opposite corner from the gallery shortcut, and the same
