@@ -268,7 +268,7 @@ class SearchablePdfTest {
     fun `page orientation follows the image, not a fixed constant`() {
         assertEquals(595.0 to 842.0, SearchablePdf.pageSize(1240, 1754))
         assertEquals(842.0 to 595.0, SearchablePdf.pageSize(2333, 2013))
-        assertEquals(595.0 to 842.0, ScanPdf.pageSize(1400, 2000))
+        assertEquals(1240 to 1754, ScanPdf.pageSize(1400, 2000))
         assertEquals(1754 to 1240, ScanPdf.pageSize(2333, 2013))
     }
 }
