@@ -20,6 +20,10 @@ import org.junit.Test
 class SidewaysPageTest {
 
     private val page = Gray.of(8, 8)
+    /** A portrait composition that came out of the warp landscape. */
+    private val landscapePage = Gray.of(12, 8)
+    private val landscape90 = Gray.of(8, 12)
+    private val landscape270 = Gray.of(8, 12)
     private val r90 = Gray.of(8, 8)
     private val r270 = Gray.of(8, 8)
 
@@ -40,6 +44,12 @@ class SidewaysPageTest {
         90 -> r90
         270 -> r270
         else -> g
+    }
+
+    /** A probe that answers by instance identity for the pages it is given. */
+    private fun probeFor(vararg pairs: Pair<Gray, OrientationRules.PageProbe>):
+        (Gray) -> OrientationRules.PageProbe = { g ->
+        pairs.firstOrNull { it.first === g }?.second ?: OrientationRules.PageProbe(0, false)
     }
 
     private fun form(trust: Float = 0.9f) = OrientationRules.PageProbe(1038, true, trust)
@@ -78,6 +88,34 @@ class SidewaysPageTest {
         )
         assertEquals(0, choice.turn)
         assertTrue("the reason must say why", choice.reason.contains("ماند"))
+    }
+
+    @Test
+    fun `a landscape warp of a portrait composition is turned, even without a template`() {
+        // Last resort: the template fails everywhere, but the user framed a
+        // portrait page and the warp is landscape.  The direction is the one
+        // whose generic lattice looks like a table (38 rows, not 11).
+        val choice = SidewaysPage.choose(
+            landscapePage,
+            probeFor(
+                landscapePage to generic(11),
+                landscape90 to generic(38),
+                landscape270 to generic(11)
+            ),
+            rotate = { _, deg -> if (deg == 90) landscape90 else landscape270 },
+            sourcePortrait = true
+        )
+        assertEquals(90, choice.turn)
+        assertTrue("the log must say it was forced: ${choice.reason}", choice.reason.contains("اجباری"))
+    }
+
+    @Test
+    fun `a portrait warp of a portrait composition is never forced`() {
+        val choice = SidewaysPage.choose(
+            page, probe(generic(11), generic(11), generic(11)), ::rotate,
+            sourcePortrait = true
+        )
+        assertEquals(0, choice.turn)
     }
 
     @Test

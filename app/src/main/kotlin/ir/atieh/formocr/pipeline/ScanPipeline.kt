@@ -92,6 +92,16 @@ object ScanPipeline {
     /** Corner snapping is only meaningful while the page has real pixels. */
     private const val MAX_WARP_LONG_EDGE = 3200
 
+    /**
+     * Floors for the warp's long edge.
+     *
+     * The form prints 38 rows; at 2600 px the long edge that is 68 px a row, and
+     * at 1500 px (the previous shrink floor) it is 39 -- under the 40 px the
+     * readers need.  These two numbers are the difference between "the rows are
+     * there" and "the rows are too thin to segment".
+     */
+    private const val MIN_WARP_LONG_EDGE = 2600
+
     data class Result(
         /** The capture exactly as it arrived, for "show me the original". */
         val source: Gray,
@@ -202,26 +212,22 @@ object ScanPipeline {
             // only enlarge when the page is genuinely small, where the
             // recognisers' few absolute size thresholds (an ink component must
             // cover 8 px) need the pixels.
-            val warpTarget: Int
-            val prefilter: Boolean
-            when {
-                avail > desired * 1.35 -> {
-                    warpTarget = min(avail, MAX_WARP_LONG_EDGE.toDouble()).roundToInt()
-                    prefilter = true
-                }
-                avail > desired -> {
-                    warpTarget = desired.roundToInt()
-                    prefilter = false
-                }
-                avail >= MIN_LONG_EDGE -> {
-                    warpTarget = avail.roundToInt()
-                    prefilter = false
-                }
-                else -> {
-                    warpTarget = min(desired, avail * 1.6).roundToInt().coerceAtLeast(600)
-                    prefilter = false
-                }
-            }
+            // ---- warp resolution: never below the working size --------------
+            //
+            // The 2026-12-13 report measured the cost of shrinking here: a
+            // 1950x2600 capture whose sheet covered 1725 px came out of the warp
+            // at 1418x1759, i.e. 45 px per printed row, and every cell reader
+            // stumbled on it.  The warp is therefore sized to the paper's own
+            // resolution when that is already large enough, and *lifted* to
+            // [MIN_WARP_LONG_EDGE] when the sheet was small in frame -- upsampling
+            // adds no information, but the recognisers' thresholds are in pixels
+            // (a cell must be 48 px tall before it is read at all), so a small
+            // sheet has to be brought up to them.  Nothing is downscaled after
+            // the warp any more.
+            val warpTarget = min(
+                MAX_WARP_LONG_EDGE.toDouble(),
+                max(avail, max(desired, MIN_WARP_LONG_EDGE.toDouble()))
+            ).roundToInt()
             val warped = try {
                 // ---- one warp, exactly as framed --------------------------
                 //
@@ -248,7 +254,15 @@ object ScanPipeline {
                 if (natural == null) {
                     null
                 } else {
-                    val choice = SidewaysPage.choose(natural, probe = { probe(it) }, minTrust = TEMPLATE_TRUST_SCORE)
+                    val choice = SidewaysPage.choose(
+                        natural,
+                        probe = { probe(it) },
+                        minTrust = TEMPLATE_TRUST_SCORE,
+                        // The frame the user composed, before the warp: the
+                        // last-resort rule below only fires when a portrait
+                        // composition produced a landscape page.
+                        sourcePortrait = source.h > source.w
+                    )
                     AppLog.add("اسکن: جهت صفحه — ${choice.reason}")
                     if (choice.turn == 0) {
                         natural
@@ -265,7 +279,6 @@ object ScanPipeline {
                     notes.add("اصلاح پرسپکتیو ممکن نشد؛ تصویر خام استفاده شد")
                     downscaleTo(source, requestedLongEdge)
                 }
-                prefilter -> downscaleTo(warped, desired.roundToInt())
                 else -> warped
             }.let { page ->
                 // Straighten the page, not just for the grid.  The corners the
@@ -284,7 +297,6 @@ object ScanPipeline {
             }
             AppLog.add(
                 "اسکن: برگه ${source.w}x${source.h} -> تلنگر ${warpTarget}px" +
-                    (if (prefilter) " سپس میانگین‌گیری مساحتی" else "") +
                     " -> ${rectified.w}x${rectified.h}px"
             )
         } else {

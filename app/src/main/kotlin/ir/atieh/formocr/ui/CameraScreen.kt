@@ -69,7 +69,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import ir.atieh.formocr.pipeline.DocumentDetector
 import ir.atieh.formocr.pipeline.ScanQuality
 import androidx.compose.foundation.layout.Spacer
@@ -691,7 +690,9 @@ fun CameraScreen(
             //
             // The area share is passed too, so the "page fills > 40 % of the
             // frame" rule is measured here rather than guessed by the engine.
-            val armed = frame.documentValid == true && !frame.documentEstimated
+            val armed = frame.documentValid == true &&
+                !frame.documentEstimated &&
+                frame.documentKind == DocumentDetector.Kind.EDGE
             val status = autoEngine.update(
                 now = android.os.SystemClock.elapsedRealtime(),
                 quad = if (armed) frame.frameQuad else null,
@@ -906,8 +907,18 @@ fun CameraScreen(
                 //    more than no box at all;
                 //  * **green, solid, corners placed by the user** -- measured, by
                 //    them.
-                val untrusted = manualQuad == null &&
-                    (overlay.documentEstimated || overlay.documentValid == false)
+                // Manual corners are the user's own measurement: always solid.
+                val claim = if (manualQuad != null) {
+                    LiveClaim.MEASURED
+                } else {
+                    LiveClaimRules.of(
+                        hasQuad = true,
+                        kind = overlay.documentKind,
+                        estimated = overlay.documentEstimated,
+                        gateOk = overlay.documentValid
+                    )
+                }
+                val untrusted = claim != LiveClaim.MEASURED
                 drawPath(
                     path = path,
                     color = if (untrusted) OverlayColors.caution else OverlayColors.ready,
@@ -1089,9 +1100,20 @@ fun CameraScreen(
         // Detection state, said in words as well as drawn.  A shape alone does
         // not tell the user whether the app is *looking* or has found something
         // it will refuse; the two need different actions.
+        val claimNow = if (manualQuad != null) {
+            LiveClaim.MEASURED
+        } else {
+            LiveClaimRules.of(
+                hasQuad = overlay.documentQuad != null,
+                kind = overlay.documentKind,
+                estimated = overlay.documentEstimated,
+                gateOk = overlay.documentValid
+            )
+        }
         val searchHint = when {
-            overlay.documentQuad == null -> "در جست‌وجوی برگه… (قاب را روی برگه بگیرید)"
-            overlay.documentValid == false && !adjusting ->
+            claimNow == LiveClaim.SEARCHING ->
+                "در جست‌وجوی برگه… (قاب را روی برگه بگیرید)"
+            claimNow == LiveClaim.GUESSED && !adjusting ->
                 "کادر روی برگه نیست — «تنظیم دستی» را بزنید"
             else -> null
         }

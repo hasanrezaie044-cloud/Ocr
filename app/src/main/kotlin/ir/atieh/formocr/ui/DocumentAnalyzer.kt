@@ -78,6 +78,12 @@ data class ScanOverlay(
     val documentValid: Boolean? = null,
     /** Share of the analysis frame the document quad covers, 0..1. */
     val documentArea: Float = 0f,
+    /**
+     * How the quad was arrived at.  Only [DocumentDetector.Kind.EDGE] may be
+     * drawn as a measured outline; an extent crop is a box around the bright
+     * region, which on white paper over light wood is the paper **and** the wood.
+     */
+    val documentKind: DocumentDetector.Kind = DocumentDetector.Kind.NONE,
     /** Measured capture quality of this frame (blur, light, glare, shadow). */
     val quality: ScanQuality.Quality? = null,
     /** Mean frame-to-frame difference; a large value means the phone moves. */
@@ -227,7 +233,22 @@ class DocumentAnalyzer(
         // Same cascade the still-image pipeline runs, so what the
         // outline promises and what the capture delivers cannot diverge.
         var docResult = DocumentDetector.locate(gray)
-        if (docResult.quad == null) {
+        // ---- when the grey cascade only *cropped*, try the colour mask ------
+        //
+        // The 2026-12-13 report is white paper on light wood: the grey cascade
+        // answers with the bright region's bounding box ([DocumentDetector.Kind.EXTENT]),
+        // which is the sheet *and* the wood around it, so the warp keeps the
+        // table and the grid detector then reads 17 generic columns.  The colour
+        // mask throws the wood away -- it is far more saturated than white paper
+        // -- and the same cascade is run on what remains.  So the mask is no
+        // longer an "if nothing found" fallback: it also replaces an extent crop,
+        // or an outline the paper gate refused.
+        val greyVerdict = docResult.quad?.let {
+            runCatching { PaperGate.inspect(gray, it) }.getOrNull()
+        }
+        val greyIsGuess = docResult.kind == DocumentDetector.Kind.EXTENT ||
+            greyVerdict?.ok == false
+        if (docResult.quad == null || greyIsGuess) {
             // The grey cascade found no page.  On a patterned background (a
             // carpet, a printed cloth) the sheet's luma overlaps the
             // background's and the outline is simply not in the grey image; the
@@ -259,7 +280,16 @@ class DocumentAnalyzer(
                     }.getOrDefault(0.0)
                     area / (gray.w.toDouble() * gray.h)
                 } ?: 0.0
-                if (byColor?.quad != null && colorShares in 0.10..0.90) {
+                // The colour result may replace an extent crop or a refused
+                // outline, but it must not replace a *measured* outline that the
+                // paper gate accepted: the grey edge is the better measurement,
+                // and swapping it for a mask would make the box jump.
+                val colorVerdict = byColor?.quad?.let {
+                    runCatching { PaperGate.inspect(gray, it) }.getOrNull()
+                }
+                val betterThanGrey = docResult.quad == null ||
+                    greyIsGuess && (colorVerdict?.ok == true || byColor?.kind == DocumentDetector.Kind.EDGE)
+                if (byColor?.quad != null && colorShares in 0.10..0.90 && betterThanGrey) {
                     docResult = byColor
                     AppLog.add(
                         "تشخیص زنده: مسیر خاکستری برگه را نیافت؛ ماسک رنگ (اشباع≤" +
@@ -403,6 +433,8 @@ class DocumentAnalyzer(
                 motion = motion,
                 documentValid = verdict?.ok,
                 documentArea = areaShare(doc, gray.w, gray.h),
+                documentKind = if (docRaw == null) DocumentDetector.Kind.EXTENT
+                else docResult.kind,
                 // Only an *unmeasured* outline is described as an estimate: if
                 // the sheet's own edge was found, this stays false even though
                 // an anchored candidate was also available.

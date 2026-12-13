@@ -202,10 +202,34 @@ object DocumentDetector {
      *   fix, which is the difference between "adjust the four corners" and
      *   "adjust *that* corner" on a phone.
      */
+    /**
+     * How the quad was arrived at — the difference between a measurement and a
+     * guess, and the reason the overlay is allowed to say which.
+     *
+     * The 2026-12-13 report (five camera screenshots) shows a green box the size
+     * of the table with the sheet somewhere inside it.  That quad came from
+     * [failOrExtent]: the bounding box of the bright region, which on a white
+     * sheet lying on light wood is the sheet *and* the wood.  It is a legitimate
+     * fallback for the grid detector -- an axis-aligned crop still contains the
+     * printed rules -- but it is not the page edge, and it must never be shown
+     * as one.
+     */
+    enum class Kind {
+        /** Four edges were measured: the bright outline, a step edge, or four lines. */
+        EDGE,
+
+        /** An axis-aligned box around the bright region.  A crop, not an outline. */
+        EXTENT,
+
+        /** Nothing was found. */
+        NONE
+    }
+
     data class Result(
         val quad: Quad?,
         val reason: String,
-        val cornerConfidence: List<Float> = listOf(0.5f, 0.5f, 0.5f, 0.5f)
+        val cornerConfidence: List<Float> = listOf(0.5f, 0.5f, 0.5f, 0.5f),
+        val kind: Kind = if (quad == null) Kind.NONE else Kind.EDGE
     )
 
     /**
@@ -434,9 +458,13 @@ object DocumentDetector {
     private fun failOrExtent(small: Gray, inv: Float, reason: String): Result {
         val extent = paperExtent(small)
         return if (extent != null) {
-            Result(extent.scaled(inv), "برگه: برش ناحیهٔ روشن (${reason})")
+            Result(
+                extent.scaled(inv),
+                "برگه: برش ناحیهٔ روشن (${reason})",
+                kind = Kind.EXTENT
+            )
         } else {
-            Result(null, reason)
+            Result(null, reason, kind = Kind.NONE)
         }
     }
 

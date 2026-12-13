@@ -38,7 +38,13 @@ internal object SidewaysPage {
         page: Gray,
         probe: (Gray) -> OrientationRules.PageProbe,
         rotate: (Gray, Int) -> Gray = { g, deg -> ImageOps.rotateRightAngle(g, deg) },
-        minTrust: Float = MIN_TRUST
+        minTrust: Float = MIN_TRUST,
+        /**
+         * True when the frame the user composed was portrait.  Used by the
+         * last-resort rule below; it is the only signal left when the template
+         * cannot be matched in any orientation.
+         */
+        sourcePortrait: Boolean = false
     ): Choice {
         val natural = probe(page)
         // Happy path, and it is the common one: the page is already upright and
@@ -54,6 +60,38 @@ internal object SidewaysPage {
         // the OCR stage ended up disagreeing.
         val turn = OrientationRules.chooseTurn(natural, measured, minTrust)
         if (turn == 0) {
+            // ---- last resort: the shapes disagree ---------------------------
+            //
+            // No orientation matches the template, so the template cannot decide
+            // and the page is normally kept as framed.  One case is not normal:
+            // the user framed a *portrait* page and the warp came out landscape.
+            // A portrait form photographed upright cannot produce a landscape
+            // warp unless the corners were ordered across the page's short side,
+            // and leaving it that way guarantees the OCR fails -- the report of
+            // 2026-12-13 says exactly this ("the OCR fails because the table is
+            // sideways").
+            //
+            // So the page is turned a quarter, and the *direction* is the one
+            // whose generic lattice looks more like a table: a sideways form
+            // reports its eleven column boundaries as rows, and 11 is far from
+            // the 22..46 band; the other direction gives 38.  This is the only
+            // place where a generic lattice is allowed to decide anything, it
+            // fires only when the template has already failed everywhere, and it
+            // is logged as a last resort.
+            val landscape = page.w > page.h
+            if (sourcePortrait && landscape) {
+                val forced = measured.maxByOrNull { it.second.score }
+                if (forced != null) {
+                    return Choice(
+                        forced.first,
+                        "هیچ چرخشی قالب را تطبیق نداد ولی صفحهٔ وارپ افقی شده و فریم اصلی" +
+                            " عمودی بود — چرخش ${forced.first}° اجباری شد " +
+                            "(ردیف‌های شبکه: " + measured.joinToString("، ") {
+                                "${it.first}°=${it.second.score}"
+                            } + ")"
+                    )
+                }
+            }
             return Choice(
                 0,
                 "هیچ چرخشی قالب را تطبیق نداد (صاف=${"%.2f".format(natural.trust)}، " +
