@@ -147,21 +147,36 @@ jobs:
           TARGET: ${{ needs.validate.outputs.target }}
           EPOCHS: ${{ github.event.inputs.epochs }}
         run: |
-          set -euo pipefail
+          # `pipefail` with `set -e` used to end this step the instant the trainer
+          # exited, before the refusal was reported: the run showed "Process
+          # completed with exit code 2" and nothing else, so a refusal (26 < 30
+          # verified samples) looked like an unexplained failure.  The trainer's
+          # own words are the most useful thing in this log, so they are printed
+          # as an annotation, not buried in an artifact.
+          set -uo pipefail
           BASELINE=""
           CARD=$(ls -1 baseline/*model_card.json 2>/dev/null | head -n 1 || true)
           if [ -n "$CARD" ]; then
             mkdir -p baseline/run && cp "$CARD" baseline/run/model_card.json && BASELINE="--baseline baseline/run"
           fi
           mkdir -p runs
+          set +e
           python tools/training/train_text.py \
             --dataset "$(realpath "$DATASET")" --target "$TARGET" \
             --out "runs/${TARGET}" --epochs "${EPOCHS:-12}" ${BASELINE:+"$BASELINE"} \
             | tee "$RUNNER_TEMP/train.log"
+          STATUS=${PIPESTATUS[0]}
+          set -e
           # A refused run (not enough data) writes REFUSED.txt and exits 2.
           if [ -f "runs/${TARGET}/REFUSED.txt" ]; then
-            echo "::error::training refused: $(cat runs/${TARGET}/REFUSED.txt)"
+            REFUSAL=$(head -c 600 "runs/${TARGET}/REFUSED.txt" | tr '\n' ' ')
+            echo "::error::training refused: ${REFUSAL}"
             exit 1
+          fi
+          if [ "$STATUS" -ne 0 ]; then
+            echo "::error::training failed with exit code ${STATUS}"
+            tail -n 40 "$RUNNER_TEMP/train.log" || true
+            exit "$STATUS"
           fi
 
       - uses: actions/upload-artifact@v4
