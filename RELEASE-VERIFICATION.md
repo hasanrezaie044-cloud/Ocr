@@ -1,15 +1,15 @@
 # Release APK verification
 
-Run 49133973623 on `arena/32144e4c-ocr`, commit 1f81609c626b5b861a73e314eb50dabbcd632df0.
+Run 49135495654 on `arena/32144e4c-ocr`, commit 82621f66a249f8dcb270e2442739cdcfc2fbf0b8.
 
 | property | value |
 |---|---|
 | package | ir.atieh.formocr |
-| versionCode | 43 |
-| versionName | 1.17.4 |
+| versionCode | 44 |
+| versionName | 1.17.5 |
 | signing | bundled-key (certificate SHA-256 `e0dd58a602137c1ea42f93eb9c5df4a2047655ce303d4454adbd1b31a83344a0`) |
 | in-place update | signer is the committed key, so this APK installs over the previous build without uninstalling |
-| APK size | 60762469 bytes |
+| APK size | 60746085 bytes |
 | unit tests | 856 tests, 0 failures, 0 errors |
 | INTERNET permission | present, GitHub-only, cleartext refused (asserted) |
 | ABIs | arm64-v8a only (asserted) |
