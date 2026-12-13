@@ -133,6 +133,8 @@ fun ReviewScreen(
     onExportPdf: (Uri) -> Unit,
     /** The scanned page with an invisible text layer (see `SearchablePdf`). */
     onExportSearchablePdf: (Uri) -> Unit = {},
+    /** The recognised cells as hOCR: XHTML with a box around each value. */
+    onExportHocr: (Uri) -> Unit = {},
     onSharePdf: () -> Unit = {},
     /**
      * Hands a corrected cell to the training centre as a verified sample.
@@ -176,6 +178,11 @@ fun ReviewScreen(
     val searchablePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri -> uri?.let { scope.launch { busy = true; onExportSearchablePdf(it); busy = false } } }
+    // hOCR is XHTML; the system picker needs a MIME type that maps to a file the
+    // user can open, and text/html is what .hocr files are served as.
+    val hocrPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/html")
+    ) { uri -> uri?.let { scope.launch { busy = true; onExportHocr(it); busy = false } } }
 
     val columns = remember(cells) { TableColumn.order(cells.map { it.columnKey }) }
     val byRow = remember(cells) { cells.groupBy { it.rowIndex }.toSortedMap() }
@@ -250,6 +257,16 @@ fun ReviewScreen(
                             onClick = {
                                 menuOpen = false
                                 searchablePicker.launch("form_${record?.id ?: 0}_searchable.pdf")
+                            }
+                        )
+                        // The same boxes as the searchable PDF, in the format that
+                        // annotation and correction tools read: every recognised
+                        // value with the rectangle it came from.
+                        DropdownMenuItem(
+                            text = { Text("خروجی hOCR (متن + مختصات)") },
+                            onClick = {
+                                menuOpen = false
+                                hocrPicker.launch("form_${record?.id ?: 0}.hocr")
                             }
                         )
                     }

@@ -1,5 +1,7 @@
 package ir.atieh.formocr.export
 
+import ir.atieh.formocr.data.Cell
+
 /**
  * hOCR 1.2 — the OCR result as XHTML with a box around every line and word.
  *
@@ -60,6 +62,47 @@ object Hocr {
         /** Human title; the file name is fine. */
         val title: String = imageName
     )
+
+    /**
+     * The recognised cells of one page, as the page's geometry.
+     *
+     * One `ocr_line` per table row and one `ocrx_word` per cell, because the
+     * cell is the unit this app recognises — a word-level claim would be
+     * invented.  Cells inside a row are written right to left, the order a
+     * Persian table is read in; every word also carries its own box, so a
+     * consumer that prefers geometry over sequence is not misled.
+     *
+     * Cells without a stored rectangle are skipped: hOCR's whole point is the
+     * box, and a word with no box is a word in the wrong place.  Cells with no
+     * text are skipped too — an empty box says nothing.
+     */
+    fun fromCells(cells: List<Cell>, width: Int, height: Int, imageName: String): Page {
+        val areas = ArrayList<Area>()
+        val rows = cells
+            .filter {
+                it.cellLeft != null && it.cellTop != null && it.cellRight != null &&
+                    it.cellBottom != null && it.effectiveText.isNotBlank()
+            }
+            .groupBy { it.rowIndex }
+            .toSortedMap()
+        for ((_, row) in rows) {
+            val words = row.sortedByDescending { it.cellLeft ?: 0 }.mapNotNull { c ->
+                val l = c.cellLeft ?: return@mapNotNull null
+                val t = c.cellTop ?: return@mapNotNull null
+                val r = c.cellRight ?: return@mapNotNull null
+                val b = c.cellBottom ?: return@mapNotNull null
+                Word(
+                    text = c.effectiveText.trim(),
+                    box = Box(l, t, r, b),
+                    // The engine's 0..1 score becomes hOCR's 0..100; a cell with
+                    // no score keeps null rather than claiming zero confidence.
+                    confidence = if (c.confidence > 0f) (c.confidence * 100f).toInt().coerceIn(1, 100) else null
+                )
+            }
+            if (words.isNotEmpty()) areas.add(Area(listOf(Line(words))))
+        }
+        return Page(imageName = imageName, width = width, height = height, areas = areas)
+    }
 
     /** The whole document as one hOCR file (one XHTML page, all pages inside). */
     fun build(pages: List<Page>, language: String = "fa"): String {

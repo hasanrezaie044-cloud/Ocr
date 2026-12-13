@@ -67,7 +67,7 @@ local-contrast boost is still missing for faded print.
 | ONNX recognisers | `pipeline/DigitRecognizer.kt` + `paddle_arabic_ppocrv5.onnx` (arm64, ONNX Runtime) |
 | plain text | the review screen and the CSV/XLSX export |
 | searchable PDF | `export/SearchablePdf.kt` — the page image plus an invisible text layer (PDF render mode 3), written byte by byte |
-| **hOCR** | **added:** `export/Hocr.kt` — `ocr_page`/`ocr_carea`/`ocr_line`/`ocrx_word` with per-word `bbox` and `x_wconf` |
+| **hOCR** | **added:** `export/Hocr.kt` — `ocr_page`/`ocr_carea`/`ocr_line`/`ocrx_word` with per-word `bbox` and `x_wconf`; `Hocr.fromCells` maps the stored cells (one line per table row, right to left) and the review screen has «خروجی hOCR (متن + مختصات)» |
 
 ## Stage 5 — export
 
@@ -76,7 +76,7 @@ local-contrast boost is still missing for faded print.
 | PDF per document | `export/Exporter.kt` (table PDF) and `export/SearchablePdf.kt` (page + text layer) |
 | XLSX | `export/XlsxWriter.kt` (a real zip with `[Content_Types].xml`, shared strings, etc.) |
 | images | `Export` in `ui/` (JPEG/PNG per page) |
-| hOCR file | `export/Hocr.build(pages)` — ready for an export entry point |
+| hOCR file | `export/Hocr.build(pages)` behind `ExportActions.hocr`, reachable from the review screen menu; 14 tests, six of them on the cell mapping |
 
 ## The tests that make the claims checkable
 

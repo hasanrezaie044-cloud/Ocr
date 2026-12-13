@@ -8,6 +8,7 @@ import androidx.core.content.FileProvider
 import ir.atieh.formocr.data.Cell
 import ir.atieh.formocr.data.Record
 import ir.atieh.formocr.export.Exporter
+import ir.atieh.formocr.export.Hocr
 import ir.atieh.formocr.export.SearchablePdf
 import java.io.File
 import java.io.OutputStream
@@ -97,6 +98,40 @@ object ExportActions {
                 }
             } ?: error("cannot open output stream")
         }
+
+    /**
+     * The recognised cells of this record as one hOCR file.
+     *
+     * The same input as the searchable PDF and a different artifact: that one is
+     * the scanned page with an invisible layer only a PDF reader can read, this
+     * one is XHTML with a box around every recognised value, which is what
+     * annotation and correction tools read.  The mapping lives in
+     * `Hocr.fromCells` so it can be tested without a Context.
+     */
+    suspend fun hocr(context: Context, record: Record, cells: List<Cell>, uri: Uri) =
+        withContext(Dispatchers.IO) {
+            val (w, h) = pageSize(context, record, cells)
+            val html = Hocr.build(listOf(Hocr.fromCells(cells, w, h, record.imagePath ?: "page")))
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(html.toByteArray(Charsets.UTF_8))
+            } ?: error("cannot open output stream")
+        }
+
+    /** The stored page's pixel size, or the extent of the cell boxes as a fallback. */
+    private fun pageSize(context: Context, record: Record, cells: List<Cell>): Pair<Int, Int> {
+        val name = record.imagePath
+        if (name != null) {
+            val file = if (File(name).isAbsolute) File(name) else File(File(context.filesDir, "pages"), name)
+            if (file.isFile && file.length() > 0L) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, bounds)
+                if (bounds.outWidth > 0 && bounds.outHeight > 0) return bounds.outWidth to bounds.outHeight
+            }
+        }
+        val w = cells.maxOfOrNull { it.cellRight ?: 0 } ?: 0
+        val h = cells.maxOfOrNull { it.cellBottom ?: 0 } ?: 0
+        return w.coerceAtLeast(1) to h.coerceAtLeast(1)
+    }
 
     /** True when the searchable page was written; false means "use the table PDF". */
     private fun writeSearchablePage(
