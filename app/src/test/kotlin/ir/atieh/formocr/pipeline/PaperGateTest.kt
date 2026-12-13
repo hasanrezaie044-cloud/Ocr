@@ -30,7 +30,7 @@ class PaperGateTest {
 
     private fun paperOnCarpet(w: Int = 320, h: Int = 240, inset: Int = 30): Gray = frame(w, h) { x, y ->
         if (x in inset until w - inset && y in inset until h - inset) {
-            218 + (y % 7 == 0 && x > inset + 4 ? -6 : 0)
+            if (y % 7 == 0 && x > inset + 4) 212 else 218
         } else {
             carpetAt(x, y)
         }
