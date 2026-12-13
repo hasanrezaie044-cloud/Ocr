@@ -1,5 +1,6 @@
 package ir.atieh.formocr.ui
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -62,7 +63,8 @@ class MlKitScannerTest {
         val failure = classifyScannerFailure(IllegalStateException("something odd"))
         assertEquals(FailureKind.UNKNOWN, failure.kind)
         assertNull(failure.statusCode)
-        assertTrue(failure.messageFa().contains("دوربین خود برنامه"))
+        assertTrue(failure.messageFa().contains("اسکن فرم"))
+        assertFalse(failure.messageFa().contains("دوربین خود برنامه"))
     }
 
     @Test
@@ -73,7 +75,7 @@ class MlKitScannerTest {
         assertEquals(FailureKind.SCANNER_ABORTED, failure.kind)
         assertEquals("RESULT_CANCELED", failure.statusName)
         assertEquals(0, failure.statusCode ?: -1)
-        assertTrue(failure.messageFa().contains("Play Services"))
+        assertTrue(failure.messageFa().contains("دوباره"))
         // The numbers a device report needs must survive into the log line.
         assertTrue(failure.logLine().contains("elapsed=1200ms"))
     }
