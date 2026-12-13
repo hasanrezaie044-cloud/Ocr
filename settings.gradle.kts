@@ -12,10 +12,9 @@ pluginManagement {
     }
 }
 dependencyResolutionManagement {
-    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
     repositories {
-        google()
-        mavenCentral()
+        // Try JitPack first for the dependencies published there.
         // Restrict JitPack to Tesseract, the document scanner and its
         // Tiny-OpenCV / permission dependencies.
         maven {
@@ -26,6 +25,8 @@ dependencyResolutionManagement {
                 includeGroup("com.github.fondesa")
             }
         }
+        google()
+        mavenCentral()
     }
 }
 rootProject.name = "AtiehFormOcr"
