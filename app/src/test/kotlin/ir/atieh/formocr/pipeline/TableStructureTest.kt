@@ -89,6 +89,27 @@ class TableStructureTest {
     }
 
     @Test
+    fun protectedRowNumberColumnCannotMergeAcrossRowsOrColumns() {
+        for (protected in listOf(0, 2)) {
+            val rule = if (protected == 0) 1 else 2
+            val page = table(
+                omitVSegments = setOf(rule to 1),
+                omitHSegments = setOf(2 to protected)
+            )
+            val structure = TableStructureBuilder.build(
+                page, rowBounds, colBounds, unmergeableColumns = setOf(protected)
+            )!!
+            for (row in 0 until structure.rows) {
+                val cell = structure.cellAt(row, protected)!!
+                assertEquals(row, cell.row)
+                assertEquals(protected, cell.col)
+                assertEquals(1, cell.rowSpan)
+                assertEquals(1, cell.colSpan)
+            }
+        }
+    }
+
+    @Test
     fun aColumnRuleMissingAcrossOneRowMakesOneCell() {
         val s = TableStructureBuilder.build(
             table(omitVSegments = setOf(1 to 1)), rowBounds, colBounds

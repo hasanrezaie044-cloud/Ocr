@@ -49,11 +49,12 @@ class TextReaderConfidenceTest {
         TextReader(engine = null, paddle = reader).read(cell, TableColumn.generic(1), 0, emptyList())
 
     @Test
-    fun `a reading below 0_60 is discarded and the cell stays empty`() {
+    fun `a low confidence reading is preserved for review not silently discarded`() {
         val r = read(FakeReader(LineReader.Scored("صل ا فا امرد", 0.31f)))
-        assertNull("the hallucinated text must not reach the table", r.value)
-        assertTrue("the cell is empty", r.blank)
-        assertTrue("and the reason is recorded: ${r.note}", r.note?.contains("discarded") == true)
+        assertEquals("صل ا فا امرد", r.value?.raw)
+        assertTrue(!r.blank)
+        assertTrue(r.value?.uncertain == true)
+        assertTrue(r.value?.note?.contains("Verify OCR candidates") == true)
     }
 
     @Test
@@ -64,9 +65,9 @@ class TextReaderConfidenceTest {
     }
 
     @Test
-    fun `exactly 0_60 passes and 0_59 does not`() {
+    fun `both sides of confidence threshold remain visible for review`() {
         assertEquals("اصفهان", read(FakeReader(LineReader.Scored("اصفهان", 0.60f))).value?.normalized)
-        assertNull(read(FakeReader(LineReader.Scored("اصفهان", 0.59f))).value)
+        assertEquals("اصفهان", read(FakeReader(LineReader.Scored("اصفهان", 0.59f))).value?.normalized)
     }
 
     @Test

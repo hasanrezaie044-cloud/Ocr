@@ -128,21 +128,6 @@ class TextReader(
     /** The engine's own confidence has to clear this before snapping. */
     private val minSnapLength = 3
 
-    /**
-     * Below this posterior a reading is thrown away instead of exported.
-     *
-     * The number is the one the specification asks for (0.60).  What it is for:
-     * a recogniser asked to read a 14 px Persian date out of a 35 px cell does
-     * not return nothing, it returns a *plausible shape* — "S md", "صل ا فا
-     * امرد" — and every such reading that reaches the CSV costs a human a lookup
-     * against the paper.  An empty cell costs nothing; it is visibly empty.
-     *
-     * Readings whose engine reports no confidence are kept: "not reported" is
-     * not the same claim as "unsure", and deleting unscored text would silently
-     * empty every user-trained model that does not score yet.
-     */
-    private val minConfidence = 0.60f
-
     data class Result(val value: FieldValue?, val blank: Boolean, val note: String? = null)
 
     fun read(cell: Gray, column: TableColumn, row: Int, vocabulary: List<String>): Result {
@@ -152,32 +137,16 @@ class TextReader(
         // everything to 48 px of height anyway, and a 35 px row blown up inside
         // that resize makes the rules and margins most of what the net sees.
         val paddleReading = paddle?.readScored(CellUpscaler.forText(cell))
-        val paddleRaw = paddleReading?.text
-        val raw: String? = paddleRaw ?: if (eng != null) {
-            // upscale small cells: Tesseract wants roughly 30 px cap height;
-            // and binarise first — Tesseract's LSTM engine reads a clean
-            // two-level image far better than a grey one with a shadow.
+        // Run both Persian-capable engines. A low Paddle score must not suppress
+        // Tesseract or silently turn visible writing into an empty cell.
+        val tesseractReading = if (eng != null) {
             val factor = (40.0 / maxOf(8, cell.h)).coerceIn(1.0, 4.0)
             val bin = ImageOps.binariseCell(cell)
             val big = ImageOps.resizeIfNeeded(bin, factor)
-            val padded = ImageOps.padWhite(big, 24)
-            eng.readLine(padded)
+            eng.readScored(ImageOps.padWhite(big, 24))
         } else null
-
-        // The gate.  Checked before anything is normalised or snapped, so a
-        // discarded reading cannot become a vocabulary match either.
-        val confidence = paddleReading?.confidence
-        if (raw != null && confidence != null && confidence < minConfidence) {
-            AppLog.add(
-                "متن خانه دور ریخته شد (اطمینان ${"%.2f".format(confidence)} < " +
-                    "${"%.2f".format(minConfidence)}): «$raw»"
-            )
-            return Result(
-                value = null,
-                blank = true,
-                note = "low-confidence text \"%s\" (p=%.2f) discarded".format(raw, confidence)
-            )
-        }
+        val decision = PersianTextEnsemble.choose(paddleReading, tesseractReading)
+        val raw = decision.text
 
         if (raw.isNullOrBlank()) {
             return Result(
@@ -209,7 +178,7 @@ class TextReader(
         // This model has not yet been calibrated against the user's handwriting.
         // Keep its readings visible but explicitly require human verification
         // unless the reading snapped onto a known word at edit distance ≤ 1.
-        val confident = snapped && best!!.second <= 1
+        val confident = !decision.review && snapped && best!!.second <= 1
         return Result(
             FieldValue(
                 column = column,
@@ -219,12 +188,10 @@ class TextReader(
                 confidence = if (confident) Confidence.MEDIUM.threshold else Confidence.LOW.threshold,
                 uncertain = !confident,
                 corrected = false,
-                note = when {
-                    column.isGeneric -> "generic column; verify value and column against the image"
-                    paddleRaw != null && !snapped -> "PaddleOCR reading; verify against the image"
-                    !snapped -> "unrecognised text; not matched to a known place"
-                    best!!.second > 0 -> "matched to a known place (edit distance ${best!!.second})"
-                    else -> null
+                note = decision.note + when {
+                    column.isGeneric -> "; generic column; verify column mapping"
+                    snapped && best!!.second > 0 -> "; vocabulary match (distance ${best.second})"
+                    else -> ""
                 }
             ),
             blank = false

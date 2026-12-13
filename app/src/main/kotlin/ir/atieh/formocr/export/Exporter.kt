@@ -29,7 +29,7 @@ import kotlin.math.min
 object Exporter {
 
     private fun columnsOf(cells: List<Cell>): List<TableColumn> =
-        TableColumn.order(cells.map { it.columnKey })
+        TableColumn.order(cells.map { it.columnKey } + "rownum")
 
     private fun headerRow(columns: List<TableColumn>): List<String> =
         columns.map { it.labelFa } + listOf("وضعیت")
@@ -47,7 +47,8 @@ object Exporter {
      * Persian as mojibake.
      */
     fun writeCsv(record: Record, cells: List<Cell>, out: OutputStream) {
-        val columns = columnsOf(cells)
+        // The leading index already represents rownum; never export it twice.
+        val columns = columnsOf(cells).filterNot { it.key == "rownum" }
         val sb = StringBuilder()
         sb.append('\uFEFF')
         // leading row-number column, then the data columns, then the status
@@ -81,7 +82,7 @@ object Exporter {
     // -------------------------------------------------------------- XLSX
 
     fun writeXlsx(record: Record, cells: List<Cell>, out: OutputStream) {
-        val columns = columnsOf(cells)
+        val columns = columnsOf(cells).filterNot { it.key == "rownum" }
         val w = XlsxWriter(sheetName = sheetNameFor(record))
         val widths = ArrayList<Double>()
         widths.add(6.0)
@@ -271,7 +272,7 @@ object Exporter {
             var vx = pageWidth - margin
             for (i in 0..columns.size) {
                 c.drawLine(vx, top, vx, top + headerH, linePaint)
-                if (i < columns.size) vx -= colW[i]
+                if (i < columns.size) vx -= colW[columns.lastIndex - i]
             }
         }
         drawHeaderRow(canvas, y)
@@ -320,7 +321,7 @@ object Exporter {
             var vxRow = pageWidth - margin
             for (i in 0..columns.size) {
                 canvas.drawLine(vxRow, y, vxRow, y + rowH, linePaint)
-                if (i < columns.size) vxRow -= colW[i]
+                if (i < columns.size) vxRow -= colW[columns.lastIndex - i]
             }
             y += rowH
         }

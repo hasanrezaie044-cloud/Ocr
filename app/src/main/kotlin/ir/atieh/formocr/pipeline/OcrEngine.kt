@@ -515,7 +515,10 @@ class OcrEngine(context: Context) {
             confirmedHere.structure()
         } else {
             runCatching {
-                TableStructureBuilder.build(deskewed, grid.rowTops, grid.columnBounds)
+                TableStructureBuilder.build(
+                    deskewed, grid.rowTops, grid.columnBounds,
+                    unmergeableColumns = grid.columns.indices.filter { grid.columns[it].key == "rownum" }.toSet()
+                )
             }.onFailure { AppLog.add("ساختار جدول: اندازه‌گیری ناموفق", it) }.getOrNull()
         }
         if (structure != null && structure.cells.isNotEmpty()) {
