@@ -1,12 +1,12 @@
 # Release APK verification
 
-Run 49130001742 on `arena/32144e4c-ocr`, commit 91c696f47baa27159fabac551a9df7d63ca71eba.
+Run 49131895185 on `arena/32144e4c-ocr`, commit 5acbf30a50b2fa4b8a333c4e903a785159028f85.
 
 | property | value |
 |---|---|
 | package | ir.atieh.formocr |
-| versionCode | 41 |
-| versionName | 1.17.2 |
+| versionCode | 42 |
+| versionName | 1.17.3 |
 | signing | bundled-key (certificate SHA-256 `e0dd58a602137c1ea42f93eb9c5df4a2047655ce303d4454adbd1b31a83344a0`) |
 | in-place update | signer is the committed key, so this APK installs over the previous build without uninstalling |
 | APK size | 60762469 bytes |
