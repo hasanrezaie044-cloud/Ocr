@@ -178,6 +178,76 @@ object ImageOps {
     }
 
     /** Vertical opening. */
+    /**
+     * Horizontal *closing*: dilate then erode with a `len`-wide kernel.
+     *
+     * The dual of [openHorizontal], and the operation the table grid was missing.
+     * A printed rule that is faint, or interrupted where the scan lost
+     * contrast, arrives as several short runs; an opening deletes exactly those,
+     * which is why a faint table was reported as "only 3 horizontal lines".  A
+     * closing first bridges the gaps, and the opening that follows in the caller
+     * then measures the bridged rule as the long run it always was.
+     *
+     * (This is the (40,1) → `morphologyEx(..., MORPH_CLOSE, ...)` recipe from the
+     * OpenCV literature, written out for the binary mask this pipeline keeps.)
+     */
+    fun closeHorizontal(bin: Gray, len: Int): Gray {
+        val l = len.coerceAtLeast(2)
+        // dilate
+        val d = Gray.of(bin.w, bin.h, 0)
+        for (y in 0 until bin.h) {
+            val row = y * bin.w
+            for (x in 0 until bin.w) {
+                if (bin.data[row + x].toInt() and 0xFF == 0) continue
+                val end = min(bin.w, x + l)
+                for (xx in x until end) d[xx, y] = 255
+            }
+        }
+        // Erode back, with the outside of the image counting as ink.
+        //
+        // A rule that runs to the edge of the table must not be shortened by
+        // the erosion: with the default "outside is dark" the last l-1 pixels
+        // of every border-touching rule would be removed, and on a 1250 px
+        // table with an 89 px bridge that is 14 % of the rule's length — enough
+        // to fail the coverage bar the second pass exists to clear.
+        val e = Gray.of(bin.w, bin.h, 0)
+        for (y in 0 until bin.h) {
+            val row = y * bin.w
+            var run = l - 1
+            for (x in 0 until bin.w) {
+                if (d.data[row + x].toInt() and 0xFF != 0) run++ else run = 0
+                if (run >= l) e[x - l + 1, y] = 255
+            }
+            val tail = min(run, bin.w)
+            for (x in bin.w - tail until bin.w) if (tail > 0) e[x, y] = 255
+        }
+        return e
+    }
+
+    /** Vertical closing; see [closeHorizontal]. */
+    fun closeVertical(bin: Gray, len: Int): Gray {
+        val l = len.coerceAtLeast(2)
+        val d = Gray.of(bin.w, bin.h, 0)
+        for (x in 0 until bin.w) {
+            for (y in 0 until bin.h) {
+                if (bin[x, y] == 0) continue
+                val end = min(bin.h, y + l)
+                for (yy in y until end) d[x, yy] = 255
+            }
+        }
+        val e = Gray.of(bin.w, bin.h, 0)
+        for (x in 0 until bin.w) {
+            var run = l - 1
+            for (y in 0 until bin.h) {
+                if (d[x, y] != 0) run++ else run = 0
+                if (run >= l) e[x, y - l + 1] = 255
+            }
+            val tail = min(run, bin.h)
+            for (y in bin.h - tail until bin.h) if (tail > 0) e[x, y] = 255
+        }
+        return e
+    }
+
     fun openVertical(bin: Gray, len: Int): Gray {
         val e = Gray.of(bin.w, bin.h, 0)
         for (x in 0 until bin.w) {

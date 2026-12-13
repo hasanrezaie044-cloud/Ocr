@@ -144,14 +144,27 @@ class TextEngine private constructor(
 
     /** @return recognised text, or null when nothing was read. */
     @Synchronized
-    fun readLine(gray: Gray): String? {
+    fun readLine(gray: Gray): String? = readScored(gray)?.text
+
+    /**
+     * The same reading with Tesseract's mean confidence, 0..1.
+     *
+     * `meanConfidence()` is read *before* `clear()`, because it describes the
+     * last recognition.  A zero means the engine produced no scored word at all
+     * (it returns 0 both for "nothing" and for a genuinely low score), so zero is
+     * reported as "no claim" rather than as certainty of failure.
+     */
+    @Synchronized
+    fun readScored(gray: Gray): LineReader.Scored? {
         return try {
             // Tesseract needs 8-bit greyscale with one byte per pixel, which is
             // exactly what Gray holds.  Width is the stride.
             api.setImage(gray.data, gray.w, gray.h, 1, gray.w)
-            val text = api.getUTF8Text()
+            val text = api.getUTF8Text()?.trim()?.ifEmpty { null }
+            val confidence = if (text == null) 0 else api.meanConfidence()
             api.clear()
-            text?.trim()?.ifEmpty { null }
+            if (text == null) null
+            else LineReader.Scored(text, if (confidence in 1..100) confidence / 100f else null)
         } catch (t: Throwable) {
             null
         }

@@ -46,7 +46,20 @@ class PaddleTextRecognizer(context: Context) : AutoCloseable, ir.atieh.formocr.p
         }
     }
 
-    override fun readLine(cell: Gray): String? {
+    override fun readLine(cell: Gray): String? = readScored(cell)?.text
+
+    /**
+     * The same decode, plus the share of frames the network was actually sure
+     * about.
+     *
+     * The CTC head emits a softmax per frame; the argmax is what becomes a
+     * character, and the height of that maximum is the only evidence the model
+     * gives that the shapes it is looking at were letters rather than table
+     * rulings.  Averaged over the frames that produced a character (blank frames
+     * are the absence of ink, not a reading), it is what lets the caller throw
+     * away "S md" instead of exporting it.
+     */
+    override fun readScored(cell: Gray): LineReader.Scored? {
         val s = session ?: return null
         return try {
             // Paddle's RecResizeImg: height 48, aspect-preserving width up to
@@ -67,14 +80,26 @@ class PaddleTextRecognizer(context: Context) : AutoCloseable, ir.atieh.formocr.p
                     val frames = (output[0].value as Array<Array<FloatArray>>)[0]
                     val visual = StringBuilder()
                     var previous = -1
+                    var posteriorSum = 0.0
+                    var scored = 0
                     for (frame in frames) {
                         if (frame.size != chars.size) return null
                         var best = 0
                         for (i in 1 until frame.size) if (frame[i] > frame[best]) best = i
-                        if (best != 0 && best != previous) visual.append(chars[best])
+                        if (best != 0 && best != previous) {
+                            visual.append(chars[best])
+                            posteriorSum += frame[best]
+                            scored++
+                        }
                         previous = best
                     }
-                    reverseArabic(visual.toString()).trim().ifEmpty { null }
+                    val text = reverseArabic(visual.toString()).trim()
+                    if (text.isEmpty()) null
+                    else LineReader.Scored(
+                        text,
+                        // No non-blank frame means no claim either way.
+                        if (scored == 0) null else (posteriorSum / scored).toFloat().coerceIn(0f, 1f)
+                    )
                 }
             }
         } catch (t: Throwable) {

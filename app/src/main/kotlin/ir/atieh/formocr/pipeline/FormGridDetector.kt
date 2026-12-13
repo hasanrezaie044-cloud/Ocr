@@ -247,9 +247,41 @@ class FormGridDetector(
         // is the table's own extent and costs one extra pass.
         val hSpan = ImageOps.inkColumnSpan(ink)
         val hWidth = max(1, hSpan[1] - hSpan[0])
-        val hMask = ImageOps.openHorizontal(ink, max(24, hWidth / 28))
-        val hCov = ImageOps.rowCoverage(hMask, hSpan[0], hSpan[1], dilate = false)
-        val hRows = findRuleRows(hCov, minRowCoverage)
+        var hMask = ImageOps.openHorizontal(ink, max(24, hWidth / 28))
+        var hCov = ImageOps.rowCoverage(hMask, hSpan[0], hSpan[1], dilate = false)
+        var hRows = findRuleRows(hCov, minRowCoverage)
+
+        // ---- second pass, for lines that are faint or broken into dashes ----
+        //
+        // The first pass opens the ink with a kernel about 1/28 of the table's
+        // width, which deletes everything that is not a long run — a rule that
+        // is printed faintly, or interrupted where the scan is light, arrives as
+        // several short runs and is dropped.  That is the "faint lines" case, and
+        // the cure is the standard one: a *closing* with a longer horizontal
+        // kernel bridges the gaps, and the usual opening then finds the rule.
+        // (OpenCV's `MORPH_CLOSE` with a (40,1) element, on this binary mask.)
+        // Coverage is read with a lower bar afterwards, because a bridged rule
+        // is real ink that is simply less dense.
+        //
+        // Only ever reached when the first pass found no table at all: a page
+        // that already has four rules is measured exactly as before, so the
+        // bench's numbers cannot move.
+        if (hRows.size < 4) {
+            val bridge = max(40, hWidth / 14)
+            val mask2 = ImageOps.openHorizontal(ImageOps.closeHorizontal(ink, bridge), max(24, hWidth / 28))
+            val cov2 = ImageOps.rowCoverage(mask2, hSpan[0], hSpan[1], dilate = false)
+            val rows2 = findRuleRows(cov2, minRowCoverage * 0.75f)
+            if (rows2.size >= 4) {
+                AppLog.add(
+                    "تشخیص جدول: پاس اول ${hRows.size} خط افقی؛ هستهٔ پل‌زن $bridge px " +
+                        "با آستانهٔ ${"%.2f".format(minRowCoverage * 0.75f)} → ${rows2.size} خط"
+                )
+                hMask = mask2
+                hCov = cov2
+                hRows = rows2
+            }
+        }
+
         if (hRows.size < 4) {
             // This is the failure the device reported, and the message now
             // carries the numbers needed to tell its causes apart.
@@ -316,10 +348,30 @@ class FormGridDetector(
         var pitch = (yBottom - yTop).toDouble() / rows
 
         // ---- vertical rules ---------------------------------------------
-        val vMask = ImageOps.openVertical(ink, max(20, (yBottom - yTop) / 26))
-        val vCovRaw = ImageOps.columnCoverage(vMask, yTop, yBottom, dilate = false)
-        val vCov = dropBorderArtefacts(ink, vCovRaw, yTop, yBottom)
-        val vRules = findRuleColumns(vCov, minColumnSupport, max(5, gray.w / 220))
+        var vMask = ImageOps.openVertical(ink, max(20, (yBottom - yTop) / 26))
+        var vCovRaw = ImageOps.columnCoverage(vMask, yTop, yBottom, dilate = false)
+        var vCov = dropBorderArtefacts(ink, vCovRaw, yTop, yBottom)
+        var vRules = findRuleColumns(vCov, minColumnSupport, max(5, gray.w / 220))
+        // The same second pass, vertically: a column rule broken by a shadow is
+        // one column too few, and one column too few renumbers every value on
+        // the row.  Only reached when the first pass found fewer than two.
+        if (vRules.size < 2) {
+            val bridge = max(30, (yBottom - yTop) / 13)
+            val mask2 = ImageOps.openVertical(ImageOps.closeVertical(ink, bridge), max(20, (yBottom - yTop) / 26))
+            val cov2r = ImageOps.columnCoverage(mask2, yTop, yBottom, dilate = false)
+            val cov2 = dropBorderArtefacts(ink, cov2r, yTop, yBottom)
+            val cols2 = findRuleColumns(cov2, minColumnSupport * 0.75f, max(5, gray.w / 220))
+            if (cols2.size >= 2) {
+                AppLog.add(
+                    "تشخیص جدول: پاس اول ${vRules.size} خط عمودی؛ هستهٔ پل‌زن $bridge px → " +
+                        "${cols2.size} خط"
+                )
+                vMask = mask2
+                vCovRaw = cov2r
+                vCov = cov2
+                vRules = cols2
+            }
+        }
         if (vRules.size < 2) {
             AppLog.add(
                 "تشخیص جدول: فقط ${vRules.size} خط عمودی (حداقل ۲)؛ " +

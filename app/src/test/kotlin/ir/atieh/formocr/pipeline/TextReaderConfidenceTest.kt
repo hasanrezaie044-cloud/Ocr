@@ -1,0 +1,83 @@
+package ir.atieh.formocr.pipeline
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The two halves of the fix for hallucinated cells: the crop is enlarged before
+ * the recogniser sees it, and a reading the recogniser itself is unsure about is
+ * thrown away instead of exported.
+ *
+ * A real scan is the reason both exist — 14 px of print in a 35 px row produced
+ * "S md" and "صل ا فا امرد" on cells the model had nothing to read in.
+ */
+class TextReaderConfidenceTest {
+
+    /** A line reader with a scripted answer, so the gate can be tested without a model. */
+    private class FakeReader(private val answer: LineReader.Scored?) : LineReader {
+        var seenHeight = -1
+        override val available: Boolean get() = true
+        override val label: String get() = "fake"
+        override fun readLine(cell: Gray): String? = answer?.text
+        override fun readScored(cell: Gray): LineReader.Scored? {
+            seenHeight = cell.h
+            return answer
+        }
+    }
+
+    private fun inked(w: Int = 160, h: Int = 35): Gray {
+        val g = Gray.of(w, h, fill = 255)
+        for (y in h / 3 until 2 * h / 3) for (x in w / 5 until 4 * w / 5) g[x, y] = 0
+        return g
+    }
+
+    private fun read(reader: LineReader, cell: Gray = inked()): TextReader.Result =
+        TextReader(engine = null, paddle = reader).read(cell, TableColumn.generic(1), 0, emptyList())
+
+    @Test
+    fun `a reading below 0_60 is discarded and the cell stays empty`() {
+        val r = read(FakeReader(LineReader.Scored("صل ا فا امرد", 0.31f)))
+        assertNull("the hallucinated text must not reach the table", r.value)
+        assertTrue("the cell is empty", r.blank)
+        assertTrue("and the reason is recorded: ${r.note}", r.note?.contains("discarded") == true)
+    }
+
+    @Test
+    fun `a confident reading is kept`() {
+        val r = read(FakeReader(LineReader.Scored("فولاد", 0.93f)))
+        assertEquals("فولاد", r.value?.normalized)
+        assertTrue(!r.blank)
+    }
+
+    @Test
+    fun `exactly 0_60 passes and 0_59 does not`() {
+        assertEquals("اصفهان", read(FakeReader(LineReader.Scored("اصفهان", 0.60f))).value?.normalized)
+        assertNull(read(FakeReader(LineReader.Scored("اصفهان", 0.59f))).value)
+    }
+
+    @Test
+    fun `an unscored reading is kept rather than deleted`() {
+        // "not reported" is not "unsure": a user-trained reader that does not
+        // score yet must not silently empty the table.
+        val r = read(FakeReader(LineReader.Scored("فولاد", null)))
+        assertEquals("فولاد", r.value?.normalized)
+    }
+
+    @Test
+    fun `the recogniser is handed an enlarged crop`() {
+        val reader = FakeReader(LineReader.Scored("فولاد", 0.9f))
+        read(reader, inked(h = 35))
+        assertTrue("a 35 px row must arrive at >= 48 px, saw ${reader.seenHeight}", reader.seenHeight >= 48)
+    }
+
+    @Test
+    fun `a blank cell is never sent to the recogniser`() {
+        val reader = FakeReader(LineReader.Scored("S md", 0.9f))
+        val r = read(reader, Gray.of(160, 35, fill = 255))
+        assertNull(r.value)
+        assertTrue(r.blank)
+        assertEquals("the engine was never called", -1, reader.seenHeight)
+    }
+}

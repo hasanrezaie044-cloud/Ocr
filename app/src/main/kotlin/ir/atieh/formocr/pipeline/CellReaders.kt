@@ -128,12 +128,31 @@ class TextReader(
     /** The engine's own confidence has to clear this before snapping. */
     private val minSnapLength = 3
 
+    /**
+     * Below this posterior a reading is thrown away instead of exported.
+     *
+     * The number is the one the specification asks for (0.60).  What it is for:
+     * a recogniser asked to read a 14 px Persian date out of a 35 px cell does
+     * not return nothing, it returns a *plausible shape* — "S md", "صل ا فا
+     * امرد" — and every such reading that reaches the CSV costs a human a lookup
+     * against the paper.  An empty cell costs nothing; it is visibly empty.
+     *
+     * Readings whose engine reports no confidence are kept: "not reported" is
+     * not the same claim as "unsure", and deleting unscored text would silently
+     * empty every user-trained model that does not score yet.
+     */
+    private val minConfidence = 0.60f
+
     data class Result(val value: FieldValue?, val blank: Boolean, val note: String? = null)
 
     fun read(cell: Gray, column: TableColumn, row: Int, vocabulary: List<String>): Result {
         if (!CellPreparer.hasMeaningfulInk(cell)) return Result(null, blank = true)
         val eng = engine
-        val paddleRaw = paddle?.readLine(cell)
+        // Small crops are enlarged *before* the recogniser: Paddle resizes
+        // everything to 48 px of height anyway, and a 35 px row blown up inside
+        // that resize makes the rules and margins most of what the net sees.
+        val paddleReading = paddle?.readScored(CellUpscaler.forText(cell))
+        val paddleRaw = paddleReading?.text
         val raw: String? = paddleRaw ?: if (eng != null) {
             // upscale small cells: Tesseract wants roughly 30 px cap height;
             // and binarise first — Tesseract's LSTM engine reads a clean
@@ -144,6 +163,21 @@ class TextReader(
             val padded = ImageOps.padWhite(big, 24)
             eng.readLine(padded)
         } else null
+
+        // The gate.  Checked before anything is normalised or snapped, so a
+        // discarded reading cannot become a vocabulary match either.
+        val confidence = paddleReading?.confidence
+        if (raw != null && confidence != null && confidence < minConfidence) {
+            AppLog.add(
+                "متن خانه دور ریخته شد (اطمینان ${"%.2f".format(confidence)} < " +
+                    "${"%.2f".format(minConfidence)}): «$raw»"
+            )
+            return Result(
+                value = null,
+                blank = true,
+                note = "low-confidence text \"%s\" (p=%.2f) discarded".format(raw, confidence)
+            )
+        }
 
         if (raw.isNullOrBlank()) {
             return Result(
