@@ -20,13 +20,13 @@ package ir.atieh.formocr.pipeline
  * with more rows than columns.  Applying that test would rotate every good scan.
  * The template is the only trustworthy discriminator, and it is the one used.
  */
-object SidewaysPage {
+internal object SidewaysPage {
 
     /** Confidence the template fit must reach before a rotation is taken. */
-    const val MIN_TRUST = 0.80f
+    internal const val MIN_TRUST = 0.80f
 
     /** Where a chosen rotation came from, for the log. */
-    data class Choice(val turn: Int, val reason: String)
+    internal data class Choice(val turn: Int, val reason: String)
 
     /**
      * Decide the rotation for [page] with [probe], which measures one
@@ -34,7 +34,7 @@ object SidewaysPage {
      *
      * Pure given the probe, so the rule can be tested without images.
      */
-    fun choose(
+    internal fun choose(
         page: Gray,
         probe: (Gray) -> OrientationRules.PageProbe,
         rotate: (Gray, Int) -> Gray = { g, deg -> ImageOps.rotateRightAngle(g, deg) },
