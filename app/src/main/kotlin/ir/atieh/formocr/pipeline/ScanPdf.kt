@@ -25,11 +25,20 @@ import kotlin.math.min
  * Pages are embedded at A4 (1240x1754 px, 150 dpi) and never upscaled beyond
  * their own resolution, so a 2400 px scan prints at full quality and a small
  * one is not blurred into a poster.
+ *
+ * A landscape page gets a landscape sheet.  The form this app scans is printed
+ * with thirteen columns, so a good share of real captures are wider than they
+ * are tall; putting one on a portrait page leaves two white bands and shrinks
+ * the print by a third.  The image knows its own orientation — the page follows.
  */
 object ScanPdf {
 
     const val PAGE_W = 1240
     const val PAGE_H = 1754
+
+    /** The page box for a page image: A4, rotated when the image is landscape. */
+    fun pageSize(imageWidth: Int, imageHeight: Int): Pair<Int, Int> =
+        if (imageWidth > imageHeight) PAGE_H to PAGE_W else PAGE_W to PAGE_H
 
     /**
      * Write [files] as a multipage PDF.
@@ -45,8 +54,9 @@ object ScanPdf {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(file.absolutePath, bounds)
                 if (bounds.outWidth <= 0 || bounds.outHeight <= 0) continue
+                val (pageW, pageH) = pageSize(bounds.outWidth, bounds.outHeight)
                 var sample = 1
-                while (bounds.outWidth / (sample * 2) >= PAGE_W && bounds.outHeight / (sample * 2) >= PAGE_H) {
+                while (bounds.outWidth / (sample * 2) >= pageW && bounds.outHeight / (sample * 2) >= pageH) {
                     sample *= 2
                 }
                 val opts = BitmapFactory.Options().apply { inSampleSize = sample }
@@ -56,9 +66,9 @@ object ScanPdf {
                     null
                 } ?: continue
                 try {
-                    val info = PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, index + 1).create()
+                    val info = PdfDocument.PageInfo.Builder(pageW, pageH, index + 1).create()
                     val page = doc.startPage(info)
-                    drawFit(page.canvas, bmp, margin)
+                    drawFit(page.canvas, bmp, margin, pageW, pageH)
                     doc.finishPage(page)
                     written++
                 } finally {
@@ -74,15 +84,17 @@ object ScanPdf {
         return written
     }
 
-    private fun drawFit(canvas: Canvas, bmp: Bitmap, margin: Float) {
+    private fun drawFit(canvas: Canvas, bmp: Bitmap, margin: Float, pageW: Int, pageH: Int) {
         canvas.drawColor(Color.WHITE)
-        val maxW = PAGE_W - 2 * margin
-        val maxH = PAGE_H - 2 * margin
-        val scale = min(maxW / bmp.width, maxH / bmp.height)
+        val maxW = pageW - 2 * margin
+        val maxH = pageH - 2 * margin
+        // Float arithmetic: maxW and bmp.width are Ints, and an integer
+        // division here would round the whole page down to 0 or 1.
+        val scale = min(maxW.toFloat() / bmp.width, maxH.toFloat() / bmp.height)
         val dw = bmp.width * scale
         val dh = bmp.height * scale
-        val left = (PAGE_W - dw) / 2f
-        val top = (PAGE_H - dh) / 2f
+        val left = (pageW - dw) / 2f
+        val top = (pageH - dh) / 2f
         // FILTER_BITMAP so a 2400 px page lands on 150 dpi canvas without the
         // hard pixel edges that make text look like it was photocopied twice.
         canvas.drawBitmap(

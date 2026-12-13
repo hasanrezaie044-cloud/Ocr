@@ -63,8 +63,21 @@ import kotlin.math.min
 object SearchablePdf {
 
     /** A4 portrait, in points. */
+    /** A4 portrait, in PDF points.  Landscape pages swap the two — see [pageSize]. */
     const val PAGE_WIDTH = 595
     const val PAGE_HEIGHT = 842
+
+    /**
+     * The page box for a page image.
+     *
+     * A landscape scan on a portrait page is the letterbox bug: the image is
+     * scaled to the narrow side and floats with white bands above and below,
+     * which on a phone reads as "the export is broken".  The photograph knows
+     * which way up it is, so the page follows it.
+     */
+    fun pageSize(imageWidth: Int, imageHeight: Int): Pair<Double, Double> =
+        if (imageWidth > imageHeight) PAGE_HEIGHT.toDouble() to PAGE_WIDTH.toDouble()
+        else PAGE_WIDTH.toDouble() to PAGE_HEIGHT.toDouble()
 
     private const val MARGIN = 18.0
 
@@ -146,7 +159,8 @@ object SearchablePdf {
         runs: List<Run>,
         codeOf: Map<Char, Int>
     ): ByteArray {
-        val content = contentStream(imageWidth, imageHeight, runs, codeOf)
+        val (pageW, pageH) = pageSize(imageWidth, imageHeight)
+        val content = contentStream(imageWidth, imageHeight, runs, codeOf, pageW, pageH)
         val toUnicode = toUnicodeCMap(codeOf)
 
         val objects = ArrayList<ByteArray>(7)
@@ -154,7 +168,7 @@ object SearchablePdf {
         objects.add(ascii("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"))
         objects.add(
             ascii(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $PAGE_WIDTH $PAGE_HEIGHT] " +
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(pageW)} ${num(pageH)}] " +
                     "/Resources << /XObject << /Im0 4 0 R >> /Font << /F1 5 0 R >> >> " +
                     "/Contents 6 0 R >>"
             )
@@ -287,16 +301,18 @@ object SearchablePdf {
         imageWidth: Int,
         imageHeight: Int,
         runs: List<Run>,
-        codeOf: Map<Char, Int>
+        codeOf: Map<Char, Int>,
+        pageW: Double,
+        pageH: Double
     ): ByteArray {
         val scale = min(
-            (PAGE_WIDTH - 2.0 * MARGIN) / imageWidth,
-            (PAGE_HEIGHT - 2.0 * MARGIN) / imageHeight
+            (pageW - 2.0 * MARGIN) / imageWidth,
+            (pageH - 2.0 * MARGIN) / imageHeight
         )
         val drawW = imageWidth * scale
         val drawH = imageHeight * scale
-        val x0 = (PAGE_WIDTH - drawW) / 2.0
-        val y0 = PAGE_HEIGHT - MARGIN - drawH
+        val x0 = (pageW - drawW) / 2.0
+        val y0 = pageH - MARGIN - drawH
 
         val sb = StringBuilder(4096)
         sb.append("q\n")

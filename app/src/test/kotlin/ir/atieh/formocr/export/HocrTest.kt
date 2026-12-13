@@ -199,4 +199,35 @@ class HocrTest {
         assertEquals(1500, page.height)
         assertTrue(Hocr.build(listOf(page)).contains("bbox 0 0 1000 1500"))
     }
+
+    @Test
+    fun `a box taller than a quarter of the page is a merged region, not a word`() {
+        // The numbers are from a real scan (form 21): the grid joined slots across
+        // a missed rule and returned cells 1292 px tall on a 2013 px page.  Each
+        // one stretched its line's bbox across the whole table.
+        val cells = listOf(
+            cell(0, "broken", "۱ اجب اک بح", 900, top = 437, bottom = 1729, right = 2179),
+            cell(0, "date", "۱۴۰۵/۰۸/۰۲", 1740, top = 437, bottom = 472, right = 2038)
+        )
+        val page = Hocr.fromCells(cells, 2333, 2013, "scan.jpg")
+        val words = page.areas.flatMap { it.lines }.flatMap { it.words }
+        assertEquals(listOf("۱۴۰۵/۰۸/۰۲"), words.map { it.text })
+        assertEquals(Hocr.Box(1740, 437, 2038, 472), words[0].box)
+        // And the line's box is now the date's, not the page's.
+        assertEquals(Hocr.Box(1740, 437, 2038, 472), page.areas[0].lines[0].box)
+    }
+
+    @Test
+    fun `a box hanging off the page is clamped, not written outside it`() {
+        val cells = listOf(cell(0, "edge", "۱۲۳", 2300, top = 1990, bottom = 2200, right = 2400))
+        val page = Hocr.fromCells(cells, 2333, 2013, "scan.jpg")
+        val w = page.areas[0].lines[0].words[0]
+        assertEquals(Hocr.Box(2300, 1990, 2333, 2013), w.box)
+    }
+
+    @Test
+    fun `a cell that collapses at the page edge is dropped`() {
+        val page = Hocr.fromCells(listOf(cell(0, "off", "۹", 2333, right = 2333)), 2333, 2013, "s.jpg")
+        assertTrue(page.areas.isEmpty())
+    }
 }

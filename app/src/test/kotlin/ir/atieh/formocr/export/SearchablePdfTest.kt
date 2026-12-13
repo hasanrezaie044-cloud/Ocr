@@ -1,5 +1,6 @@
 package ir.atieh.formocr.export
 
+import ir.atieh.formocr.pipeline.ScanPdf
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import org.junit.Assert.assertEquals
@@ -238,5 +239,36 @@ class SearchablePdfTest {
         val length = Regex("/Length (\\d+)").find(dict)!!.groupValues[1].toInt()
         val start = streamAt + "stream\n".length
         return String(pdf, start, length, StandardCharsets.ISO_8859_1)
+    }
+
+    @Test
+    fun `a landscape page gets a landscape page box`() {
+        // form 21: 2333x2013 on a portrait A4 page left white bands top and
+        // bottom, and shrank the print by a third.
+        val pdf = write(listOf(SearchablePdf.Run("۱۴۰۵/۰۸/۰۲", 100, 100, 300, 160)), w = 2333, h = 2013)!!
+        val text = String(pdf, StandardCharsets.ISO_8859_1)
+        assertTrue("mediabox is A4 landscape", text.contains("/MediaBox [0 0 842 595]"))
+        assertFalse(text.contains("/MediaBox [0 0 595 842]"))
+        assertEquals(listOf("۱۴۰۵/۰۸/۰۲"), extract(pdf))
+        // The text matrix must stay inside the wider page.
+        val tm = Regex("1 0 0 1 (-?[0-9.]+) (-?[0-9.]+) Tm").findAll(contentStream(pdf)).toList()
+        val x = tm[0].groupValues[1].toDouble()
+        val y = tm[0].groupValues[2].toDouble()
+        assertTrue("x=$x", x >= 0.0 && x <= 842.0)
+        assertTrue("y=$y", y >= 0.0 && y <= 595.0)
+    }
+
+    @Test
+    fun `a portrait page keeps the portrait page box`() {
+        val pdf = write(listOf(SearchablePdf.Run("۱", 100, 100, 300, 160)), w = 1000, h = 1414)!!
+        assertTrue(String(pdf, StandardCharsets.ISO_8859_1).contains("/MediaBox [0 0 595 842]"))
+    }
+
+    @Test
+    fun `page orientation follows the image, not a fixed constant`() {
+        assertEquals(595.0 to 842.0, SearchablePdf.pageSize(1240, 1754))
+        assertEquals(842.0 to 595.0, SearchablePdf.pageSize(2333, 2013))
+        assertEquals(595.0 to 842.0, ScanPdf.pageSize(1400, 2000))
+        assertEquals(1754 to 1240, ScanPdf.pageSize(2333, 2013))
     }
 }

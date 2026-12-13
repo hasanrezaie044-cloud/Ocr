@@ -87,10 +87,17 @@ object Hocr {
             .toSortedMap()
         for ((_, row) in rows) {
             val words = row.sortedByDescending { it.cellLeft ?: 0 }.mapNotNull { c ->
-                val l = c.cellLeft ?: return@mapNotNull null
-                val t = c.cellTop ?: return@mapNotNull null
-                val r = c.cellRight ?: return@mapNotNull null
-                val b = c.cellBottom ?: return@mapNotNull null
+                val l = (c.cellLeft ?: return@mapNotNull null).coerceIn(0, width)
+                val t = (c.cellTop ?: return@mapNotNull null).coerceIn(0, height)
+                val r = (c.cellRight ?: return@mapNotNull null).coerceIn(0, width)
+                val b = (c.cellBottom ?: return@mapNotNull null).coerceIn(0, height)
+                if (r <= l || b <= t) return@mapNotNull null
+                // A rectangle this tall is not a word: it is a merged region the
+                // grid joined across dozen of rows, and writing it as an
+                // `ocrx_word` claims a word the size of a third of the page.
+                // The value is still in the CSV and the table PDF; here it is
+                // left out rather than placed wrongly.
+                if ((b - t) > height * MAX_BOX_HEIGHT_SHARE) return@mapNotNull null
                 Word(
                     text = c.effectiveText.trim(),
                     box = Box(l, t, r, b),
@@ -103,6 +110,18 @@ object Hocr {
         }
         return Page(imageName = imageName, width = width, height = height, areas = areas)
     }
+
+    /**
+     * Tallest box that can still be a word, as a share of the page height.
+     *
+     * Measured on a real scan (form 21, 2333×2013): the grid's union-find joins
+     * slots across a partially-detected vertical rule and hands back a "cell"
+     * 1292 px tall — 64 % of the page.  Four such cells appeared in one export,
+     * and each one stretched its line's bbox across the whole table.  A printed
+     * value is a few tens of pixels; a quarter of the page is generous and still
+     * excludes every malformed merge seen so far.
+     */
+    private const val MAX_BOX_HEIGHT_SHARE = 0.25
 
     /** The whole document as one hOCR file (one XHTML page, all pages inside). */
     fun build(pages: List<Page>, language: String = "fa"): String {

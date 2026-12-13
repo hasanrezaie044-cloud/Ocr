@@ -178,8 +178,10 @@ fun ReviewScreen(
     val searchablePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri -> uri?.let { scope.launch { busy = true; onExportSearchablePdf(it); busy = false } } }
-    // hOCR is XHTML; the system picker needs a MIME type that maps to a file the
-    // user can open, and text/html is what .hocr files are served as.
+    // hOCR is XHTML, served as text/html, and the system picker appends the
+    // extension that MIME type maps to — naming the file "form_21.hocr" produced
+    // "form_21.hocr.html" on a real device.  So the name carries ".html" and the
+    // picker leaves it alone.
     val hocrPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/html")
     ) { uri -> uri?.let { scope.launch { busy = true; onExportHocr(it); busy = false } } }
@@ -266,7 +268,7 @@ fun ReviewScreen(
                             text = { Text("خروجی hOCR (متن + مختصات)") },
                             onClick = {
                                 menuOpen = false
-                                hocrPicker.launch("form_${record?.id ?: 0}.hocr")
+                                hocrPicker.launch("form_${record?.id ?: 0}.html")
                             }
                         )
                     }
