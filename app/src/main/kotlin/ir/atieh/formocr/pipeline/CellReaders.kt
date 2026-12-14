@@ -34,7 +34,8 @@ class NumericReader(private val recognizer: DigitRecognizer) {
 
     fun read(cell: Gray, column: TableColumn, row: Int): Result {
         if (!CellPreparer.hasMeaningfulInk(cell, allowNumericZeroMarks = column.isNumeric)) {
-            return Result(value = null, blank = true, note = "empty cell")
+            val zero = NumericCellParser.parse("", 0f, column, row, hasInk = false)
+            return Result(value = zero, blank = zero == null, note = zero?.note ?: "empty cell")
         }
         if (!recognizer.available) {
             return Result(

@@ -875,11 +875,16 @@ private fun ImageCompare(
             } else {
                 CellOverlayMath.rowBand(marked)?.let { band ->
                     val box = CellOverlayMath.project(band, pageScale, sc, ox, oy)
+                    // Compose centers strokes on the path. Keep its OUTER edge
+                    // inside the already-inset crop, even when zoomed far out.
+                    val stroke = minOf(4f, box.right - box.left, box.bottom - box.top).coerceAtLeast(0f)
+                    val path = CellOverlayMath.insideStroke(box, stroke)
                     drawRect(
                         color = OverlayColors.caution,
-                        topLeft = Offset(box.left, box.top),
-                        size = Size(box.right - box.left, box.bottom - box.top),
-                        style = Stroke(width = 4f)
+                        topLeft = Offset(path.left, path.top),
+                        size = Size((path.right - path.left).coerceAtLeast(0f),
+                            (path.bottom - path.top).coerceAtLeast(0f)),
+                        style = Stroke(width = stroke)
                     )
                 }
             }

@@ -42,6 +42,12 @@ object CellOverlayMath {
         return rect.copy(top = rect.top + inset, bottom = rect.bottom - inset)
     }
 
+    /** Path for a centered stroke whose painted bounds stay within [rect]. */
+    fun insideStroke(rect: Rect, stroke: Float): Rect {
+        val half = minOf(stroke, rect.right - rect.left, rect.bottom - rect.top).coerceAtLeast(0f) / 2f
+        return Rect(rect.left + half, rect.top + half, rect.right - half, rect.bottom - half)
+    }
+
     /** Page pixels → decoded pixels. */
     fun pageToDecodedScale(pageWidth: Int, decodedWidth: Int): Float =
         if (pageWidth <= 0) 1f else decodedWidth.toFloat() / pageWidth.toFloat()

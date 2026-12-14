@@ -14,7 +14,8 @@ class NumericCellParserTest {
         for (key in listOf("origin", "dest", "date")) {
             assertNull(NumericCellParser.parse(".", .39f, TableColumn.fromKey(key), 1, true))
         }
-        assertNull(NumericCellParser.parse("", .1f, TableColumn.fromKey("km"), 1, false))
+        assertEquals("0", NumericCellParser.parse("", .1f, TableColumn.fromKey("km"), 1, false)!!.normalized)
+        assertNull(NumericCellParser.parse("", .1f, TableColumn.fromKey("hours"), 1, false))
     }
     @Test fun singleDigitsUsePoint30ThresholdWhileMultiDigitsDoNot() {
         val col = TableColumn.fromKey("km")
@@ -29,5 +30,14 @@ class NumericCellParserTest {
         assertTrue(CellPreparer.hasMeaningfulInk(cell, allowNumericZeroMarks = true))
         assertFalse(CellPreparer.hasMeaningfulInk(cell))
         assertFalse(CellPreparer.hasMeaningfulInk(Gray.of(100, 60), allowNumericZeroMarks = true))
+    }
+    @Test fun requestedNumericColumnsRecoverZeroEvenIfBlankGateRemovedTinyDot() {
+        for (key in listOf("serial", "toll", "food", "km")) {
+            val value = NumericCellParser.parse("", 0f, TableColumn.fromKey(key), 1, false)!!
+            assertEquals("0", value.normalized)
+            assertEquals("", value.raw)
+            assertTrue(value.uncertain)
+        }
+        assertNull(NumericCellParser.parse("", 0f, TableColumn.fromKey("date"), 1, false))
     }
 }

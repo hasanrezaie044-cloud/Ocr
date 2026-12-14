@@ -84,4 +84,12 @@ class StrictFormRegressionTest {
         assertEquals(0, HeaderYearCorrection.apply(rows, "1405/08 1406/08"))
         assertEquals("1409/08/02", rows.single().fields.values.single().normalized)
     }
+    @Test fun labelledHeaderYearAndPersianMonthForceNormalizedYear() {
+        for (header in listOf("سال: ۱۴۰۵ ماه: ۰۸", "سال ۱۴۰۵ ماه آبان", "1405/08 1405/08 1409/08")) {
+            val rows = mutableListOf(row(1409))
+            assertEquals(1, HeaderYearCorrection.apply(rows, header))
+            assertEquals("1405/08/02", rows.single().fields.values.single().normalized)
+            assertEquals("1409/08/02", rows.single().fields.values.single().raw)
+        }
+    }
 }

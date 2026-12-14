@@ -353,7 +353,11 @@ class OcrEngine(context: Context) {
          */
         val layout = runCatching { LayoutScorer.open(appContext) }.getOrElse { null }
         fun attempt(rotated: Gray): Attempt {
-            val des = OpenCvDeskew.apply(rotated)
+            val straight = OpenCvDeskew.apply(rotated)
+            // Detector gets a real 20px search margin; store and crop this same
+            // padded frame so no inverse-offset guesses enter the review UI.
+            // A confirmed lattice bypasses detection and keeps its own frame.
+            val des = if (confirmed?.confirmed == true) straight else GridSearchFrame.expand(straight)
             val proposal = layout?.let { scorer ->
                 runCatching { scorer.propose(des) }
                     .onFailure { AppLog.add("پیشنهاد ساختار جدول ناموفق", it) }
@@ -730,7 +734,7 @@ class OcrEngine(context: Context) {
             val stop = grid.rowTops.first()
             (0 until 6).mapNotNull { band ->
                 runCatching {
-                    val crop = ImageOps.crop(deskewed, 0, stop * band / 6, deskewed.w, stop * (band + 1) / 6)
+                    val crop = ImageOps.crop(deskewed, 0, (stop * band / 6 - 12).coerceAtLeast(0), deskewed.w, (stop * (band + 1) / 6 + 12).coerceAtMost(stop))
                     lineReader?.takeIf { it.available }?.readLine(crop).orEmpty() + " " + textEngine?.readLine(crop).orEmpty()
                 }.getOrNull()
             }.joinToString(" ")

@@ -43,4 +43,15 @@ class RowBandOverlayTest {
         val tiny = CellOverlayMath.insetRowBand(band.copy(bottom = 42f))
         assertTrue(tiny.bottom > tiny.top)
     }
+    @Test fun centeredYellowStrokeNeverPaintsOutsideTheTwoPixelInsetAtAnyZoom() {
+        val crop = CellOverlayMath.Rect(20f, 42f, 1100f, 58f)
+        for (scale in listOf(.1f, .3f, .75f, 1f, 2f)) {
+            val box = CellOverlayMath.project(crop, scale, 1f, 10f, 20f)
+            val stroke = minOf(4f, box.bottom - box.top, box.right - box.left)
+            val path = CellOverlayMath.insideStroke(box, stroke)
+            assertEquals(box.top, path.top - stroke / 2f, .001f)
+            assertEquals(box.bottom, path.bottom + stroke / 2f, .001f)
+            assertTrue(path.bottom >= path.top)
+        }
+    }
 }
