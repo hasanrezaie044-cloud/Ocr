@@ -487,7 +487,12 @@ private fun DataTable(
                         // 48dp, not 32: the row is dense but the eye is a real
                         // control and a 32dp target is under the Android floor.
                         IconButton(
-                            onClick = { onView(rowIdx) },
+                            onClick = {
+                                val serial = rowCells.firstOrNull { it.columnKey == "serial" }?.effectiveText
+                                ir.atieh.formocr.pipeline.AppLog.add("UI row $rowIdx → stored grid band; serial=$serial; " +
+                                    "Y_top=${rowCells.firstOrNull()?.rowTop}, Y_bottom=${rowCells.firstOrNull()?.rowBottom}")
+                                onView(rowIdx)
+                            },
                             modifier = Modifier.size(48.dp)
                         ) {
                             Icon(

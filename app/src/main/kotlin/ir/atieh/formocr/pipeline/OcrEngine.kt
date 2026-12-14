@@ -642,6 +642,9 @@ class OcrEngine(context: Context) {
         val promotion = ColumnTyper.promoteDateColumn(cells)
         if (promotion != null) AppLog.add("ستون‌بندی: ${promotion.describeFa()}")
         val byRow = cells.groupBy { it.row }
+        val firstGridRow = headerRows
+        AppLog.add("UI row 1 → grid row $firstGridRow (0-based; data slot 0), " +
+            "Y_top=${grid.rowTops[firstGridRow] + 2}, Y_bottom=${grid.rowTops[firstGridRow + 1] - 2}")
 
         val rowsOut = ArrayList<FormRow>()
         val geometryCells = LinkedHashMap<String, CellRect>()
@@ -742,6 +745,10 @@ class OcrEngine(context: Context) {
         val correctedYears = HeaderYearCorrection.apply(rowsOut, headerContext)
         if (correctedYears > 0) AppLog.add("تاریخ: سال $correctedYears خانه با سال/ماه صریح سربرگ هماهنگ شد؛ نیازمند بازبینی")
 
+        rowsOut.firstOrNull()?.let { first ->
+            AppLog.add("UI row 1 → grid row $headerRows (0-based), serial=" +
+                first.fields.entries.firstOrNull { it.key.key == "serial" }?.value?.normalized.orEmpty())
+        }
         // Cross-cell date check, in place: a page is one month and one
         // chronology, and a date that contradicts the rest of the sheet is
         // marked uncertain here instead of being exported as fact.  It never
@@ -773,8 +780,8 @@ class OcrEngine(context: Context) {
         val totalFields = rowsOut.sumOf { it.values.size }
 
         val doc = FormDocument(
-            imageWidth = upright.w,
-            imageHeight = upright.h,
+            imageWidth = deskewed.w,
+            imageHeight = deskewed.h,
             header = FormHeader(),   // header band is read by the review screen's manual crop
             rows = rowsOut,
             totals = FormTotals(),
