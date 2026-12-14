@@ -23,4 +23,17 @@ class CsvColumnAlignmentTest {
         assertEquals(headers.size, values.size)
         assertEquals("1405/01/01", values[headers.indexOf("تاریخ")])
     }
+    @Test fun fortyGridRowsExportEvenWhenFirstDateAndFinalRowAreUnreadable() {
+        val cells = (1..40).flatMap { row ->
+            listOf("rownum", "date", "serial").map { col ->
+                Cell(recordId = 1, rowIndex = row, columnKey = col,
+                    rawText = "", normalizedText = "", confidence = 0f, uncertain = true)
+            }
+        }
+        val out = ByteArrayOutputStream()
+        Exporter.writeCsv(Record(capturedAt = 0, rowCount = 40), cells, out)
+        val lines = out.toString("UTF-8").removePrefix("\uFEFF").split("\r\n").filter { it.isNotBlank() }
+        assertEquals(41, lines.size)
+        assertEquals((1..40).map { it.toString() }, lines.drop(1).map { it.substringBefore(',') })
+    }
 }

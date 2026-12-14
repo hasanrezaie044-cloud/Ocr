@@ -484,6 +484,30 @@ class OcrEngine(context: Context) {
             )
             return null
         }
+        // Only explicit printed header words can remove a leading band.
+        // Neither template matching nor a missing date is header evidence.
+        val headerGrid = grid
+        val firstBandWords = headerGrid.columns.indices.mapNotNull { ci ->
+            runCatching {
+                val crop = ImageOps.crop(
+                    deskewed, headerGrid.columnBounds[ci], headerGrid.rowTops[0],
+                    headerGrid.columnBounds[ci + 1], headerGrid.rowTops[1]
+                )
+                val primary = lineReader?.takeIf { it.available }?.readLine(crop).orEmpty()
+                if (HeaderKeywords.isHeader(primary)) primary else
+                    primary + " " + textEngine?.readLine(crop).orEmpty()
+            }.getOrNull()
+        }.joinToString(" ")
+        val headerRows = if (HeaderKeywords.isHeader(firstBandWords)) 1 else 0
+        if (headerRows > 0) AppLog.add("سرردیف: واژهٔ صریح سرستون تشخیص داده شد")
+        if (confirmedHere == null && grid.templateMatched) {
+            grid = FormGridDetector.recoverLastDataRow(grid, headerRows)
+            if (grid.rows - headerRows != 40) {
+                AppLog.add("جدول فرم ۴۰ردیفی ناقص است: ${grid.rows - headerRows} ردیف داده؛ خروجی ناقص صادر نشد")
+                return null
+            }
+        }
+        val recoveredLastBoundary = if (grid.rows > headerGrid.rows) grid.rows - 1 else null
         if (grid.layoutAssisted) {
             AppLog.add(
                 "جدول: ${grid.rows} ردیف — بخشی از مرزهای ردیف از مدل ساختار جدول " +
@@ -517,7 +541,8 @@ class OcrEngine(context: Context) {
             runCatching {
                 TableStructureBuilder.build(
                     deskewed, grid.rowTops, grid.columnBounds,
-                    unmergeableColumns = grid.columns.indices.filter { grid.columns[it].key == "rownum" }.toSet()
+                    unmergeableColumns = grid.columns.indices.filter { grid.columns[it].key == "rownum" }.toSet(),
+                    unmergeableRowBoundaries = setOfNotNull(recoveredLastBoundary)
                 )
             }.onFailure { AppLog.add("ساختار جدول: اندازه‌گیری ناموفق", it) }.getOrNull()
         }
@@ -576,20 +601,6 @@ class OcrEngine(context: Context) {
         // relative to this frame and the review UI maps it back through the
         // same frame when it draws.  (The app stores the rectified page as the
         // record photograph — see AppState.process.)
-        // ---- row identity: the header band is not data row 1 ---------------
-        //
-        // A confirmed geometry says how many leading bands are headers; without
-        // one, the work-form template means exactly one (the printed column
-        // titles).  Before this the header band *was* row 1, so every data row
-        // was numbered one too high and the «ردیف» column -- derived from the row
-        // index, because the printed digits are 2 px tall -- exported the shift
-        // as fact.  The user's report is that exact off-by-one: the value printed
-        // on row 1 shown as row 2, row 4 as row 5.
-        val headerRows = confirmedHere?.headerRows
-            ?: if (grid.templateMatched) 1 else 0
-        if (headerRows > 0) {
-            AppLog.add("سرردیف: $headerRows باند بالای جدول سرستون است و ردیف داده شمرده نمی‌شود")
-        }
         // Geometry and the saved evidence stay on the original. Recognizers
         // receive the separate OpenCV Gaussian adaptive-threshold version.
         val ocrChoice = OcrPrep.choose(deskewed, OpenCvMagicColor::apply)
@@ -597,7 +608,7 @@ class OcrEngine(context: Context) {
         val cells = CellExtractor.extract(
             grid, ocrChoice.image, structure,
             headerRows = headerRows,
-            dropEmptyBands = true
+            dropEmptyBands = false
         )
         if (CellExtractor.lastEmptyBands > 0) {
             // The band indices are printed because "one row is missing" is
@@ -625,7 +636,20 @@ class OcrEngine(context: Context) {
         val rowsOut = ArrayList<FormRow>()
         val geometryCells = LinkedHashMap<String, CellRect>()
 
-        for ((rowIndex, rowCells) in byRow.toSortedMap()) {
+        val rowBands = LinkedHashMap<Int, CellRect>()
+        for (rowIndex in 1..(grid.rows - headerRows)) {
+            val ri = rowIndex - 1 + headerRows
+            val top = grid.rowTops[ri].toFloat()
+            val bottom = grid.rowTops[ri + 1].toFloat()
+            val left = grid.columnBounds.first().toFloat()
+            val right = grid.columnBounds.last().toFloat()
+            val topSlope = grid.rowSlopes.getOrElse(ri) { 0f }
+            val bottomSlope = grid.rowSlopes.getOrElse(ri + 1) { 0f }
+            rowBands[rowIndex] = CellRect(left,
+                minOf(top + topSlope * (left - grid.centreX), top + topSlope * (right - grid.centreX)),
+                right,
+                maxOf(bottom + bottomSlope * (left - grid.centreX), bottom + bottomSlope * (right - grid.centreX)))
+            val rowCells = byRow[rowIndex].orEmpty()
             val values = LinkedHashMap<TableColumn, FieldValue>()
             for (cell in rowCells) {
                 // The re-typed view of a generic table's date column; the
@@ -687,6 +711,15 @@ class OcrEngine(context: Context) {
                 }
                 geometryCells["$rowIndex:${col.key}"] = cell.rect
             }
+            // Empty OCR and covered merged slots must not delete a grid row.
+            for ((ci, column) in grid.columns.withIndex()) {
+                val col = if (promotion != null && column == promotion.from) promotion.to else column
+                if (col !in values) values[col] = blank(col, rowIndex, knownBlank = false)
+                geometryCells.putIfAbsent("$rowIndex:${col.key}", CellRect(
+                    grid.columnBounds[ci].toFloat(), top,
+                    grid.columnBounds[ci + 1].toFloat(), bottom
+                ))
+            }
             rowsOut.add(FormRow(index = rowIndex, fields = values))
         }
 
@@ -734,7 +767,8 @@ class OcrEngine(context: Context) {
                 columnBounds = grid.columnBounds.toList(),
                 columns = grid.columns,
                 rowTops = grid.rowTops.toList(),
-                cells = geometryCells
+                cells = geometryCells,
+                rowBands = rowBands
             ),
             meta = OcrMeta(
                 engine = "atieh-formocr/1.0",

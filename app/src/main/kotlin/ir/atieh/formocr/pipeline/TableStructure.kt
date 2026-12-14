@@ -115,7 +115,9 @@ object TableStructureBuilder {
         colBounds: IntArray,
         ink: Gray? = null,
         /** Semantic columns known to contain one independent value per row. */
-        unmergeableColumns: Set<Int> = emptySet()
+        unmergeableColumns: Set<Int> = emptySet(),
+        /** Recovered full-width grid rules must not be re-merged by weak ink. */
+        unmergeableRowBoundaries: Set<Int> = emptySet()
     ): TableStructure? {
         if (rowBounds.size < 2 || colBounds.size < 2) return null
         val rows = rowBounds.size - 1
@@ -203,7 +205,7 @@ object TableStructureBuilder {
                 val here = r * cols + c
                 if (c + 1 < cols && c !in unmergeableColumns && c + 1 !in unmergeableColumns &&
                     missingV[c + 1][r]) union(here, here + 1)
-                if (r + 1 < rows && c !in unmergeableColumns && missingH[r + 1][c]) union(here, here + cols)
+                if (r + 1 < rows && r + 1 !in unmergeableRowBoundaries && c !in unmergeableColumns && missingH[r + 1][c]) union(here, here + cols)
             }
         }
         val groups = LinkedHashMap<Int, MutableList<Int>>()

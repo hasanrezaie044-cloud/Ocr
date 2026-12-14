@@ -1,0 +1,60 @@
+package ir.atieh.formocr.pipeline
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class WorkFormRowIdentityTest {
+    private fun grid(lines: IntArray, template: Boolean = true) = FormGridDetector.Grid(
+        columnBounds = intArrayOf(10, 110, 210, 310),
+        columns = List(3) { TableColumn.generic(it) },
+        rowTops = lines, tableTop = lines.first(), tableBottom = lines.last(),
+        tableLeft = 10, tableRight = 310, scale = 1.0, pitch = 20.0,
+        ruleHits = 4, firstVisibleColumn = 0, confidence = 0.9f,
+        templateMatched = template
+    )
+
+    @Test fun onlyExplicitHeaderWordsCanSkipFirstBand() {
+        for (word in listOf("ردیف", "تاریخ", "مبداء", "مبدأ", "رديف تاريخ")) {
+            assertTrue(word, HeaderKeywords.isHeader(word))
+        }
+        for (text in listOf("", "۱۴۰۵/۰۷/۰۱", "تهران اصفهان", "۱ ۲ ۳", "تاریخچه")) {
+            assertFalse(text, HeaderKeywords.isHeader(text))
+        }
+    }
+
+    @Test fun splitDoubleHeightFinalBandIntoRows39And40() {
+        val lines = (0..40).map { 20 + it * 20 }.filterIndexed { i, _ -> i != 39 }.toIntArray()
+        val original = grid(lines)
+        val repaired = FormGridDetector.recoverLastDataRow(original, 0)
+        assertEquals(40, repaired.rows)
+        assertEquals(800, repaired.rowTops[39])
+        assertEquals(820, repaired.rowTops[40])
+        assertArrayEquals(original.rowTops.copyOfRange(0, 39), repaired.rowTops.copyOfRange(0, 39))
+        assertEquals(repaired.rowTops.size, repaired.rowSlopes.size)
+        assertSame(repaired, FormGridDetector.recoverLastDataRow(repaired, 0))
+    }
+
+    @Test fun splitWithAnExplicitHeaderStillGives40DataRows() {
+        val lines = (0..41).map { 20 + it * 20 }.filterIndexed { i, _ -> i != 40 }.toIntArray()
+        assertEquals(40, FormGridDetector.recoverLastDataRow(grid(lines), 1).rows - 1)
+    }
+
+    @Test fun neverInventRowsOutsideBordersOrInGenericTables() {
+        val regular39 = grid(IntArray(40) { 20 + it * 20 })
+        assertSame(regular39, FormGridDetector.recoverLastDataRow(regular39, 0))
+        val generic = grid((0..40).map { it * 20 }.filterIndexed { i, _ -> i != 39 }.toIntArray(), false)
+        assertSame(generic, FormGridDetector.recoverLastDataRow(generic, 0))
+    }
+
+    @Test fun blankDatesAndBlankFinalRowsKeepTheirPhysicalGridIndices() {
+        val grid = grid(IntArray(41) { 20 + it * 20 })
+        val page = Gray.of(340, 860)
+        // Only a middle row has ink: no date/OCR is necessary for row identity.
+        for (y in 225..230) for (x in 30..50) page[x, y] = 0
+        val cells = CellExtractor.extract(grid, page, headerRows = 0, dropEmptyBands = false)
+        assertEquals((1..40).toList(), cells.map { it.row }.distinct())
+        assertEquals(20f, cells.first { it.row == 1 }.rect.top)
+        assertEquals(800f, cells.first { it.row == 40 }.rect.top)
+        assertEquals(820f, cells.first { it.row == 40 }.rect.bottom)
+    }
+}

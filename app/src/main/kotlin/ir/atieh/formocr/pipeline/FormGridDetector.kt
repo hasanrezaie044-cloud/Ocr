@@ -72,6 +72,28 @@ class FormGridDetector(
          * the stronger evidence: measured on rectified camera photos, real rules
          * show 0.55 and above, stacked text shows under 0.2.
          */
+        /** Repair only a measured double-height final band of the 40-row work form.
+         * Never append a fictitious row outside the measured table borders.
+         */
+        internal fun recoverLastDataRow(grid: Grid, headerRows: Int): Grid {
+            if (!grid.templateMatched || grid.rows - headerRows != 39) return grid
+            val heights = (headerRows until grid.rows - 1)
+                .map { grid.rowTops[it + 1] - grid.rowTops[it] }.filter { it >= 6 }.sorted()
+            if (heights.isEmpty()) return grid
+            val typical = heights[heights.size / 2]
+            val last = grid.rowTops.lastIndex
+            val height = grid.rowTops[last] - grid.rowTops[last - 1]
+            if (height < typical * 1.6 || height > typical * 2.5 || height < 12) return grid
+            val middle = (grid.rowTops[last - 1] + grid.rowTops[last]) / 2
+            val lines = grid.rowTops.toMutableList().apply { add(last, middle) }.toIntArray()
+            val slopes = grid.rowSlopes.toMutableList().apply {
+                add(last, (grid.rowSlopes.getOrElse(last - 1) { 0f } +
+                    grid.rowSlopes.getOrElse(last) { 0f }) / 2f)
+            }.toFloatArray()
+            AppLog.add("جدول: باند آخر دوبرابر بود؛ خط میانی بازیابی شد (۴۰ ردیف داده)")
+            return grid.copy(rowTops = lines, rowSlopes = slopes, layoutAssisted = true)
+        }
+
         const val MIN_RULE_CONTINUITY = 0.45f
     }
 

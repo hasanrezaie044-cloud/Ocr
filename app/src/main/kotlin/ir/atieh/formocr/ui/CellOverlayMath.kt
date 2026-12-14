@@ -25,6 +25,15 @@ object CellOverlayMath {
 
     data class Rect(val left: Float, val top: Float, val right: Float, val bottom: Float)
 
+    /** No text-bound fallback: old scans must be reprocessed for exact row bands. */
+    fun rowBand(cells: List<ir.atieh.formocr.data.Cell>): Rect? {
+        val cell = cells.firstOrNull {
+            it.rowLeft != null && it.rowTop != null && it.rowRight != null && it.rowBottom != null
+        } ?: return null
+        return Rect(cell.rowLeft!!.toFloat(), cell.rowTop!!.toFloat(),
+            cell.rowRight!!.toFloat(), cell.rowBottom!!.toFloat())
+    }
+
     /** Page pixels → decoded pixels. */
     fun pageToDecodedScale(pageWidth: Int, decodedWidth: Int): Float =
         if (pageWidth <= 0) 1f else decodedWidth.toFloat() / pageWidth.toFloat()

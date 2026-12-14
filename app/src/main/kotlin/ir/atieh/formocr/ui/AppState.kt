@@ -953,6 +953,7 @@ fun FormDocument.toCells(): List<Cell> {
     for (row in rows) {
         for ((col, v) in row.fields) {
             val rect = geometry.cells["${row.index}:${col.key}"]
+            val band = geometry.rowBands[row.index]
             out.add(
                 Cell(
                     recordId = 0,
@@ -966,7 +967,11 @@ fun FormDocument.toCells(): List<Cell> {
                     cellLeft = rect?.left?.toInt(),
                     cellTop = rect?.top?.toInt(),
                     cellRight = rect?.right?.toInt(),
-                    cellBottom = rect?.bottom?.toInt()
+                    cellBottom = rect?.bottom?.toInt(),
+                    rowLeft = band?.left?.toInt(),
+                    rowTop = band?.top?.toInt(),
+                    rowRight = band?.right?.toInt(),
+                    rowBottom = band?.bottom?.toInt()
                 )
             )
         }

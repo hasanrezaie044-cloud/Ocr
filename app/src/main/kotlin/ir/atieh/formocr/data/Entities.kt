@@ -113,7 +113,12 @@ data class Cell(
     val cellLeft: Int? = null,
     val cellTop: Int? = null,
     val cellRight: Int? = null,
-    val cellBottom: Int? = null
+    val cellBottom: Int? = null,
+    /** Full row's grid intersection, not the OCR text or merged-cell bounds. */
+    val rowLeft: Int? = null,
+    val rowTop: Int? = null,
+    val rowRight: Int? = null,
+    val rowBottom: Int? = null
 ) {
     /** The value that should be displayed and exported. */
     val effectiveText: String get() = correctedText ?: normalizedText

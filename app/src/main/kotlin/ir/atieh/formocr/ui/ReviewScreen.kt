@@ -833,15 +833,7 @@ private fun ImageCompare(
         }
         return
     }
-    // The table's eye action passes the row to see.  Every cell of that row is
-    // outlined, not just its first one: the first cell of a row is often a
-    // *merged* cell (a value written once over three row slots), and its stored
-    // rectangle is the union of those slots -- so on 2026-12-10 the eye on row 1
-    // drew one box that covered rows 1-3 and read as "the app is pointing at
-    // row 3".  Outlining the row's own cells cannot point at another row: the
-    // band that appears is exactly the band those cells were cut from, and if
-    // that band is wrong the grid is wrong -- visibly, which is the point.
-    //
+    // Eye action uses a persisted full-width grid band, never text bounds.
     // A chip tapped in the strip above the mode selector marks one cell and
     // takes precedence; a new row from the eye clears it.
     var chipCell by remember { mutableStateOf<Cell?>(null) }
@@ -878,7 +870,19 @@ private fun ImageCompare(
                 dstSize = androidx.compose.ui.unit.IntSize(dw.toInt(), dh.toInt()),
                 filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
             )
-            marked.forEach { drawCellOverlay(it, ox, oy, sc, pageScale) }
+            if (chipCell != null) {
+                marked.forEach { drawCellOverlay(it, ox, oy, sc, pageScale) }
+            } else {
+                CellOverlayMath.rowBand(marked)?.let { band ->
+                    val box = CellOverlayMath.project(band, pageScale, sc, ox, oy)
+                    drawRect(
+                        color = OverlayColors.caution,
+                        topLeft = Offset(box.left, box.top),
+                        size = Size(box.right - box.left, box.bottom - box.top),
+                        style = Stroke(width = 4f)
+                    )
+                }
+            }
         }
       }
 

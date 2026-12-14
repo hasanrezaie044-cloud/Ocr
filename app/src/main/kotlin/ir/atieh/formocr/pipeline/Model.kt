@@ -232,7 +232,9 @@ data class FormGeometry(
      * `"rowIndex:columnKey"`.  Empty for documents produced before this was
      * recorded; consumers must tolerate a miss.
      */
-    val cells: Map<String, CellRect> = emptyMap()
+    val cells: Map<String, CellRect> = emptyMap(),
+    /** Full-width grid bands, independent of text and merged recognition crops. */
+    val rowBands: Map<Int, CellRect> = emptyMap()
 ) {
     fun columnAt(x: Int): Int =
         columnBounds.indexOfLast { it <= x }.coerceIn(0, columns.size - 1)
