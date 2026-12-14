@@ -735,18 +735,13 @@ class OcrEngine(context: Context) {
                 }.getOrNull()
             }.joinToString(" ")
         } else ""
-        val correctedYears = HeaderYearCorrection.apply(rowsOut, headerContext)
-        if (correctedYears > 0) AppLog.add("تاریخ: سال $correctedYears خانه با سال/ماه صریح سربرگ هماهنگ شد؛ نیازمند بازبینی")
-
-        // Cross-cell date check, in place: a page is one month and one
-        // chronology, and a date that contradicts the rest of the sheet is
-        // marked uncertain here instead of being exported as fact.  It never
-        // rewrites a value -- see DateConsensus.
-        val consensus = runCatching { DateConsensus.run(rowsOut) }.getOrElse { t ->
+        // Reconcile normalized year/month BEFORE persistence/export; raw OCR and
+        // days remain untouched. Header context wins, otherwise a strict majority.
+        val reconciliation = runCatching { DateReconciler.run(rowsOut, headerContext) }.getOrElse { t ->
             AppLog.add("هم‌سنجی تاریخ شکست خورد", t)
             null
         }
-        consensus?.lineFa()?.let { AppLog.add(it) }
+        reconciliation?.let { AppLog.add(it.lineFa()) }
 
         val textCellsRead = rowsOut.sumOf { r ->
             r.values.values.count { it.column.kind == ColumnKind.TEXT && it.normalized.isNotBlank() }

@@ -209,6 +209,20 @@ class DateReader(
                 null
             )
         }
+        // Failed skeleton: run the existing digit CRNN on the WHOLE cell,
+        // then a genuine 2x crop retry. A '?' is never removed to fabricate a date.
+        val digitModel = recognizer?.takeIf { it.available }
+        if(digitModel != null) {
+            val fallback = WholeCellDateFallback.read(cell) { crop ->
+                CellPreparer.toModelInput(crop)?.let { digitModel.recognize(it)?.text }
+            }
+            AppLog.add("تاریخ ردیف $row: CRNN کل خانه، دوبرابر=${fallback.doubled}؛ خوانش‌ها=${fallback.attempts}; نتیجه=${fallback.canonical ?: "نامشخص"}")
+            return Result(FieldValue(column = column, row = row, raw = fallback.raw,
+                normalized = fallback.canonical.orEmpty(), confidence = Confidence.LOW.threshold,
+                uncertain = true, corrected = false,
+                note = "whole-cell digit CRNN after failed skeleton; attempts=${fallback.attempts}; 2x=${fallback.doubled}"),
+                if(fallback.canonical == null) "ambiguous date after whole-cell and 2x retries" else null)
+        }
         val eng = engine ?: return Result(
             FieldValue(
                 column = column, row = row, raw = "", normalized = "",

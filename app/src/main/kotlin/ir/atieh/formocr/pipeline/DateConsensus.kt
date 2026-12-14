@@ -65,7 +65,7 @@ object DateConsensus {
     }
 
     /** Marks the suspicious dates in [rows] uncertain.  Returns what it found. */
-    fun run(rows: MutableList<FormRow>): Summary {
+    fun run(rows: MutableList<FormRow>, pageMonthKey: String? = null): Summary {
         // ---- what is on the page -------------------------------------------
         class Dated(
             val listIndex: Int,
@@ -118,7 +118,7 @@ object DateConsensus {
         // without needing any neighbour to prove it.
         for (b in badShaped) mark(b.first, b.second, "تاریخ ناممکن است")
 
-        if (dated.size < MIN_AGREEING_ROWS) {
+        if (dated.size < MIN_AGREEING_ROWS && pageMonthKey == null) {
             return Summary(null, emptyList(), emptyList(), badShaped.map { it.third.row }.distinct(), dated.size)
         }
 
@@ -137,7 +137,7 @@ object DateConsensus {
             }
         }
         val source = if (confidentVotes.values.sum() >= MIN_AGREEING_ROWS) confidentVotes else allVotes
-        val monthKey = source.maxByOrNull { it.value }?.takeIf { it.value >= MIN_AGREEING_ROWS }?.key
+        val monthKey = pageMonthKey ?: source.maxByOrNull { it.value }?.takeIf { it.value >= MIN_AGREEING_ROWS }?.key
 
         // ---- chronology -----------------------------------------------------
         // Over the rows that claim the page's month and that the reader was not
