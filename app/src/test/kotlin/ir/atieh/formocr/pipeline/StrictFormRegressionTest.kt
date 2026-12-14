@@ -29,6 +29,24 @@ class StrictFormRegressionTest {
             }
         }
     }
+    @Test fun explicitHeaderIsExcludedAndNextPhysicalBandBecomesDataRowOne() {
+        assertTrue(HeaderKeywords.isHeader("ردیف تاریخ مبداء"))
+        assertFalse(HeaderKeywords.isHeader("1405/08/02"))
+        val original = grid()
+        val grid = original.copy(rowTops = IntArray(42) { 20 + it * 20 },
+            tableBottom = 840, rowSlopes = FloatArray(42))
+        val page = Gray.of(2000, 860)
+        for (y in 40 until 60) for (x in 0 until page.w) page[x, y] = 100
+        val cells = CellExtractor.extract(grid, page, headerRows = 1,
+            dropEmptyBands = false, strictCells = true)
+        assertEquals((1..40).toList(), cells.map { it.row }.distinct())
+        val firstDate = cells.first { it.row == 1 && it.column.key == "date" }
+        assertEquals(40f, firstDate.rect.top)
+        assertEquals(60f, firstDate.rect.bottom)
+        assertTrue(firstDate.image.data.all { (it.toInt() and 255) == 100 })
+        assertEquals(820f, cells.first { it.row == 40 }.rect.top)
+    }
+
     @Test fun missingColumnsAreInterpolatedInTemplateOrder() {
         val original = grid()
         val partial = original.copy(columnBounds = original.columnBounds.copyOfRange(2, 12),

@@ -34,6 +34,14 @@ object CellOverlayMath {
             cell.rowRight!!.toFloat(), cell.rowBottom!!.toFloat())
     }
 
+    /** Inset in source page pixels, before the page→decoded→canvas transform.
+     * Keep the stored band identical to the OCR crop; only its visual outline shrinks.
+     */
+    fun insetRowBand(rect: Rect): Rect {
+        val inset = minOf(2f, ((rect.bottom - rect.top - 1f) / 2f).coerceAtLeast(0f))
+        return rect.copy(top = rect.top + inset, bottom = rect.bottom - inset)
+    }
+
     /** Page pixels → decoded pixels. */
     fun pageToDecodedScale(pageWidth: Int, decodedWidth: Int): Float =
         if (pageWidth <= 0) 1f else decodedWidth.toFloat() / pageWidth.toFloat()

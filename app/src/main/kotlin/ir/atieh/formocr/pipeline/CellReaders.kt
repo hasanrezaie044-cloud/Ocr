@@ -12,12 +12,6 @@ package ir.atieh.formocr.pipeline
  */
 class NumericReader(private val recognizer: DigitRecognizer) {
 
-    /** Below this average per-character probability the cell is flagged. */
-    private val uncertainBelow = 0.72f
-
-    /** Below this the reading is discarded entirely. */
-    private val rejectBelow = 0.40f
-
     data class Result(
         val value: FieldValue?,
         val blank: Boolean,
@@ -39,7 +33,7 @@ class NumericReader(private val recognizer: DigitRecognizer) {
     }
 
     fun read(cell: Gray, column: TableColumn, row: Int): Result {
-        if (!CellPreparer.hasMeaningfulInk(cell)) {
+        if (!CellPreparer.hasMeaningfulInk(cell, allowNumericZeroMarks = column.isNumeric)) {
             return Result(value = null, blank = true, note = "empty cell")
         }
         if (!recognizer.available) {
@@ -58,55 +52,13 @@ class NumericReader(private val recognizer: DigitRecognizer) {
             )
         }
         val input = CellPreparer.toModelInput(cell)
-            ?: return Result(value = null, blank = false, note = "no readable ink")
-        val reading = recognizer.recognize(input)
-            ?: return Result(value = null, blank = false, note = "no digits decoded")
-
-        val latin = PersianText.digitsToLatin(reading.text)
-        val asInt = latin.toLongOrNull()
-        // `level` feeds FieldValue.confidence, which is a Float posterior, not
-        // the Confidence enum: the enum's threshold is what it is *compared*
-        // against, so passing the enum itself was a type error waiting for a
-        // compiler.  The banding is kept because the UI colours by it.
-        val level = when {
-            reading.confidence >= Confidence.HIGH.threshold -> Confidence.HIGH
-            reading.confidence >= Confidence.MEDIUM.threshold -> Confidence.MEDIUM
-            else -> Confidence.LOW
-        }.threshold
-        val uncertain = reading.confidence < uncertainBelow
-        if (reading.confidence < rejectBelow) {
-            return Result(
-                value = FieldValue(
-                    column = column,
-                    row = row,
-                    raw = reading.text,
-                    normalized = "",
-                    confidence = Confidence.LOW.threshold,
-                    uncertain = true,
-                    corrected = false,
-                    note = "low-confidence reading \"%s\" (p=%.2f); verify against the image"
-                        .format(reading.text, reading.confidence)
-                ),
-                blank = false
-            )
-        }
-        return Result(
-            value = FieldValue(
-                column = column,
-                row = row,
-                raw = reading.text,
-                normalized = asInt?.toString() ?: latin,
-                confidence = level,
-                uncertain = uncertain,
-                corrected = false,
-                note = when {
-                    asInt == null -> "decoded \"%s\" is not a plain integer".format(reading.text)
-                    uncertain -> "uncertain reading (p=%.2f)".format(reading.confidence)
-                    else -> null
-                }
-            ),
-            blank = false
+        val reading = input?.let { recognizer.recognize(it) }
+        val value = NumericCellParser.parse(
+            raw = reading?.text.orEmpty(), confidence = reading?.confidence ?: 0f,
+            column = column, row = row, hasInk = true
         )
+        return Result(value = value, blank = false, note = value?.note)
+
     }
 }
 

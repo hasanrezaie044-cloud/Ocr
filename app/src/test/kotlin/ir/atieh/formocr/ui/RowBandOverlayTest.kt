@@ -30,4 +30,17 @@ class RowBandOverlayTest {
     @Test fun olderRecordsNeverFabricateGridBandsFromTextOrMergedCrops() {
         assertNull(CellOverlayMath.rowBand(listOf(cell(1, "c0").copy(rowLeft = null))))
     }
+    @Test fun outlineInsetStaysInsideOcrBandAtEveryDisplayScale() {
+        val band = CellOverlayMath.Rect(20f, 40f, 1100f, 60f)
+        val inset = CellOverlayMath.insetRowBand(band)
+        assertEquals(42f, inset.top)
+        assertEquals(58f, inset.bottom)
+        for (decode in listOf(.5f, .75f, 1f)) for (canvas in listOf(.4f, 1f, 2f)) {
+            val shown = CellOverlayMath.project(inset, decode, canvas, 15f, 30f)
+            assertEquals(inset.top, (shown.top - 30f) / (decode * canvas), .001f)
+            assertEquals(inset.bottom, (shown.bottom - 30f) / (decode * canvas), .001f)
+        }
+        val tiny = CellOverlayMath.insetRowBand(band.copy(bottom = 42f))
+        assertTrue(tiny.bottom > tiny.top)
+    }
 }

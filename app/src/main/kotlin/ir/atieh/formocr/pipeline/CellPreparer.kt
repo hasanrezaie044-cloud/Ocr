@@ -266,7 +266,7 @@ object CellPreparer {
      * meaningful.  Validated on the reference scans: 351/369 blank cells
      * rejected, 322/331 filled cells retained (see docs/EVALUATION.md).
      */
-    fun hasMeaningfulInk(cell: Gray): Boolean {
+    fun hasMeaningfulInk(cell: Gray, allowNumericZeroMarks: Boolean = false): Boolean {
         val w = cell.w
         val h = cell.h
         val d = inkMap(cell)
@@ -295,7 +295,7 @@ object CellPreparer {
             val cwf = rw / w
             val af = r.area.toFloat() / (w * h)
             if (chf <= 0.11f && rw >= 2.0f * rh) continue      // rule residue
-            if (chf <= 0.30f && cwf <= 0.13f && af <= 0.012f) continue // placeholder dot
+            if (!allowNumericZeroMarks && chf <= 0.30f && cwf <= 0.13f && af <= 0.012f) continue // text placeholder dot; valid numeric zero
             return true
         }
         return false

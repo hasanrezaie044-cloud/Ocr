@@ -874,7 +874,7 @@ private fun ImageCompare(
                 marked.forEach { drawCellOverlay(it, ox, oy, sc, pageScale) }
             } else {
                 CellOverlayMath.rowBand(marked)?.let { band ->
-                    val box = CellOverlayMath.project(band, pageScale, sc, ox, oy)
+                    val box = CellOverlayMath.project(CellOverlayMath.insetRowBand(band), pageScale, sc, ox, oy)
                     drawRect(
                         color = OverlayColors.caution,
                         topLeft = Offset(box.left, box.top),
