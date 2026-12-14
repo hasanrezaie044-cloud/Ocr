@@ -15,7 +15,7 @@ internal object RowRecovery {
         for((a,b) in ordered.zipWithNext()) {
             val gap = b-a
             val parts = (gap / pitch).roundToInt()
-            if(gap > 1.5 * pitch && parts in 2..8 && abs(gap / parts - pitch) <= pitch * .25) {
+            if(gap > 1.5 * pitch && parts in 2..8 && abs(gap - parts * pitch) <= pitch * .25) {
                 for(i in 1 until parts) result += a + (gap.toDouble() * i / parts).roundToInt()
             }
             result += b
