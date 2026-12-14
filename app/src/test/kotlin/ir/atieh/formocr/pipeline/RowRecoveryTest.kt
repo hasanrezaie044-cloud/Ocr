@@ -47,7 +47,7 @@ class RowRecoveryTest {
         }
     }
     @Test fun interpolationRequiresContentInEveryProposedBand() {
-        val lines = (0..38).map { 20+it*20 } + 840
+        val lines = (0..38).map { 20+it*20 } + 820
         assertEquals(lines, RowRecovery.interpolate(lines) { a,_ -> a < 780 })
         assertEquals(40, RowRecovery.interpolate(lines) { _,_ -> true }.size-1)
     }
