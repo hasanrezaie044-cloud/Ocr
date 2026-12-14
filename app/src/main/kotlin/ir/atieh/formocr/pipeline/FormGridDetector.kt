@@ -72,6 +72,24 @@ class FormGridDetector(
          * the stronger evidence: measured on rectified camera photos, real rules
          * show 0.55 and above, stacked text shows under 0.2.
          */
+        /** Restore all template columns; do not silently export a visible subset. */
+        internal fun strictColumns(grid: Grid, pageWidth: Int): Grid? {
+            if (!grid.templateMatched) return grid
+            val first = grid.firstVisibleColumn
+            val last = first + grid.columns.size
+            if (first !in 0..10 || last > 11) return null
+            val anchors = grid.columnBounds
+            val units = FormTemplate.CUMULATIVE
+            val scale = (anchors.last() - anchors.first()).toDouble() / (units[last] - units[first])
+            val left = anchors.first() - units[first] * scale
+            val full = IntArray(12) { k ->
+                if (k in first..last) anchors[k - first] else (left + units[k] * scale).roundToInt()
+            }
+            if (full.first() < 0 || full.last() > pageWidth || full.toList().zipWithNext().any { (a, b) -> b - a < 4 }) return null
+            return grid.copy(columnBounds = full, columns = FormTemplate.COLUMNS.map { TableColumn.of(it) },
+                firstVisibleColumn = 0, tableLeft = full.first(), tableRight = full.last())
+        }
+
         /** Repair only a measured double-height final band of the 40-row work form.
          * Never append a fictitious row outside the measured table borders.
          */

@@ -39,7 +39,8 @@ object CellExtractor {
         page: Gray,
         structure: TableStructure? = null,
         headerRows: Int = 0,
-        dropEmptyBands: Boolean = true
+        dropEmptyBands: Boolean = true,
+        strictCells: Boolean = false
     ): List<Cell> {
         val out = ArrayList<Cell>(grid.rowTops.size * grid.columns.size)
         // A merged cell is read *once*, over the union of the slots it covers.
@@ -48,7 +49,7 @@ object CellExtractor {
         // it is a layout error -- the exact confusion this project exists to
         // end.  The structure is only trusted when its dimensions match the
         // grid's, otherwise the plain walk is used.
-        val merged = structure?.takeIf {
+        val merged = structure?.takeUnless { strictCells }?.takeIf {
             it.rows == grid.rows && it.cols == grid.columns.size
         }
         var mergedRead = 0
@@ -85,9 +86,9 @@ object CellExtractor {
             // use below is sub-pixel, so convert once at the top rather than
             // letting Int and Double leak into Float-only helpers.
             val top = grid.rowTops[ri].toFloat()
-            val sTop = grid.rowSlopes.getOrElse(ri) { 0f }
+            val sTop = if (strictCells) 0f else grid.rowSlopes.getOrElse(ri) { 0f }
             var bot = grid.rowTops[ri + 1].toFloat()
-            var sBot = grid.rowSlopes.getOrElse(ri + 1) { 0f }
+            var sBot = if (strictCells) 0f else grid.rowSlopes.getOrElse(ri + 1) { 0f }
             if (bot - top < 6f) continue
             // A trailing band with no ink at all is not a data row; forms often
             // have one or two blank bands below the last printed line, and they
@@ -110,7 +111,7 @@ object CellExtractor {
                     sBot = grid.rowSlopes.getOrElse(rowEnd) { 0f }
                 } else {
                     bot = grid.rowTops[ri + 1].toFloat()
-                    sBot = grid.rowSlopes.getOrElse(ri + 1) { 0f }
+                    sBot = if (strictCells) 0f else grid.rowSlopes.getOrElse(ri + 1) { 0f }
                 }
                 val colEnd = minOf(ci + (cell?.colSpan ?: 1), grid.columns.size)
                 if (rowEnd != ri + 1 || colEnd != ci + 1) mergedRead++
@@ -132,6 +133,7 @@ object CellExtractor {
                 // is clean paper or rule residue -- the common case -- are left
                 // exactly as they were.
                 fun cut(left: Float, right: Float): Gray {
+                    if (strictCells) return ImageOps.crop(page, x0, top.roundToInt(), x1, bot.roundToInt())
                     val ya0 = lerpAt(top, sTop, left, grid.centreX) - (bot - top) * INSET_Y.toFloat() * 0.5f
                     val ya1 = lerpAt(bot, sBot, left, grid.centreX) + (bot - top) * INSET_Y.toFloat() * 0.5f
                     val yb0 = lerpAt(top, sTop, right, grid.centreX) - (bot - top) * INSET_Y.toFloat() * 0.5f
@@ -152,7 +154,7 @@ object CellExtractor {
                 val (leftMass, rightMass) = CellPreparer.edgeInkMass(img)
                 val widenLeft = leftMass > CellPreparer.EDGE_INK_MASS_MIN
                 val widenRight = rightMass > CellPreparer.EDGE_INK_MASS_MIN
-                if (widenLeft || widenRight) {
+                if (!strictCells && (widenLeft || widenRight)) {
                     img = cut(
                         xa - if (widenLeft) CellPreparer.EDGE_PAD_PX else 0f,
                         xb + if (widenRight) CellPreparer.EDGE_PAD_PX else 0f

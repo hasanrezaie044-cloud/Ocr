@@ -122,12 +122,6 @@ class TextReader(
     private val paddle: ir.atieh.formocr.pipeline.LineReader? = null
 ) {
 
-    /** Maximum edit distance that may still be snapped to a vocabulary entry. */
-    private val maxSnapDistance = 2
-
-    /** The engine's own confidence has to clear this before snapping. */
-    private val minSnapLength = 3
-
     data class Result(val value: FieldValue?, val blank: Boolean, val note: String? = null)
 
     fun read(cell: Gray, column: TableColumn, row: Int, vocabulary: List<String>): Result {
@@ -161,24 +155,10 @@ class TextReader(
             )
         }
         val norm = PersianText.normalize(raw)
-        // Generic column labels carry no semantic type. Matching their text
-        // to a place name can silently rewrite a date or unrelated value, so
-        // the vocabulary snap is only allowed for typed columns. PaddleOCR
-        // readings are eligible too (experiment: snap lifted exact matches
-        // 132/284 → 234/284); snapping is capped at [maxSnapDistance] and
-        // every snapped cell is flagged in the note for review.
-        val best = (if (column.isGeneric) emptyList() else vocabulary)
-            .map { it to PersianText.levenshtein(norm, PersianText.normalize(it)) }
-            .filter { it.second <= maxSnapDistance }
-            .minByOrNull { it.second }
-
-        // Only snap when the reading carries enough evidence to be snapped.
-        val snapped = best != null && norm.length >= minSnapLength
-        val value = if (snapped) best!!.first else norm
-        // This model has not yet been calibrated against the user's handwriting.
-        // Keep its readings visible but explicitly require human verification
-        // unless the reading snapped onto a known word at edit distance ≤ 1.
-        val confident = !decision.review && snapped && best!!.second <= 1
+        // Typed place columns only; changed lexicon matches always require review.
+        val value = if (column.isGeneric) norm else PersianLexicon.correct(norm, (PersianLexicon.places + vocabulary).distinct())
+        val snapped = value != norm
+        val confident = !decision.review && !snapped && norm in PersianLexicon.places
         return Result(
             FieldValue(
                 column = column,
@@ -190,7 +170,7 @@ class TextReader(
                 corrected = false,
                 note = decision.note + when {
                     column.isGeneric -> "; generic column; verify column mapping"
-                    snapped && best!!.second > 0 -> "; vocabulary match (distance ${best.second})"
+                    snapped -> "; Persian lexicon correction; verify raw OCR"
                     else -> ""
                 }
             ),

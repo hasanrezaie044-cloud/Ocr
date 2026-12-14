@@ -14,10 +14,10 @@ class WorkFormRowIdentityTest {
     )
 
     @Test fun onlyExplicitHeaderWordsCanSkipFirstBand() {
-        for (word in listOf("ردیف", "تاریخ", "مبداء", "مبدأ", "رديف تاريخ")) {
+        for (word in listOf("ردیف تاریخ مبداء", "رديف تاريخ مبدأ")) {
             assertTrue(word, HeaderKeywords.isHeader(word))
         }
-        for (text in listOf("", "۱۴۰۵/۰۷/۰۱", "تهران اصفهان", "۱ ۲ ۳", "تاریخچه")) {
+        for (text in listOf("ردیف", "تاریخ", "مبداء", "ردیف تاریخ مبداء 1405/08/02", "", "۱۴۰۵/۰۷/۰۱", "تهران اصفهان", "۱ ۲ ۳", "تاریخچه")) {
             assertFalse(text, HeaderKeywords.isHeader(text))
         }
     }

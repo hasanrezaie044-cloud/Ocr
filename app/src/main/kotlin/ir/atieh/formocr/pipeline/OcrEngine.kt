@@ -154,10 +154,7 @@ class OcrEngine(context: Context) {
      * can *introduce* that error, so the spellings here are the ones printed on
      * the form.
      */
-    private val placeVocabulary = listOf(
-        "فولاد", "اصفهان", "بهارستان", "باغ فردوس",
-        "فولاد و بالعکس", "نواد و بالعکس", "کارتکس نیمه اول"
-    )
+    private val placeVocabulary = PersianLexicon.places
 
     data class Diagnostics(
         val digitModel: Boolean,
@@ -484,6 +481,11 @@ class OcrEngine(context: Context) {
             )
             return null
         }
+        grid = FormGridDetector.strictColumns(grid, deskewed.w) ?: run {
+            AppLog.add("جدول: هر ۱۱ ستون داخل تصویر نیست؛ برش ناقص پذیرفته نشد")
+            return null
+        }
+        val strictForm = grid.templateMatched && grid.columns.size == 11
         // Only explicit printed header words can remove a leading band.
         // Neither template matching nor a missing date is header evidence.
         val headerGrid = grid
@@ -533,7 +535,10 @@ class OcrEngine(context: Context) {
          * cell is cut once over the union of its slots, so one value is read
          * once instead of two halves being read twice.
          */
-        val structure = if (confirmedHere != null) {
+        val structure = if (strictForm) {
+            // Fixed RTL form: every slot is independent, including empty slots.
+            null
+        } else if (confirmedHere != null) {
             // The confirmed lattice already carries its own cells and merges; a
             // fresh measurement could only contradict it.
             confirmedHere.structure()
@@ -608,7 +613,8 @@ class OcrEngine(context: Context) {
         val cells = CellExtractor.extract(
             grid, ocrChoice.image, structure,
             headerRows = headerRows,
-            dropEmptyBands = false
+            dropEmptyBands = false,
+            strictCells = strictForm
         )
         if (CellExtractor.lastEmptyBands > 0) {
             // The band indices are printed because "one row is missing" is
@@ -643,12 +649,7 @@ class OcrEngine(context: Context) {
             val bottom = grid.rowTops[ri + 1].toFloat()
             val left = grid.columnBounds.first().toFloat()
             val right = grid.columnBounds.last().toFloat()
-            val topSlope = grid.rowSlopes.getOrElse(ri) { 0f }
-            val bottomSlope = grid.rowSlopes.getOrElse(ri + 1) { 0f }
-            rowBands[rowIndex] = CellRect(left,
-                minOf(top + topSlope * (left - grid.centreX), top + topSlope * (right - grid.centreX)),
-                right,
-                maxOf(bottom + bottomSlope * (left - grid.centreX), bottom + bottomSlope * (right - grid.centreX)))
+            rowBands[rowIndex] = CellRect(left, top, right, bottom)
             val rowCells = byRow[rowIndex].orEmpty()
             val values = LinkedHashMap<TableColumn, FieldValue>()
             for (cell in rowCells) {
@@ -722,6 +723,19 @@ class OcrEngine(context: Context) {
             }
             rowsOut.add(FormRow(index = rowIndex, fields = values))
         }
+
+        // Read only above the table, not dates in the data rows themselves.
+        val headerContext = if (grid.rowTops.first() > 16) {
+            val stop = grid.rowTops.first()
+            (0 until 6).mapNotNull { band ->
+                runCatching {
+                    val crop = ImageOps.crop(deskewed, 0, stop * band / 6, deskewed.w, stop * (band + 1) / 6)
+                    lineReader?.takeIf { it.available }?.readLine(crop).orEmpty() + " " + textEngine?.readLine(crop).orEmpty()
+                }.getOrNull()
+            }.joinToString(" ")
+        } else ""
+        val correctedYears = HeaderYearCorrection.apply(rowsOut, headerContext)
+        if (correctedYears > 0) AppLog.add("تاریخ: سال $correctedYears خانه با سال/ماه صریح سربرگ هماهنگ شد؛ نیازمند بازبینی")
 
         // Cross-cell date check, in place: a page is one month and one
         // chronology, and a date that contradicts the rest of the sheet is
