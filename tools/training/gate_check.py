@@ -15,6 +15,8 @@ import json
 import os
 import sys
 
+import metrics as M
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check the promotion gate of a training run")
@@ -27,6 +29,24 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     with open(card_path, encoding="utf-8") as handle:
         card = json.load(handle)
+    evaluation_path = os.path.join(args.run, "evaluation.json")
+    if not os.path.isfile(evaluation_path):
+        print("REFUSED: no held-out test evaluation.json; evaluate the Test split before publishing", file=sys.stderr)
+        return 1
+    with open(evaluation_path, encoding="utf-8") as handle:
+        evaluation = json.load(handle)
+    test = evaluation.get("test") or {}
+    if not test or int(test.get("test_samples", 0)) <= 0:
+        print("REFUSED: Test set is empty - please add samples from more independent documents via the Lab; "
+              "Validation cannot substitute for Test", file=sys.stderr)
+        return 1
+    # Recheck the actual TEST metrics, not the validation metrics or a stale
+    # promote=true flag. Thresholds remain identical to metrics.gate.
+    checked = M.gate(test, evaluation.get("baseline"))
+    if not checked["promote"]:
+        print("REFUSED: " + "; ".join(checked["reasons"]) +
+              "; add more held-out samples via the Lab or improve the model", file=sys.stderr)
+        return 1
     metrics = {k: v for k, v in (card.get("metrics") or {}).items() if isinstance(v, (int, float))}
     decision = card.get("gate") or {}
     print("metrics:", json.dumps(metrics, ensure_ascii=False))

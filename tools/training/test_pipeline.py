@@ -287,7 +287,7 @@ def test_end_to_end_training_writes_a_model(tmp_path):
     corpus = tmp_path / "corpus"
     subprocess.run(
         [sys.executable, os.path.join(HERE, "synth_lines.py"), "--out", str(corpus),
-         "--docs", "5", "--lines-per-doc", "10", "--fonts", os.path.join(HERE, "..", "fonts")],
+         "--docs", "5", "--lines-per-doc", "10", "--text-share", "0", "--fonts", os.path.join(HERE, "..", "fonts")],
         check=True,
     )
     out = tmp_path / "run"

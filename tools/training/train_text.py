@@ -152,12 +152,16 @@ def main(argv=None) -> int:
     manifest, raw = dsmod.read_dataset(args.dataset)
     ds = dsmod.build(raw, target=args.target)
     print(f"[data] {dsmod.summary(ds)}")
+    print(dsmod.split_counts(ds))
     for w in ds.warnings:
         print(f"[data] warning: {w}")
 
+    problems = dsmod.training_problems(ds)
     if len(ds.train) < args.min_train:
-        msg = (f"not enough verified training samples for '{args.target}': "
-               f"{len(ds.train)} < {args.min_train}")
+        problems.append(f"not enough verified training samples for '{args.target}': "
+                        f"{len(ds.train)} < {args.min_train} - please add more samples via the Lab")
+    if problems:
+        msg = "; ".join(problems)
         print(f"[data] REFUSING: {msg}")
         with open(os.path.join(args.out, "REFUSED.txt"), "w", encoding="utf-8") as f:
             f.write(msg + "\n\n" + dsmod.summary(ds) + "\n")
@@ -235,10 +239,10 @@ def main(argv=None) -> int:
         if os.path.exists(bpath):
             baseline_card = json.load(open(bpath, encoding="utf-8"))
             baseline_card = baseline_card.get("metrics", baseline_card)
-    decision = M.gate(test or validation, baseline_card) if (test or validation) else None
+    decision = M.gate(test, baseline_card) if test else None
 
     elapsed = round(time.time() - t_start, 1)
-    card_metrics = dict(test or validation or {})
+    card_metrics = dict(test or {})
     card_metrics["validation"] = {"cer": validation.get("cer"), "wer": validation.get("wer")}
     card = {
         "id": f"{args.target}-{int(time.time())}",
@@ -250,6 +254,7 @@ def main(argv=None) -> int:
         "file": "model.onnx",
         "charset": "charset.txt",
         "metrics": card_metrics,
+        "evaluation_split": "test",
         "input": {"height": height, "width": width, "classes": len(charset)},
         "dataset": {
             "name": os.path.basename(args.dataset),
@@ -265,6 +270,7 @@ def main(argv=None) -> int:
         json.dump(card, f, ensure_ascii=False, indent=2)
     with open(os.path.join(args.out, "evaluation.json"), "w", encoding="utf-8") as f:
         json.dump({"test": test, "validation": validation, "gate": decision,
+                   "baseline": baseline_card,
                    "counts": ds.counts(), "warnings": ds.warnings}, f,
                   ensure_ascii=False, indent=2)
     if test:
@@ -327,7 +333,7 @@ def write_report(path, args, ds, test, validation, decision, card, elapsed, base
         lines.append("")
     if baseline_card:
         lines += ["## مقایسه با مبنا", "",
-                  f"- CER مبنا: {baseline_card.get('cer')}  •  CER نامزد: {(test or validation or {}).get('cer')}", ""]
+                  f"- CER مبنا: {baseline_card.get('cer')}  •  CER نامزد: {(test or {}).get('cer')}", ""]
     if ds.warnings:
         lines += ["## هشدارها", ""] + [f"- {w}" for w in ds.warnings] + [""]
     lines += [

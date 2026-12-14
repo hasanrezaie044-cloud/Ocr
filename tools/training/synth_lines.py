@@ -100,8 +100,8 @@ def main(argv=None) -> int:
     ap.add_argument("--fonts", default=default_fonts)
     ap.add_argument("--text-share", type=float, default=0.6)
     ap.add_argument("--seed", type=int, default=7)
-    ap.add_argument("--val-share", type=float, default=0.2)
-    ap.add_argument("--test-share", type=float, default=0.2)
+    ap.add_argument("--val-share", type=float, default=0.15)
+    ap.add_argument("--test-share", type=float, default=0.15)
     args = ap.parse_args(argv)
 
     fonts = sorted(

@@ -206,21 +206,33 @@ def assign_splits(
     seed: int = 20260714,
 ) -> list[str]:
     """Assigns every sample of a document to one split. Returns warnings."""
-    groups = sorted({s.group for s in samples}, key=lambda g: _order_key(g, seed))
+    if not (0 < validation_share < 1 and 0 < test_share < 1 and validation_share + test_share < 1):
+        raise ValueError("train, validation and test shares must all be positive")
+    counts: dict[str, int] = {}
+    for sample in samples:
+        counts[sample.group] = counts.get(sample.group, 0) + 1
+    # Largest documents first, seeded hash tie-breaks: stable across input order
+    # and Python versions. Aim at SAMPLE ratios rather than document ratios.
+    groups = sorted(counts, key=lambda g: (-counts[g], _order_key(g, seed)))
     warnings: list[str] = []
-    test_groups: set[str] = set()
-    val_groups: set[str] = set()
+    assignment: dict[str, str] = {}
+    sizes = {"train": 0, "validation": 0, "test": 0}
+    shares = {"train": 1 - validation_share - test_share,
+              "validation": validation_share, "test": test_share}
     if len(groups) >= 3:
-        n_test = max(1, round(len(groups) * test_share))
-        n_val = max(1, round(len(groups) * validation_share))
-        n_test = min(n_test, len(groups) - 2)
-        n_val = min(n_val, len(groups) - n_test - 1)
-        test_groups = set(groups[-n_test:])
-        val_groups = set(groups[-n_test - n_val:-n_test])
+        for index, group in enumerate(groups):
+            empty = [side for side in sizes if sizes[side] == 0]
+            # Reserve a whole document for each split; never leak cells from
+            # the same photographed form just to hit an exact percentage.
+            eligible = empty if len(groups) - index == len(empty) else list(sizes)
+            side = max(eligible, key=lambda side: len(samples) * shares[side] - sizes[side])
+            assignment[group] = side
+            sizes[side] += counts[group]
+        warnings.append("70/15/15 sample targets are approximate when whole documents differ in size")
     else:
-        warnings.append("fewer than three documents: everything stays in training")
-    for s in samples:
-        s.split = "test" if s.group in test_groups else ("validation" if s.group in val_groups else "train")
+        warnings.append("fewer than three documents: add samples from at least three independent documents via the Lab; no safe test split")
+    for sample in samples:
+        sample.split = assignment.get(sample.group, "train")
     return warnings
 
 
@@ -237,7 +249,7 @@ def build(
     validation_share: float = 0.15,
     test_share: float = 0.15,
     seed: int = 20260714,
-    respect_manifest_split: bool = True,
+    respect_manifest_split: bool = False,
 ) -> Dataset:
     kept, rejected, duplicates = validate(samples)
     if target is not None:
@@ -247,13 +259,19 @@ def build(
             rejected.append(Rejected(s.id, f"belongs to the {s.target} model"))
     warnings: list[str] = []
 
+    if not respect_manifest_split and _splits_leak(kept):
+        warnings.append("manifest split leaked across documents: recomputed by document")
     have_splits = respect_manifest_split and all(s.split in ("train", "validation", "test") for s in kept) and kept
     if have_splits:
         leaking = _splits_leak(kept)
+        incomplete = {s.split for s in kept} != {"train", "validation", "test"}
         if leaking:
             warnings.append(
                 "manifest split leaked across documents (%d): recomputed by document" % len(leaking)
             )
+        if incomplete:
+            warnings.append("manifest has an empty split: recomputed by document")
+        if leaking or incomplete:
             warnings += assign_splits(kept, validation_share, test_share, seed)
     else:
         warnings += assign_splits(kept, validation_share, test_share, seed)
@@ -268,6 +286,24 @@ def build(
     )
     assert not _splits_leak(ds.all_rows()), "document leaked across splits"
     return ds
+
+
+def training_problems(ds: Dataset) -> list[str]:
+    """Fail preflight, never repair a small dataset by leaking a document."""
+    problems = []
+    if len(ds.all_rows()) < 20:
+        problems.append("dataset too small for a test split - please add more samples via the Lab "
+                        "(need at least 20 usable, unique samples for this target)")
+    if ds.counts()["groups"] < 3:
+        problems.append("need at least three independent documents for Train / Val / Test - "
+                        "please collect more documents via the Lab")
+    if not ds.train or not ds.validation or not ds.test:
+        problems.append("Train / Val / Test must all be non-empty; add more independent documents via the Lab")
+    return problems
+
+
+def split_counts(ds: Dataset) -> str:
+    return f"Train: {len(ds.train)}, Val: {len(ds.validation)}, Test: {len(ds.test)}"
 
 
 def summary(ds: Dataset) -> str:
@@ -292,6 +328,10 @@ def main(argv: list[str] | None = None) -> int:
     ds = build(samples, target=args.target)
     print("dataset:", args.dataset)
     print("rows read:", len(samples), "|", summary(ds))
+    print(split_counts(ds))
+    problems = training_problems(ds)
+    for problem in problems:
+        print(("::error::" if os.environ.get("GITHUB_ACTIONS") else "REFUSED: ") + problem)
     if manifest:
         print("manifest target:", manifest.get("target"), "app:", manifest.get("app_version"))
     for w in ds.warnings:
@@ -301,11 +341,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
             json.dump(
-                {"counts": ds.counts(), "warnings": ds.warnings,
+                {"counts": ds.counts(), "warnings": ds.warnings, "problems": problems,
                  "rejected": [{"id": r.id, "reason": r.reason} for r in ds.rejected]},
                 f, ensure_ascii=False, indent=2,
             )
-    return 0 if ds.train else 1
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":
