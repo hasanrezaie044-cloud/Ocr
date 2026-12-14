@@ -32,7 +32,7 @@ class CsvColumnAlignmentTest {
         }
         val out = ByteArrayOutputStream()
         Exporter.writeCsv(Record(capturedAt = 0, rowCount = 40), cells, out)
-        val lines = out.toString("UTF-8").removePrefix("\uFEFF").split("\r\n").filter { it.isNotBlank() }
+        val lines = out.toString("UTF-8").removePrefix("\uFEFF").substringBefore("\r\n\r\n").split("\r\n")
         assertEquals(41, lines.size)
         assertEquals((1..40).map { it.toString() }, lines.drop(1).map { it.substringBefore(',') })
     }
