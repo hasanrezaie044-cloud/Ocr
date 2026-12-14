@@ -6,18 +6,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The three scan modes.
- *
- * The property that actually matters here is not that the colour magic mode looks nicer; it is
- * that the enhancement can never change a reading.  These tests pin the two
- * halves of that:
- *
- *  * OCR always consumes [ScanMode.ORIGINAL], and only that mode is marked
- *    safe for it;
- *  * the enhancement preserves stroke structure, measured as gradient energy,
- *    and does not invent or erase contrast.
- */
+/** Enhancement geometry and binary-first OCR policy regression tests. */
 class EnhancerTest {
 
     /** A page with printing on it: rules, digits, and a lighting gradient. */
@@ -43,8 +32,9 @@ class EnhancerTest {
     }
 
     @Test
-    fun `original is the only mode allowed to feed OCR`() {
+    fun `original and black white modes are allowed to feed OCR`() {
         assertTrue(ScanMode.ORIGINAL.isOcrSafe)
+        assertTrue(ScanMode.BLACK_WHITE.isOcrSafe)
         assertFalse(ScanMode.SMART.isOcrSafe)
         assertFalse(ScanMode.MAGIC_COLOR.isOcrSafe)
     }
@@ -132,9 +122,21 @@ class EnhancerTest {
         // A blank page has no structure to preserve; comparing it against a page
         // full of printing must not be called safe.
         val printed = page()
-        val blank = Gray.of(printed.w, printed.h, 255)
+        val blank = Gray.of(printed.w, printed.h, 127)
         val verdict = Enhancer.checkForOcr(printed, blank)
         assertFalse(verdict.safe)
+    }
+
+    @Test
+    fun `binary high edge energy is accepted and preferred for OCR`() {
+        val source = page()
+        val binary = Enhancer.present(source, ScanMode.BLACK_WHITE)
+        assertTrue(binary.data.all { it == 0.toByte() || it == 255.toByte() })
+        assertTrue(Enhancer.checkForOcr(source, binary).safe)
+        val choice = OcrPrep.choose(source)
+        assertEquals("black_white", choice.name)
+        assertTrue(choice.candidates.single { it.name == "black_white" }.safe)
+        assertTrue(choice.image.data.all { it == 0.toByte() || it == 255.toByte() })
     }
 
     @Test

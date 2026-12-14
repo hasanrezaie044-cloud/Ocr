@@ -1003,6 +1003,9 @@ object ImageOps {
      * a global threshold so a shadow across the row does not erase a word.
      */
     fun binariseCell(src: Gray): Gray {
+        // Preserve the mandatory page-level Gaussian threshold, especially
+        // solid ink interiors that a second local threshold could erase.
+        if (GaussianAdaptiveThreshold.isBinary(src)) return src
         val bg = CellPreparer.boxBlur(src, max(4, src.w / 8))
         val out = Gray.of(src.w, src.h)
         for (i in src.data.indices) {

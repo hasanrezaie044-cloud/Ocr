@@ -590,8 +590,12 @@ class OcrEngine(context: Context) {
         if (headerRows > 0) {
             AppLog.add("سرردیف: $headerRows باند بالای جدول سرستون است و ردیف داده شمرده نمی‌شود")
         }
+        // Geometry and the saved evidence stay on the original. Recognizers
+        // receive the separate OpenCV Gaussian adaptive-threshold version.
+        val ocrChoice = OcrPrep.choose(deskewed, OpenCvMagicColor::apply)
+        AppLog.add(ocrChoice.describe())
         val cells = CellExtractor.extract(
-            grid, deskewed, structure,
+            grid, ocrChoice.image, structure,
             headerRows = headerRows,
             dropEmptyBands = true
         )

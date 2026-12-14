@@ -5,30 +5,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
-/**
- * The processing modes a scanned page can be shown and stored in.
- *
- * These are *presentation* modes.  None of them is ever handed to the grid
- * detector or the recognisers: the OCR stage always reads a page that was only
- * perspective-corrected and otherwise left alone, because the digit network was
- * trained on plain greyscale crops with soft lighting and every accuracy figure
- * in this project was measured on crops like that.  Making the document look
- * better in the preview and then reading the *prettified* version is how a nice
- * screenshot turns into worse numbers.
- *
- * The two outputs are:
- *
- *  * the **presentation image** — whichever enhancement the user picked, shown
- *    on screen and written into the exported file;
- *  * the **OCR image** — always [ORIGINAL], handed to the pipeline.
- *
- * [ORIGINAL] exists so the user can always see, and keep, exactly what the
- * camera saw.  That is the difference between "the app cleaned up my form" and
- * "the app threw away the evidence".  [AUTO] lets the app choose a sane mode
- * based on focus and lighting.
- */
+/** Display/export modes; OCR independently prefers an adaptive binary copy. */
 enum class ScanMode(val labelFa: String) {
-    /** Untouched perspective-corrected capture.  Always the OCR input. */
+    /** Untouched perspective-corrected capture, retained as evidence. */
     ORIGINAL("اصلی"),
 
     /**
@@ -43,7 +22,7 @@ enum class ScanMode(val labelFa: String) {
      */
     SMART("اسکن هوشمند"),
 
-    /** Hard black & white (adaptive).  Crisp for print; never an OCR input. */
+    /** Hard black & white (Gaussian adaptive). Preferred for OCR. */
     BLACK_WHITE("سیاه و سفید"),
 
     /** Greyscale, no further processing. */
@@ -61,8 +40,8 @@ enum class ScanMode(val labelFa: String) {
     /** Let the app pick, from focus/lighting measurements. */
     AUTO("خودکار");
 
-    /** Is this mode allowed to be the OCR input?  Only ORIGINAL is. */
-    val isOcrSafe: Boolean get() = this == ORIGINAL
+    /** Binary ink is an allowed OCR input, regardless of increased edge energy. */
+    val isOcrSafe: Boolean get() = this == ORIGINAL || this == BLACK_WHITE
 }
 
 /** User-tweakable knobs for [ScanMode.CUSTOM]. */
@@ -84,16 +63,7 @@ data class CustomParams(
 /** Focus verdict for [Enhancer.detectBlur]. */
 data class BlurVerdict(val variance: Double, val isBlurry: Boolean)
 
-/**
- * Produces the presentation image for a rectified page.
- *
- * A note on what is deliberately absent from the OCR path: no binarisation, no
- * adaptive threshold, no denoise, no deskew, no sharpening strong enough to
- * change stroke width.  Each of those improves how a scan looks and degrades
- * what the recognisers read — a hard threshold in particular destroys the
- * Persian dots that the date reader depends on.  The only reason the sharpening
- * exists at all is that the *screen* needs it; the pipeline never sees it.
- */
+/** Display enhancements. OCR uses its own Gaussian adaptive-threshold copy. */
 object Enhancer {
 
     /**
@@ -240,14 +210,7 @@ object Enhancer {
         return unsharp(out, 0.75)
     }
 
-    private fun blackAndWhite(page: Gray): Gray {
-        val ink = ImageOps.adaptiveInk(page, window = 41, k = 0.55)
-        val out = Gray.of(page.w, page.h, 255)
-        for (i in 0 until out.w * out.h) {
-            if (ink.data[i].toInt() != 0) out.data[i] = 0
-        }
-        return out
-    }
+    private fun blackAndWhite(page: Gray): Gray = GaussianAdaptiveThreshold.apply(page)
 
     private fun custom(page: Gray, p: CustomParams): Gray {
         var base = page
@@ -565,14 +528,8 @@ object Enhancer {
     }
 
     /**
-     * Is the enhancement actually better for reading, or only for looking at?
-     *
-     * Measured on the rectified page itself, without running OCR: mean absolute
-     * gradient along the horizontal rules and the number of pixels in the ink
-     * band.  Both go *down* when an enhancement blurs or clips strokes, which is
-     * the failure mode the specification warns about.  If this reports unsafe,
-     * the caller keeps [ScanMode.ORIGINAL] as the OCR source regardless of what
-     * the user picked for display.
+     * Display diagnostic only. Binary images of matching dimensions are accepted
+     * without edge-energy/clipping vetoes. This does not prove recognition quality.
      */
     data class Verdict(val safe: Boolean, val reason: String)
 
@@ -580,14 +537,16 @@ object Enhancer {
         if (original.w != enhanced.w || original.h != enhanced.h) {
             return Verdict(false, "ابعاد تغییر کرده")
         }
+        // A binary image's increased edge energy/clipping is expected, not a veto.
+        if (GaussianAdaptiveThreshold.isBinary(enhanced)) {
+            return Verdict(true, "تصویر سیاه و سفید برای OCR ترجیح داده می‌شود")
+        }
         val o = strokeEnergy(original)
         val e = strokeEnergy(enhanced)
-        // Losing more than a fifth of the edge energy means the enhancement ate
-        // structure.  Gaining a lot means it invented contrast, which is just as
-        // bad: the recogniser sees strokes that were not written.
+        // Keep the lost-structure diagnostic for non-binary enhancements only.
+        // Increased contrast or edge energy is never an OCR rejection criterion.
         return when {
             e < 0.80 * o -> Verdict(false, "انرژی لبه ${"%.0f".format(100 * e / o)}٪ شد")
-            e > 1.60 * o -> Verdict(false, "انرژی لبه ${"%.0f".format(100 * e / o)}٪ شد")
             else -> Verdict(true, "انرژی لبه ${"%.0f".format(100 * e / o)}٪")
         }
     }

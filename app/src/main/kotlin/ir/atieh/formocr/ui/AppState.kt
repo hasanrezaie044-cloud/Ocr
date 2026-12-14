@@ -337,8 +337,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val corrected = _pendingDisplay.value ?: scan.corrected
         viewModelScope.launch {
             _progress.value = Progress(stage = "آماده‌سازی صفحه")
+            // Keep original evidence for storage; OcrEngine builds a separate
+            // native adaptive-threshold copy immediately before cell extraction.
             val ocrPage = withContext(Dispatchers.Default) {
-                if (rotation == 0) scan.ocr else ImageOps.rotateRightAngle(scan.ocr, rotation)
+                if (rotation == 0) scan.rectified else ImageOps.rotateRightAngle(scan.rectified, rotation)
             }
             // The page image kept for the session PDF: the corrected version,
             // which is what the user approved on screen.
@@ -731,7 +733,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                 }
-                val gray = loaded.getOrNull()?.ocr
+                val gray = loaded.getOrNull()?.rectified
                 if (gray == null) {
                     failures += 1
                     loaded.onFailure { t ->

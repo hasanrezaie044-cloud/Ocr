@@ -1,43 +1,11 @@
 package ir.atieh.formocr.pipeline
 
 import kotlin.math.abs
-import kotlin.math.max
 
 /**
- * Chooses which version of a *corrected* page the recognisers should read.
- *
- * The rule this replaces was absolute: OCR always read the untouched
- * perspective-corrected page, and every enhancement was presentation-only.
- * That rule was right about the danger — [Enhancer] can whiten a page until
- * thin strokes and Persian dots are gone, and the digit network was trained on
- * plain greyscale crops — but it is wrong about the cure.  A capture taken in
- * dim light with a lamp on one side is *harder* for the network than the same
- * page after illumination flattening, and the old rule gave it no way to say
- * so.  The device report is the evidence: the same form reads 29/38 dates as a
- * CamScanner scan and 0/38 as a hand-held capture.
- *
- * So the decision is made per page, from measurements, not per policy:
- *
- *  * **stroke energy** — the Laplacian energy of the candidate relative to the
- *    rectified original.  Below 0.80 the candidate ate structure; above 1.60 it
- *    invented some.  This is [Enhancer.checkForOcr]'s band, reused rather than
- *    re-invented.
- *  * **ink mass** — how much local-darkness the candidate still contains,
- *    relative to the original.  This catches the failure stroke energy cannot:
- *    an aggressive whitening leaves the *rules* (long, high-contrast) intact
- *    while erasing dots and thin handwriting, so the edge energy can look fine
- *    on a page whose ink is half gone.
- *  * **clipping** — the share of pixels pinned to 0 or 255.  A candidate that
- *    clips twice as much as the original has thrown away grey levels the
- *    recogniser uses to tell «۱» from «۷».
- *  * **contrast** — 10th-to-90th percentile spread.  Only used to break ties
- *    between candidates that are all safe; a wider spread at the same ink mass
- *    is a better image for the network.
- *
- * Only a candidate that passes all three safety checks can be chosen, and the
- * original is always one of the candidates, so the worst case is the old
- * behaviour.  The full table is written to the event log: if a scan reads badly
- * on a device, the log says which image the engine was given and why.
+ * Binary-first OCR policy. Preserve the rectified original as evidence and
+ * prefer a separate adaptive-threshold copy for recognition. Edge energy and
+ * clipping are diagnostic measurements, not reasons to reject binary ink.
  */
 object OcrPrep {
 
@@ -77,106 +45,32 @@ object OcrPrep {
         }
     }
 
-    private const val STROKE_LO = 0.80
-    private const val STROKE_HI = 1.60
-    private const val INK_LO = 0.80
-    private const val INK_HI = 1.25
-
     /**
-     * Build the candidates for [page] and pick one.
-     *
-     * @param page the perspective-corrected page, untouched (the evidence)
+     * [binarize] is injected so JVM tests stay native-free. The Android OCR
+     * engine supplies OpenCvMagicColor.apply (Gaussian-C, block 15, C=10).
      */
-    fun choose(page: Gray): Choice {
-        val original = measured("original", "اصلی (بدون بهبود)", page, page, safe = true, note = "")
-        val list = ArrayList<Candidate>(4)
-        list.add(original)
-
-        // 1. Illumination flattening: divide by a large-radius blur.  Capped at
-        //    1.4x, so it cannot amplify sensor noise into fake ink.
-        val lit = runCatching { Perspective.flattenLighting(page) }.getOrNull()
-        if (lit != null) list.add(measured("lighting", "هموارسازی نور", lit, page, safe = false, note = ""))
-
-        // 2. The display-grade smart enhancement: flatten + paper stretch +
-        //    soft unsharp.  Deliberately in the candidate list: it is what makes
-        //    a dim capture look like a scan, and the measurements decide whether
-        //    it may be read.
-        val smart = runCatching { Enhancer.present(page, ScanMode.SMART) }.getOrNull()
-        if (smart != null && smart.w == page.w && smart.h == page.h) {
-            list.add(measured("smart", "اسکن هوشمند", smart, page, safe = false, note = ""))
+    fun choose(
+        page: Gray,
+        binarize: (Gray) -> Gray = GaussianAdaptiveThreshold::apply
+    ): Choice {
+        val binary = binarize(page)
+        require(binary.w == page.w && binary.h == page.h) { "OCR threshold changed page dimensions" }
+        require(GaussianAdaptiveThreshold.isBinary(binary)) { "OCR threshold did not return a binary image" }
+        fun measured(name: String, label: String, image: Gray, score: Double): Candidate {
+            val source = ImageOps.downscale(page, 1400)
+            val candidate = ImageOps.downscale(image, 1400)
+            val originalEnergy = strokeEnergy(source)
+            val originalInk = inkMass(source)
+            return Candidate(
+                name, label, image,
+                if (originalEnergy < 1e-6) 1.0 else strokeEnergy(candidate) / originalEnergy,
+                if (originalInk < 1e-9) 1.0 else inkMass(candidate) / originalInk,
+                clipShare(candidate), spread(candidate), true, score, ""
+            )
         }
-
-        // 3. Denoise: 3x3 median over the lighting-flattened image.  Only worth
-        //    having on a noisy capture (high ISO in dim light), where JPEG noise
-        //    in the paper turns into speckle the adaptive threshold calls ink.
-        //    The selector rejects it when it costs stroke energy, which is
-        //    exactly the risk (a 1 px Persian dot or a thin digit stem).
-        if (lit != null) {
-            val den = runCatching { ImageOps.median3(lit) }.getOrNull()
-            if (den != null) list.add(measured("denoise", "نویزگیری", den, page, safe = false, note = ""))
-        }
-
-        // Pick: the highest score among the safe candidates.  `maxByOrNull`
-        // returns the first of equal scores, and the original is first, so a tie
-        // never costs the evidence.
-        val best = list.filter { it.safe }.maxByOrNull { it.score } ?: original
-        return Choice(best.image, best.name, best.labelFa, list)
-    }
-
-    /**
-     * Measurement scale.  1400, not 700: at 700 px a page of this form has
-     * ~5 px glyphs, and the Persian dots and 1-2 px handwriting this guard
-     * exists to protect are gone from the measurement before it starts.  The
-     * guard has to see the structure it is guarding.
-     */
-    private const val MEASURE_LONG_EDGE = 1400
-
-    private fun measured(
-        name: String,
-        labelFa: String,
-        candidate: Gray,
-        original: Gray,
-        safe: Boolean,
-        note: String
-    ): Candidate {
-        val sameShape = candidate.w == original.w && candidate.h == original.h
-        val originalSmall = ImageOps.downscale(original, MEASURE_LONG_EDGE)
-        val candidateSmall = if (sameShape) ImageOps.downscale(candidate, MEASURE_LONG_EDGE) else originalSmall
-        val strokeOriginal = strokeEnergy(originalSmall)
-        val strokeCandidate = strokeEnergy(candidateSmall)
-        val strokeRatio = if (strokeOriginal < 1e-6) 1.0 else strokeCandidate / strokeOriginal
-        val inkOriginal = inkMass(originalSmall)
-        val inkCandidate = inkMass(candidateSmall)
-        val inkRatio = if (inkOriginal < 1e-9) 1.0 else inkCandidate / inkOriginal
-        val clipRatio = clipShare(candidateSmall)
-        val clipOriginal = clipShare(originalSmall)
-        val contrast = spread(candidateSmall)
-
-        var why = note
-        var allowed = safe
-        if (name != "original") {
-            val strokeOk = strokeRatio in STROKE_LO..STROKE_HI
-            val inkOk = inkRatio >= INK_LO && inkRatio <= INK_HI
-            val clipOk = clipRatio <= max(0.05, clipOriginal * 1.8 + 0.02)
-            allowed = sameShape && strokeOk && inkOk && clipOk
-            if (!allowed) {
-                why = when {
-                    !sameShape -> "ابعاد متفاوت"
-                    !strokeOk -> "انرژی لبه ${"%.0f".format(100 * strokeRatio)}٪"
-                    !inkOk -> "جوهر ${"%.0f".format(100 * inkRatio)}٪"
-                    else -> "کلیپ ${"%.1f".format(100 * clipRatio)}٪"
-                }
-            }
-        }
-        // Score: closeness of stroke energy to 1.05 (a hair of sharpening is
-        // good), wider contrast, no extra clipping.  Bounded 0..1 each.
-        val strokeScore = (1.0 - abs(strokeRatio - 1.05) / 0.55).coerceIn(0.0, 1.0)
-        val contrastScore = (contrast / 190.0).coerceIn(0.0, 1.0)
-        val clipScore = (1.0 - clipRatio / 0.05).coerceIn(0.0, 1.0)
-        val score = if (!allowed) 0.0 else 0.45 * strokeScore + 0.40 * contrastScore + 0.15 * clipScore
-        return Candidate(
-            name, labelFa, candidate, strokeRatio, inkRatio, clipRatio, contrast, allowed, score, why
-        )
+        val original = measured("original", "اصلی (بدون بهبود)", page, 0.0)
+        val chosen = measured("black_white", "سیاه و سفید (گوسی ۱۵، C=۱۰)", binary, 1.0)
+        return Choice(binary, chosen.name, chosen.labelFa, listOf(original, chosen))
     }
 
     /** Mean |Laplacian| over the ink-bearing part of the page. */

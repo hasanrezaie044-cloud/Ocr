@@ -13,8 +13,8 @@ android {
         applicationId = "ir.atieh.formocr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 47
-        versionName = "1.17.8"
+        versionCode = 48
+        versionName = "1.17.9"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -192,6 +192,8 @@ dependencies {
 
     // Offline scanner UI, capture and correction are owned by the SDK.
     implementation(project(":DocumentScanner"))
+    // OCR preprocessing directly uses the same official OpenCV runtime as the SDK.
+    implementation("org.opencv:opencv:4.10.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
 
     // Document file access + export
