@@ -22,10 +22,10 @@ class StrictFormRegressionTest {
             val own = cells.filter { it.row == row }
             assertEquals(11, own.size)
             for (cell in own) {
-                assertEquals((row * 20).toFloat(), cell.rect.top)
-                assertEquals((row * 20 + 20).toFloat(), cell.rect.bottom)
-                assertEquals(20, cell.image.h)
-                assertTrue(cell.image.data.all { (it.toInt() and 255) in row * 20 until row * 20 + 20 })
+                assertEquals((row * 20 + 2).toFloat(), cell.rect.top)
+                assertEquals((row * 20 + 18).toFloat(), cell.rect.bottom)
+                assertEquals(16, cell.image.h)
+                assertTrue(cell.image.data.all { (it.toInt() and 255) in row * 20 + 2 until row * 20 + 18 })
             }
         }
     }
@@ -41,10 +41,10 @@ class StrictFormRegressionTest {
             dropEmptyBands = false, strictCells = true)
         assertEquals((1..40).toList(), cells.map { it.row }.distinct())
         val firstDate = cells.first { it.row == 1 && it.column.key == "date" }
-        assertEquals(40f, firstDate.rect.top)
-        assertEquals(60f, firstDate.rect.bottom)
+        assertEquals(42f, firstDate.rect.top)
+        assertEquals(58f, firstDate.rect.bottom)
         assertTrue(firstDate.image.data.all { (it.toInt() and 255) == 100 })
-        assertEquals(820f, cells.first { it.row == 40 }.rect.top)
+        assertEquals(822f, cells.first { it.row == 40 }.rect.top)
     }
 
     @Test fun missingColumnsAreInterpolatedInTemplateOrder() {
@@ -57,6 +57,7 @@ class StrictFormRegressionTest {
         assertNull(FormGridDetector.strictColumns(partial, 1000))
     }
     @Test fun lexiconUsesSimilarityAbovePoint75AndKeepsUnrelatedText() {
+        assertEquals("فولاد و بالعکس", PersianLexicon.correct("فولاد بالکی"))
         assertEquals("فولاد", PersianLexicon.correct("قولاد"))
         assertEquals("فولاد و بالعکس", PersianLexicon.correct("فولاد و بالکس"))
         assertEquals("ذوب آهن", PersianLexicon.correct("ذوب آهن"))

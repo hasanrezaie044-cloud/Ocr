@@ -353,7 +353,7 @@ class OcrEngine(context: Context) {
          */
         val layout = runCatching { LayoutScorer.open(appContext) }.getOrElse { null }
         fun attempt(rotated: Gray): Attempt {
-            val des = Deskew.autoRotate(rotated)
+            val des = OpenCvDeskew.apply(rotated)
             val proposal = layout?.let { scorer ->
                 runCatching { scorer.propose(des) }
                     .onFailure { AppLog.add("پیشنهاد ساختار جدول ناموفق", it) }
@@ -649,7 +649,8 @@ class OcrEngine(context: Context) {
             val bottom = grid.rowTops[ri + 1].toFloat()
             val left = grid.columnBounds.first().toFloat()
             val right = grid.columnBounds.last().toFloat()
-            rowBands[rowIndex] = CellRect(left, top, right, bottom)
+            rowBands[rowIndex] = CellRect(left, top + minOf(2f, (bottom - top - 1f) / 2f),
+                right, bottom - minOf(2f, (bottom - top - 1f) / 2f))
             val rowCells = byRow[rowIndex].orEmpty()
             val values = LinkedHashMap<TableColumn, FieldValue>()
             for (cell in rowCells) {

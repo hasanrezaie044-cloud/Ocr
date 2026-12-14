@@ -66,5 +66,5 @@ fun ScanPipeline.run(bitmap: Bitmap): ScanPipeline.Result {
                 (pixel shr 8 and 255) * 587 + (pixel and 255) * 114) / 1000).toByte()
         }
     }
-    return run(gray)
+    return run(gray, deskew = OpenCvDeskew::apply)
 }

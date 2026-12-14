@@ -85,9 +85,10 @@ object CellExtractor {
             // rowTops/rowSlopes are integers on the grid but every geometric
             // use below is sub-pixel, so convert once at the top rather than
             // letting Int and Double leak into Float-only helpers.
-            val top = grid.rowTops[ri].toFloat()
+            val safetyInset = if (strictCells) minOf(2f, (grid.rowTops[ri + 1] - grid.rowTops[ri] - 1f) / 2f) else 0f
+            val top = grid.rowTops[ri].toFloat() + safetyInset
             val sTop = if (strictCells) 0f else grid.rowSlopes.getOrElse(ri) { 0f }
-            var bot = grid.rowTops[ri + 1].toFloat()
+            var bot = grid.rowTops[ri + 1].toFloat() - safetyInset
             var sBot = if (strictCells) 0f else grid.rowSlopes.getOrElse(ri + 1) { 0f }
             if (bot - top < 6f) continue
             // A trailing band with no ink at all is not a data row; forms often
@@ -110,7 +111,7 @@ object CellExtractor {
                     bot = grid.rowTops[rowEnd].toFloat()
                     sBot = grid.rowSlopes.getOrElse(rowEnd) { 0f }
                 } else {
-                    bot = grid.rowTops[ri + 1].toFloat()
+                    bot = grid.rowTops[ri + 1].toFloat() - safetyInset
                     sBot = if (strictCells) 0f else grid.rowSlopes.getOrElse(ri + 1) { 0f }
                 }
                 val colEnd = minOf(ci + (cell?.colSpan ?: 1), grid.columns.size)

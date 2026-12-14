@@ -172,7 +172,7 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
             // the raw photo while OCR worked on a rectified page, so every line
             // the user moved was measured in a different frame -- the reported
             // 40x13 preview against a 38x11 OCR run.
-            val page = runCatching { ScanPipeline.run(upright, allowExtent = true) }.getOrNull()?.rectified
+            val page = runCatching { ScanPipeline.run(upright, allowExtent = true, deskew = ir.atieh.formocr.pipeline.OpenCvDeskew::apply) }.getOrNull()?.rectified
                 ?: upright
             AppLog.add("آزمایشگاه: برگهٔ ویرایش ${page.w}x${page.h} (همان فریم OCR)")
             LayoutPage(page, page.previewBitmap(1600).asAndroidBitmap())

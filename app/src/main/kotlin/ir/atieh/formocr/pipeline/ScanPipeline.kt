@@ -111,7 +111,7 @@ object ScanPipeline {
         /** True when the sheet runs off the frame edge. */
         val clipped: Boolean,
         /** Perspective-corrected, otherwise untouched.  The evidence. */
-        val rectified: Gray,
+        var rectified: Gray,
         /** Illumination-corrected display/PDF version. */
         val corrected: Gray,
         /** The image the recognisers are given. */
@@ -156,7 +156,9 @@ object ScanPipeline {
          * still applying SMART.  The OCR input is [Result.ocr] and is not
          * affected by this — reading accuracy does not depend on the look.
          */
-        presentMode: ScanMode = ScanMode.SMART
+        presentMode: ScanMode = ScanMode.SMART,
+        /** Android callers inject native Hough/warpAffine; JVM fixtures remain native-free. */
+        deskew: (Gray) -> Gray = Deskew::autoRotate
     ): Result {
         val t0 = System.currentTimeMillis()
         val notes = ArrayList<String>(6)
@@ -174,7 +176,7 @@ object ScanPipeline {
         }
 
         // ---- 3+4. rectify at captured resolution, then downscale --------
-        val rectified: Gray
+        var rectified: Gray
         val quad = page.quad
         if (quad != null) {
             val aspect = Perspective.measureAspect(quad, source.w, source.h)
@@ -280,20 +282,6 @@ object ScanPipeline {
                     downscaleTo(source, requestedLongEdge)
                 }
                 else -> warped
-            }.let { page ->
-                // Straighten the page, not just for the grid.  The corners the
-                // locator finds follow the *paper*, so a hand-held sheet lands
-                // a degree or two off even after the warp, and the row ladder
-                // collapses long before the eye notices: measured on this
-                // project's reference page, 1.0 deg of tilt takes 43 rules to 0
-                // (see [Deskew]).  `OcrEngine` has always straightened its own
-                // copy; doing it here means the page the reviewer sees and the
-                // PDF carries is straight too -- which is what a scan is
-                // expected to look like -- and the grid the benchmark measures
-                // sees the same pixels the engine will.
-                val straightened = runCatching { Deskew.autoRotate(page) }.getOrElse { page }
-                if (straightened !== page) notes.add("صفحه صاف شد")
-                straightened
             }
             AppLog.add(
                 "اسکن: برگه ${source.w}x${source.h} -> تلنگر ${warpTarget}px" +
@@ -326,6 +314,12 @@ object ScanPipeline {
             }
             notes.add("کادر برگه پیدا نشد؛ تمام تصویر پردازش شد")
         }
+        // Perspective follows the paper; this residual pass follows the printed table.
+        // Native implementation thresholds first, estimates horizontal Hough lines,
+        // then rotates the evidence. All later images and geometry share this frame.
+        val straightened = deskew(rectified)
+        if (straightened !== rectified) notes.add("چرخش خطوط جدول اصلاح شد")
+        rectified = straightened
         if (rectified.w < 300 || rectified.h < 300) {
             notes.add("صفحهٔ حاصل بسیار کوچک است (${rectified.w}x${rectified.h})")
         }

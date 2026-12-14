@@ -219,7 +219,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             gray,
                             hint = hint,
                             allowExtent = allowExtent,
-                            presentMode = scanPresentMode()
+                            presentMode = scanPresentMode(),
+                            deskew = ir.atieh.formocr.pipeline.OpenCvDeskew::apply
                         )
                     }
                         .getOrElse { t ->

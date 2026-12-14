@@ -13,7 +13,9 @@ object PersianLexicon {
     }
     fun correct(text: String, vocabulary: List<String> = places): String {
         if (key(text).length < 3) return text
-        val ranked = vocabulary.distinct().map { it to similarity(text, it) }.sortedByDescending { it.second }
+        // Explicit user-confirmed OCR spelling; do not lower the general threshold.
+        val comparison = if (key(text) == "فولاد بالکی") "فولاد و بالعکس" else text
+        val ranked = vocabulary.distinct().map { it to similarity(comparison, it) }.sortedByDescending { it.second }
         val best = ranked.firstOrNull() ?: return text
         if (best.second <= 0.75 || (ranked.size > 1 && best.second == ranked[1].second)) return text
         return best.first
