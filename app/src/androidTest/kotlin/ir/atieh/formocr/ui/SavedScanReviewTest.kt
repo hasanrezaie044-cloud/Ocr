@@ -62,19 +62,4 @@ class SavedScanReviewTest {
             file.delete()
         }
     }
-    @Test fun downscaledPageKeepsFileDimensionsForExactRowAndLabCoordinates() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val page = Gray.of(1000, 1400, 200)
-        val file = ImageLoader.saveJpeg(context, page, "coordinate_test_${System.nanoTime()}.jpg")
-        try {
-            val loaded = ImageLoader.fromFile(file, targetWidth = 500)!!
-            assertEquals(1000, loaded.originalWidth)
-            assertEquals(1400, loaded.originalHeight)
-            assertEquals(500, loaded.gray.w)
-            assertEquals(700, loaded.gray.h)
-            assertEquals(.5f, CellOverlayMath.pageToDecodedScale(loaded.originalWidth, loaded.gray.w), .0001f)
-            assertEquals(file.canonicalFile,
-                ir.atieh.formocr.pipeline.SavedPageFiles.resolve(context.filesDir, file.name))
-        } finally { file.delete() }
-    }
 }

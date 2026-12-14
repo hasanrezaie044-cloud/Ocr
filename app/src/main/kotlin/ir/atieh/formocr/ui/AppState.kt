@@ -811,8 +811,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (path == null) null
                     else runCatching {
                         ImageLoader.fromFile(
-                            ir.atieh.formocr.pipeline.SavedPageFiles.resolve(appCtx.filesDir, path)
-                                ?: throw java.io.FileNotFoundException("Saved page not found: $path")
+                            java.io.File(java.io.File(appCtx.filesDir, "pages"), path)
                         )
                     }.getOrElse { t ->
                         ir.atieh.formocr.pipeline.CrashLog.record("خواندن تصویر رکورد ناموفق", t)

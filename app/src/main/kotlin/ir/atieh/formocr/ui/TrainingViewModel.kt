@@ -558,19 +558,16 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             val id = withContext(Dispatchers.IO) {
-                val loaded = runCatching {
-                    ir.atieh.formocr.pipeline.SavedPageFiles.resolve(root, imagePath)?.let { ImageLoader.fromFile(it) }
-                }.getOrNull()
-                if (loaded == null) {
+                val page = runCatching { File(root, imagePath).let { f -> ImageLoader.fromFile(f)?.gray } }
+                    .getOrNull()
+                if (page == null) {
                     AppLog.add("آزمایشگاه: خواندن تصویر صفحه برای نمونه ناموفق بود ($imagePath)")
                     return@withContext null
                 }
-                val page = loaded.gray
-                val fx = page.w.toDouble() / loaded.originalWidth
-                val fy = page.h.toDouble() / loaded.originalHeight
-                val crop = ImageOps.crop(page,
-                    (cell.cellLeft!! * fx).toInt(), (cell.cellTop!! * fy).toInt(),
-                    kotlin.math.ceil(cell.cellRight!! * fx).toInt(), kotlin.math.ceil(cell.cellBottom!! * fy).toInt())
+                val crop = ImageOps.crop(
+                    page,
+                    cell.cellLeft!!, cell.cellTop!!, cell.cellRight!!, cell.cellBottom!!
+                )
                 val stored = runCatching {
                     SampleStorage.savePng(root, crop, "cell-${recordId}-${cell.rowIndex}-${cell.columnKey}")
                 }.getOrNull()

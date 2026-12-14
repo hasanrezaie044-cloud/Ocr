@@ -280,11 +280,7 @@ object ImageLoader {
         )
         val bmp = decodeToWidth(file, width, opts.outWidth, opts.outHeight) ?: return null
         val rotation = readExifRotationFile(file)
-        val loaded = finish(bmp, rotation, width)
-        // Geometry is in the stored file's pixels, not the decoder's target size.
-        val swapped = rotation % 180 != 0
-        return loaded.copy(originalWidth = if (swapped) opts.outHeight else opts.outWidth,
-            originalHeight = if (swapped) opts.outWidth else opts.outHeight)
+        return finish(bmp, rotation, width)
     }
 
     /**
