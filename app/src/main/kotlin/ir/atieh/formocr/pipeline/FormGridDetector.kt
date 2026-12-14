@@ -483,14 +483,14 @@ class FormGridDetector(
             // below the last rule is not a clipped border but a page edge or a
             // text column mistaken for a rule, and adding a boundary there
             // would invent rows -- the opposite of the bug being fixed.
-            if (bottom > yBottom + 0.5 * pitch && bottom <= yBottom + 1.6 * pitch &&
+            if ((!robust || rows < 40) && bottom > yBottom + 0.5 * pitch && bottom <= yBottom + 1.6 * pitch &&
                 bottom <= gray.h - 2 && RowRecovery.hasCellContent(ink, vRules, yBottom, bottom)
             ) {
                 mergedTops = mergedTops + bottom
                 recoveredBottom = true
             }
             val top = extent[0]
-            if (top < yTop - 0.5 * pitch && top >= yTop - 1.6 * pitch && top >= 1) {
+            if ((!robust || mergedTops.size - 1 < 40) && top < yTop - 0.5 * pitch && top >= yTop - 1.6 * pitch && top >= 1) {
                 mergedTops = listOf(top) + mergedTops
                 recoveredTop = true
             }
