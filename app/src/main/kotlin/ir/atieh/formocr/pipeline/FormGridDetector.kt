@@ -273,7 +273,8 @@ class FormGridDetector(
     }
 
     private fun detectMask(gray: Gray, assist: LayoutProposal? = null, suppliedInk: Gray? = null): Grid? {
-        val flat = if(suppliedInk != null) gray else ImageOps.flattenBackground(gray, radius = max(8, min(gray.w, gray.h) / 60))
+        val robust = suppliedInk != null
+        val flat = ImageOps.flattenBackground(gray, radius = max(8, min(gray.w, gray.h) / 60))
         // window 41 / k 0.5 measured on the reference scans: this is the point
         // where the printed rules separate from the paper without the mask
         // filling in.  Both numbers are consequences of the corrected local
@@ -303,7 +304,7 @@ class FormGridDetector(
         // is the table's own extent and costs one extra pass.
         val hSpan = ImageOps.inkColumnSpan(ink)
         val hWidth = max(1, hSpan[1] - hSpan[0])
-        var hMask = ImageOps.openHorizontal(ink, max(if(suppliedInk == null) 24 else 50, hWidth / 28))
+        var hMask = ImageOps.openHorizontal(ink, max(if(robust) 50 else 24, hWidth / 28))
         var hCov = ImageOps.rowCoverage(hMask, hSpan[0], hSpan[1], dilate = false)
         var hRows = findRuleRows(hCov, minRowCoverage)
 
@@ -322,12 +323,12 @@ class FormGridDetector(
         // Only ever reached when the first pass found no table at all: a page
         // that already has four rules is measured exactly as before, so the
         // bench's numbers cannot move.
-        if (hRows.size < 3) {
+        if (hRows.size < if(robust) 3 else 4) {
             val bridge = max(40, hWidth / 14)
-            val mask2 = ImageOps.openHorizontal(ImageOps.closeHorizontal(ink, bridge), max(if(suppliedInk == null) 24 else 50, hWidth / 28))
+            val mask2 = ImageOps.openHorizontal(ImageOps.closeHorizontal(ink, bridge), max(if(robust) 50 else 24, hWidth / 28))
             val cov2 = ImageOps.rowCoverage(mask2, hSpan[0], hSpan[1], dilate = false)
             val rows2 = findRuleRows(cov2, minRowCoverage * 0.75f)
-            if (rows2.size >= 3) {
+            if (rows2.size >= if(robust) 3 else 4) {
                 AppLog.add(
                     "تشخیص جدول: پاس اول ${hRows.size} خط افقی؛ هستهٔ پل‌زن $bridge px " +
                         "با آستانهٔ ${"%.2f".format(minRowCoverage * 0.75f)} → ${rows2.size} خط"
@@ -338,7 +339,7 @@ class FormGridDetector(
             }
         }
 
-        if (hRows.size < 3) {
+        if (hRows.size < if(robust) 3 else 4) {
             // This is the failure the device reported, and the message now
             // carries the numbers needed to tell its causes apart.
             //
@@ -350,9 +351,9 @@ class FormGridDetector(
             // two look identical in "only 3 rules found" and are different bugs,
             // so the span and its share of the page are printed with it.
             val spanShare = 100.0 * hWidth / gray.w
-            val strokeLen = max(if(suppliedInk == null) 24 else 50, hWidth / 28)
+            val strokeLen = max(if(robust) 50 else 24, hWidth / 28)
             AppLog.add(
-                "تشخیص جدول: فقط ${hRows.size} خط افقی (حداقل ۳)؛ " +
+                "تشخیص جدول: فقط ${hRows.size} خط افقی (حداقل ۴)؛ " +
                     "پوشش بیشینه=${"%.2f".format(hCov.maxOrNull() ?: 0f)} " +
                     "آستانه=$minRowCoverage طول‌جوهر=$strokeLen"
             )
@@ -370,7 +371,7 @@ class FormGridDetector(
         }
 
         // pick the longest evenly-spaced block = the table body
-        val kept = longestEvenBlock(hRows.map { it.first.toDouble() }, gray.h)
+        val kept = longestEvenBlock(hRows.map { it.first.toDouble() }, gray.h, if(robust) 8 else 2, if(robust) 3 else 4)
         if (kept == null) {
             AppLog.add("تشخیص جدول: ${hRows.size} خط افقی بود ولی هیچ نردبان منظمی نداشتند")
             return null
@@ -386,14 +387,20 @@ class FormGridDetector(
                     "خطوط اندازه‌گیری‌شده جابه‌جا نشدند"
             )
         }
-        val measuredRows = mergedTops.size - 1
-        mergedTops = RowRecovery.interpolate(mergedTops)
-        if(mergedTops.size - 1 > measuredRows) AppLog.add("Detected $measuredRows rows but span suggests ${mergedTops.size - 1}; interpolated ${mergedTops.size - 1 - measuredRows} missing rows.")
+        if(robust) {
+            val measured = mergedTops.size - 1
+            mergedTops = RowRecovery.interpolate(mergedTops)
+            if(mergedTops.size - 1 > measured) AppLog.add("Detected $measured rows but span suggests ${mergedTops.size - 1}; interpolated ${mergedTops.size - 1 - measured} missing rows.")
+        }
         var rows = mergedTops.size - 1
         // The form has 28-42 data rows, depending on the month, but the table
         // engine is deliberately not specialised to it: any ruled table with
         // 5..200 rows is accepted.  A lattice with fewer than five rungs is a
         // *failed* detection, not a short table.
+        if (!robust && rows < 5) {
+            AppLog.add("تشخیص جدول: نردبان فقط $rows ردیف (حداقل ۵)")
+            return null
+        }
         if (rows > 200) {
             AppLog.add("تشخیص جدول: نردبان $rows ردیف؛ جدول‌ها تا ۲۰۰ ردیف پشتیبانی می‌شوند")
             return null
@@ -453,19 +460,55 @@ class FormGridDetector(
         var recoveredTop = false
         var recoveredBottom = false
         val extent = verticalRuleExtent(ink, vRules)
-        if (extent != null && pitch > 1.0 && vRules.size >= 3) {
+        if (robust && mergedTops.size in 3..6 && extent != null && vRules.size >= 3) {
             val expanded = RowRecovery.extend(mergedTops, extent[0], extent[1], gray.h)
             recoveredTop = expanded.first() < mergedTops.first()
             recoveredBottom = expanded.last() > mergedTops.last()
             if(expanded.size > mergedTops.size) {
-                AppLog.add("جدول: ${expanded.size - mergedTops.size} مرز از امتداد اندازه‌گیری‌شدهٔ خطوط عمودی بازیابی شد")
+                AppLog.add("جدول: ${expanded.size - mergedTops.size} مرز از امتداد خطوط عمودی بازیابی شد")
                 mergedTops = expanded
                 rows = mergedTops.size - 1
                 yTop = mergedTops.first(); yBottom = mergedTops.last()
-                pitch = (yBottom - yTop).toDouble() / rows
+                pitch = (yBottom-yTop).toDouble()/rows
             }
         }
-        if(rows < 3) {
+        if (extent != null && pitch > 1.0) {
+            val bottom = extent[1]
+            // A recovery is a *small* continuation: more than 1.6 pitches
+            // below the last rule is not a clipped border but a page edge or a
+            // text column mistaken for a rule, and adding a boundary there
+            // would invent rows -- the opposite of the bug being fixed.
+            if (bottom > yBottom + 0.5 * pitch && bottom <= yBottom + 1.6 * pitch &&
+                bottom <= gray.h - 2
+            ) {
+                mergedTops = mergedTops + bottom
+                recoveredBottom = true
+            }
+            val top = extent[0]
+            if (top < yTop - 0.5 * pitch && top >= yTop - 1.6 * pitch && top >= 1) {
+                mergedTops = listOf(top) + mergedTops
+                recoveredTop = true
+            }
+            if (recoveredTop || recoveredBottom) {
+                rows = mergedTops.size - 1
+                yTop = mergedTops.first()
+                yBottom = mergedTops.last()
+                pitch = (yBottom - yTop).toDouble() / rows
+                AppLog.add(
+                    "تشخیص جدول: مرز " +
+                        listOfNotNull(
+                            if (recoveredTop) "بالا" else null,
+                            if (recoveredBottom) "پایین" else null
+                        ).joinToString(" و ") +
+                        " از امتداد خطوط عمودی بازیابی شد " +
+                        "(جدول y=[$yTop..$yBottom]، ${rows} ردیف، " +
+                        "pitch=${"%.1f".format(pitch)})؛ " +
+                        "خط افقی آن مرز در تصویر پیدا نشده بود"
+                )
+            }
+        }
+
+        if(robust && rows < 3) {
             AppLog.add("تشخیص جدول: نردبان فقط $rows ردیف (حداقل ۳)")
             return null
         }
@@ -584,7 +627,7 @@ class FormGridDetector(
                 columnBounds = cut,
                 columns = cols,
                 rowTops = rowTopsArr,
-                inferredRowBoundaries = rowTopsArr.indices.filter { rowTopsArr[it] !in bodyTops.map { line -> line.first } }.toSet(),
+                inferredRowBoundaries = if(robust) rowTopsArr.indices.filter { rowTopsArr[it] !in bodyTops.map { line -> line.first } }.toSet() else emptySet(),
                 rowSlopes = slopes,
                 centreX = centre,
                 tableTop = yTop,
@@ -596,7 +639,7 @@ class FormGridDetector(
                 ruleHits = best.hits,
                 firstVisibleColumn = firstRule,
                 confidence = confidence,
-                layoutAssisted = assistedRows > 0,
+                layoutAssisted = assistedRows > 0 || (robust && mergedTops.any { y -> bodyTops.none { it.first == y } }),
                 recoveredTop = recoveredTop,
                 recoveredBottom = recoveredBottom
             )
@@ -658,7 +701,7 @@ class FormGridDetector(
             columnBounds = gCut,
             columns = gCols,
             rowTops = rowTopsArr,
-                inferredRowBoundaries = rowTopsArr.indices.filter { rowTopsArr[it] !in bodyTops.map { line -> line.first } }.toSet(),
+                inferredRowBoundaries = if(robust) rowTopsArr.indices.filter { rowTopsArr[it] !in bodyTops.map { line -> line.first } }.toSet() else emptySet(),
             rowSlopes = slopes,
             centreX = centre,
             tableTop = yTop,
@@ -671,7 +714,7 @@ class FormGridDetector(
             firstVisibleColumn = 0,
             confidence = confidence,
             templateMatched = false,
-            layoutAssisted = assistedRows > 0,
+            layoutAssisted = assistedRows > 0 || (robust && mergedTops.any { y -> bodyTops.none { it.first == y } }),
             recoveredTop = recoveredTop,
             recoveredBottom = recoveredBottom
         )
@@ -997,7 +1040,7 @@ class FormGridDetector(
      * unchanged, so slicing the *original* list by first..last would quietly put
      * every artefact back.
      */
-    internal fun longestEvenBlock(ys: List<Double>, pageH: Int): List<Int>? {
+    internal fun longestEvenBlock(ys: List<Double>, pageH: Int, maxGap: Int = 2, minLines: Int = 4): List<Int>? {
         val n = ys.size
         if (n < 3) return null
         val floor = max(4.0, pageH * 0.004)
@@ -1010,12 +1053,12 @@ class FormGridDetector(
                 if (d < floor) continue                 // duplicate or noise
                 if (pitch == 0.0) { pitch = d; seq.add(j); continue }
                 val k = Math.round(d / pitch).toInt()
-                if (k < 1 || k > 8) continue            // between points, or too far
+                if (k < 1 || k > maxGap) continue            // between points, or too far
                 if (abs(d - k * pitch) > tol * pitch) continue
                 seq.add(j)
                 pitch = 0.75 * pitch + 0.25 * (d / k)
             }
-            return if (seq.size < 3) null else seq to pitch
+            return if (seq.size < minLines) null else seq to pitch
         }
 
         var bestScore: List<Comparable<*>>? = null

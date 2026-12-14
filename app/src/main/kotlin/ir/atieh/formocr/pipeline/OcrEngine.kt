@@ -514,7 +514,10 @@ class OcrEngine(context: Context) {
             AppLog.add("جدول: فقط ${grid.rows - headerRows} ردیف داده؛ حداقل ۲۰ ردیف لازم است")
             return null
         }
-        RowRecovery.warning(grid.rows - headerRows)?.let { AppLog.add(it) }
+        val templateKey = "columns:" + grid.columns.map { it.key }.sorted().joinToString(",")
+        val learnedRows = appContext.getSharedPreferences("learned_row_templates", android.content.Context.MODE_PRIVATE)
+            .getInt(templateKey, -1).takeIf { it >= 20 }
+        RowRecovery.warning(grid.rows - headerRows, learnedRows)?.let { AppLog.add(it) }
         val recoveredLastBoundary = if (grid.rows > headerGrid.rows) grid.rows - 1 else null
         if (grid.layoutAssisted) {
             AppLog.add(
