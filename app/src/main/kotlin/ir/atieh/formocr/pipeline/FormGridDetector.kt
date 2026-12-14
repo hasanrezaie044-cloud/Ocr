@@ -484,7 +484,7 @@ class FormGridDetector(
             // text column mistaken for a rule, and adding a boundary there
             // would invent rows -- the opposite of the bug being fixed.
             if ((!robust || rows < 40) && bottom > yBottom + 0.5 * pitch && bottom <= yBottom + 1.6 * pitch &&
-                bottom <= gray.h - 2 && RowRecovery.hasCellContent(ink, vRules, yBottom, bottom)
+                bottom <= gray.h - 2 && (!robust || RowRecovery.hasCellContent(ink, vRules, yBottom, bottom))
             ) {
                 mergedTops = mergedTops + bottom
                 recoveredBottom = true
