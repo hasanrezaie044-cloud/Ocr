@@ -28,6 +28,7 @@ import org.opencv.imgproc.Imgproc
 internal fun ImageProxy.yuvToRgba(): Mat {
     val rgbaMat = Mat()
 
+    try {
     if (format == ImageFormat.YUV_420_888
         && planes.size == 3) {
 
@@ -41,12 +42,14 @@ internal fun ImageProxy.yuvToRgba(): Mat {
             val yMat = Mat((height), width, CvType.CV_8UC1, yPlane)
             val uvMat1 = Mat(height / 2, width / 2, CvType.CV_8UC2, uvPlane1)
             val uvMat2 = Mat(height / 2, width / 2, CvType.CV_8UC2, uvPlane2)
+            try {
             val addrDiff = uvMat2.dataAddr() - uvMat1.dataAddr()
             if (addrDiff > 0) {
                 Imgproc.cvtColorTwoPlane(yMat, uvMat1, rgbaMat, Imgproc.COLOR_YUV2RGBA_NV12)
             } else {
                 Imgproc.cvtColorTwoPlane(yMat, uvMat2, rgbaMat, Imgproc.COLOR_YUV2RGBA_NV21)
             }
+            } finally { uvMat2.release(); uvMat1.release(); yMat.release() }
         } else { // Chroma channels are not interleaved
             val yuvBytes = ByteArray(width * (height + height / 2))
             val yPlane = planes[0].buffer
@@ -84,10 +87,13 @@ internal fun ImageProxy.yuvToRgba(): Mat {
             }
 
             val yuvMat = Mat(height + height / 2, width, CvType.CV_8UC1)
-            yuvMat.put(0, 0, yuvBytes)
-            Imgproc.cvtColor(yuvMat, rgbaMat, Imgproc.COLOR_YUV2BGR_NV21, 4)
+            try {
+                yuvMat.put(0, 0, yuvBytes)
+                Imgproc.cvtColor(yuvMat, rgbaMat, Imgproc.COLOR_YUV2BGR_NV21, 4)
+            } finally { yuvMat.release() }
         }
     }
 
     return rgbaMat
+    } catch (error: Throwable) { rgbaMat.release(); throw error }
 }

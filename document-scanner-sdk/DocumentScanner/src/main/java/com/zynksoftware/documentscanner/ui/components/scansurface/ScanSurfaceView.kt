@@ -20,6 +20,18 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SO
 
 package com.zynksoftware.documentscanner.ui.components.scansurface
 
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.CaptureResult
+import android.os.SystemClock
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import android.content.Context
 import android.os.CountDownTimer
 import android.util.AttributeSet
@@ -58,6 +70,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+@androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
 internal class ScanSurfaceView : FrameLayout {
 
     private val viewFinder: androidx.camera.view.PreviewView get() = findViewById(R.id.viewFinder)
@@ -83,7 +96,13 @@ internal class ScanSurfaceView : FrameLayout {
     private var autoCaptureTimer: CountDownTimer? = null
     private var millisLeft = 0L
     private var isAutoCaptureScheduled = false
-    private var isCapturing = false
+    @Volatile private var isCapturing = false
+    @Volatile private var cameraGeneration = 0
+    private var analysisExecutor: ExecutorService? = null
+    private val publicationPending = AtomicInteger(0)
+    private var lastAnalysisNs = 0L
+    @Volatile private var use720p = false
+    private val frameRate = PreviewFrameRate()
     private var captureJob: Job? = null
 
     private var imageAnalysis: ImageAnalysis? = null
@@ -93,12 +112,13 @@ internal class ScanSurfaceView : FrameLayout {
     private var cameraProvider: ProcessCameraProvider? = null
     private lateinit var previewSize: android.util.Size
 
-    var isAutoCaptureOn: Boolean = true
+    @Volatile var isAutoCaptureOn: Boolean = true
     private var isFlashEnabled: Boolean = false
     private var flashMode: Int = ImageCapture.FLASH_MODE_OFF
 
     init {
         LayoutInflater.from(context).inflate(R.layout.scan_surface_view, this, true)
+        viewFinder.scaleType = androidx.camera.view.PreviewView.ScaleType.FILL_CENTER
     }
 
     fun start() {
@@ -147,16 +167,56 @@ internal class ScanSurfaceView : FrameLayout {
     }
 
     fun unbindCamera() {
+        cameraGeneration++
+        imageAnalysis?.clearAnalyzer()
         cameraProvider?.unbind(imageAnalysis)
     }
 
     private fun setUseCases() {
-        preview = Preview.Builder()
-            .setTargetResolution(previewSize)
-            .build()
-            .also {
-                it.setSurfaceProvider(viewFinder.surfaceProvider)
+        val generation = ++cameraGeneration
+        publicationPending.set(0)
+        lastAnalysisNs = 0L
+        frameRate.reset()
+        val previewBuilder = Preview.Builder()
+            .setTargetResolution(if(use720p) android.util.Size(1280, 720) else previewSize)
+        val interop = Camera2Interop.Extender(previewBuilder)
+        // Prefer optical stabilization. Some Samsung HALs cannot combine OIS
+        // and EIS: enable ONE supported mode instead of blindly forcing both.
+        val info = cameraProvider!!.availableCameraInfos.firstOrNull {
+            Camera2CameraInfo.from(it).getCameraCharacteristic(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+        }
+        val camera2 = info?.let { Camera2CameraInfo.from(it) }
+        val optical = camera2?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+        val video = camera2?.getCameraCharacteristic(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+        when {
+            optical?.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON) == true -> {
+                interop.setCaptureRequestOption(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+                interop.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+                Log.d("CameraFPS", "Stabilization: OIS (EIS off to avoid HAL conflicts)")
             }
+            video?.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true -> {
+                interop.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+                Log.d("CameraFPS", "Stabilization: EIS")
+            }
+            else -> Log.d("CameraFPS", "Stabilization: unavailable; no unsupported request sent")
+        }
+        interop.setSessionCaptureCallback(object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+                if(generation != cameraGeneration) return
+                val reading = frameRate.sample(result.get(CaptureResult.SENSOR_TIMESTAMP) ?: return) ?: return
+                Log.d("CameraFPS", "FPS: %.1f (camera capture cadence, not display FPS; 720p=%s)".format(reading.fps, use720p))
+                if(reading.sustainedLow && !use720p) ContextCompat.getMainExecutor(context).execute {
+                    if(generation == cameraGeneration && !isCapturing && isAttachedToWindow &&
+                        lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        use720p = true
+                        Log.d("CameraFPS", "Sustained FPS < 20: reducing preview to 1280x720; still capture unchanged")
+                        cancelAutoCapture()
+                        bindCamera()
+                    }
+                }
+            }
+        })
+        preview = previewBuilder.build().also { it.setSurfaceProvider(viewFinder.surfaceProvider) }
 
         setImageCapture()
 
@@ -169,52 +229,71 @@ internal class ScanSurfaceView : FrameLayout {
             .setTargetResolution(android.util.Size(width, height))
             .build()
 
-        imageAnalysis?.setAnalyzer(ContextCompat.getMainExecutor(context)) { image ->
-            if (isAutoCaptureOn) {
-                try {
-                    val mat = image.yuvToRgba()
-                    val originalPreviewSize = mat.size()
-                    val largestQuad = nativeClass.detectLargestQuadrilateral(mat)
-                    mat.release()
-                    if (null != largestQuad) {
-                        drawLargestRect(largestQuad.contour, largestQuad.points, originalPreviewSize)
-                    } else {
+        val executor = analysisExecutor?.takeUnless { it.isShutdown } ?: Executors.newSingleThreadExecutor { task ->
+            Thread(task, "FormOCR-camera-analysis").apply { priority = Thread.NORM_PRIORITY - 1 }
+        }.also { analysisExecutor = it }
+        imageAnalysis?.setAnalyzer(executor) { image ->
+            try {
+                if(generation != cameraGeneration || isCapturing) return@setAnalyzer
+                val now = SystemClock.elapsedRealtimeNanos()
+                // Detection only needs 10 Hz. This does NOT cap camera/preview FPS.
+                if(now - lastAnalysisNs < 100_000_000L || publicationPending.get() != 0) return@setAnalyzer
+                lastAnalysisNs = now
+                val detection = if(isAutoCaptureOn) analyzeFrame(image) else null
+                if(generation != cameraGeneration) return@setAnalyzer
+                if(publicationPending.compareAndSet(0, generation)) {
+                    ContextCompat.getMainExecutor(context).execute {
+                        try {
+                            if(generation == cameraGeneration && isAttachedToWindow && !isCapturing) {
+                                if(detection != null && isAutoCaptureOn) publishDetection(detection)
+                                else clearAndInvalidateCanvas()
+                            }
+                        } finally { publicationPending.compareAndSet(generation, 0) }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, ErrorMessage.DETECT_LARGEST_QUADRILATERAL_FAILED.error, e)
+                ContextCompat.getMainExecutor(context).execute {
+                    if(generation == cameraGeneration && isAttachedToWindow) {
+                        listener.onError(DocumentScannerErrorModel(ErrorMessage.DETECT_LARGEST_QUADRILATERAL_FAILED, e))
                         clearAndInvalidateCanvas()
                     }
-                } catch (e: Exception) {
-                    Log.e(TAG, ErrorMessage.DETECT_LARGEST_QUADRILATERAL_FAILED.error, e)
-                    listener.onError(DocumentScannerErrorModel(ErrorMessage.DETECT_LARGEST_QUADRILATERAL_FAILED, e))
-                    clearAndInvalidateCanvas()
                 }
-            } else {
-                clearAndInvalidateCanvas()
-            }
-            image.close()
+            } finally { image.close() }
         }
 
         camera = cameraProvider!!.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageAnalysis, imageCapture)
     }
 
-    private fun drawLargestRect(approx: MatOfPoint2f, points: Array<Point>, stdSize: Size) {
-        // Attention: axis are swapped
-        val previewWidth = stdSize.height.toFloat()
-        val previewHeight = stdSize.width.toFloat()
+    private data class Detection(val width: Float, val height: Float, val points: Array<Point>, val valid: Boolean)
 
-        val resultWidth = max(previewWidth - points[0].y.toFloat(), previewWidth - points[1].y.toFloat()) -
-                min(previewWidth - points[2].y.toFloat(), previewWidth - points[3].y.toFloat())
+    /** Same detector and acceptance geometry as before; only its executor/ownership changed. */
+    private fun analyzeFrame(image: ImageProxy): Detection? {
+        val mat = image.yuvToRgba()
+        try {
+            val stdSize = mat.size()
+            val quad = nativeClass.detectLargestQuadrilateral(mat) ?: return null
+            try {
+                val points = quad.points
+                val previewWidth = stdSize.height.toFloat()
+                val previewHeight = stdSize.width.toFloat()
+                val resultWidth = max(previewWidth - points[0].y.toFloat(), previewWidth - points[1].y.toFloat()) -
+                    min(previewWidth - points[2].y.toFloat(), previewWidth - points[3].y.toFloat())
+                val resultHeight = max(points[1].x.toFloat(), points[2].x.toFloat()) - min(points[0].x.toFloat(), points[3].x.toFloat())
+                val properties = ImageDetectionProperties(previewWidth.toDouble(), previewHeight.toDouble(),
+                    points[0], points[1], points[2], points[3], resultWidth.toInt(), resultHeight.toInt())
+                return Detection(previewWidth, previewHeight, points, !properties.isNotValidImage(quad.contour))
+            } finally { quad.contour.release() }
+        } finally { mat.release() }
+    }
 
-        val resultHeight = max(points[1].x.toFloat(), points[2].x.toFloat()) - min(points[0].x.toFloat(), points[3].x.toFloat())
-
-        val imgDetectionPropsObj = ImageDetectionProperties(previewWidth.toDouble(), previewHeight.toDouble(),
-            points[0], points[1], points[2], points[3], resultWidth.toInt(), resultHeight.toInt())
-        if (imgDetectionPropsObj.isNotValidImage(approx)) {
+    private fun publishDetection(result: Detection) {
+        if(!result.valid) {
             scanCanvasView.clearShape()
             cancelAutoCapture()
         } else {
-            if (!isAutoCaptureScheduled) {
-                scheduleAutoCapture()
-            }
-            scanCanvasView.showShape(previewWidth, previewHeight, points)
+            if(!isAutoCaptureScheduled) scheduleAutoCapture()
+            scanCanvasView.showShape(result.width, result.height, result.points)
         }
     }
 
@@ -305,6 +384,11 @@ internal class ScanSurfaceView : FrameLayout {
     override fun onDetachedFromWindow() {
         cancelAutoCapture()
         captureJob?.cancel()
+        cameraGeneration++
+        imageAnalysis?.clearAnalyzer()
+        cameraProvider?.unbind(preview, imageAnalysis, imageCapture)
+        analysisExecutor?.shutdownNow()
+        analysisExecutor = null
         super.onDetachedFromWindow()
     }
 

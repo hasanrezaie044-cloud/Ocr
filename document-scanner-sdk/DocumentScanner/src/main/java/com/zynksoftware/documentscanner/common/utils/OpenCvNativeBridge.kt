@@ -98,6 +98,9 @@ internal class OpenCvNativeBridge {
     // patch from Udayraj123 (https://github.com/Udayraj123/LiveEdgeDetection)
     fun detectLargestQuadrilateral(src: Mat): Quadrilateral? {
         val destination = Mat()
+        val kernel = Mat(Size(CLOSE_KERNEL_SIZE, CLOSE_KERNEL_SIZE), CvType.CV_8UC1, Scalar(NORMALIZATION_MAX_VALUE))
+        var contours: List<MatOfPoint>? = null
+        try {
         Imgproc.blur(src, src, Size(BLURRING_KERNEL_SIZE, BLURRING_KERNEL_SIZE))
 
         Core.normalize(src, src, NORMALIZATION_MIN_VALUE, NORMALIZATION_MAX_VALUE, Core.NORM_MINMAX)
@@ -111,27 +114,32 @@ internal class OpenCvNativeBridge {
 
         Imgproc.morphologyEx(
             destination, destination, Imgproc.MORPH_CLOSE,
-            Mat(Size(CLOSE_KERNEL_SIZE, CLOSE_KERNEL_SIZE), CvType.CV_8UC1, Scalar(NORMALIZATION_MAX_VALUE)),
+            kernel,
             Point(-1.0, -1.0), 1
         )
 
-        val largestContour: List<MatOfPoint>? = findLargestContours(destination)
-        if (null != largestContour) {
-            return findQuadrilateral(largestContour)
+        contours = findLargestContours(destination)
+        return contours?.let { findQuadrilateral(it) }
+        } finally {
+            contours?.forEach { it.release() }
+            kernel.release()
+            destination.release()
         }
-        return null
     }
 
     private fun findQuadrilateral(mContourList: List<MatOfPoint>): Quadrilateral? {
         for (c in mContourList) {
             val c2f = MatOfPoint2f(*c.toArray())
-            val peri = Imgproc.arcLength(c2f, true)
             val approx = MatOfPoint2f()
+            var returned = false
+            try {
+            val peri = Imgproc.arcLength(c2f, true)
             Imgproc.approxPolyDP(c2f, approx, EPSILON_CONSTANT * peri, true)
             val points = approx.toArray()
             // select biggest 4 angles polygon
             if (approx.rows() == ANGLES_NUMBER) {
                 val foundPoints: Array<Point> = sortPoints(points)
+                returned = true
                 return Quadrilateral(approx, foundPoints)
             } else if(approx.rows() == 5) {
                 // if document has a bent corner
@@ -182,6 +190,7 @@ internal class OpenCvNativeBridge {
                 newApprox.fromArray(*sortedPoints)
                 return Quadrilateral(newApprox, sortedPoints)
             }
+            } finally { c2f.release(); if(!returned) approx.release() }
         }
         return null
     }
@@ -232,7 +241,9 @@ internal class OpenCvNativeBridge {
             mHullList.sortWith { lhs, rhs ->
                 Imgproc.contourArea(rhs).compareTo(Imgproc.contourArea(lhs))
             }
-            return mHullList.subList(0, min(mHullList.size, FIRST_MAX_CONTOURS))
+            val kept = min(mHullList.size, FIRST_MAX_CONTOURS)
+            mHullList.drop(kept).forEach { it.release() }
+            return mHullList.take(kept)
         }
         return null
     }
