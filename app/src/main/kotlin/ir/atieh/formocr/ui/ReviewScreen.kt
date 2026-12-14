@@ -337,6 +337,7 @@ fun ReviewScreen(
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            RowTemplatePanel(record, columns.map { it.key })
             if (columns.any { it.isGeneric }) {
                 Surface(
                     color = MaterialTheme.colorScheme.tertiaryContainer,

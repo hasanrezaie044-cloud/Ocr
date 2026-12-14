@@ -363,7 +363,7 @@ class OcrEngine(context: Context) {
                     .onFailure { AppLog.add("پیشنهاد ساختار جدول ناموفق", it) }
                     .getOrNull()
             }
-            val grid = runCatching { FormGridDetector().detect(des, proposal) }
+            val grid = runCatching { FormGridDetector().detectForRecognition(des, proposal) }
                 .getOrElse { t ->
                     AppLog.add("تشخیص جدول ناموفق", t)
                     null
@@ -473,12 +473,12 @@ class OcrEngine(context: Context) {
                     }
             )
         }
-        if (grid == null || !OrientationRules.isPlausible(grid.rows)) {
+        if (grid == null || grid.rows < 20) {
             val why = if (grid == null) {
                 "خطوط افقی/عمودی کافی تشخیص داده نشد (۰/۹۰/۱۸۰/۲۷۰ آزموده شد؛ " +
                     "چرخشی که قالب را تطبیق نمی‌داد پذیرفته نشد — جزئیات در خطوط بالا)"
             } else {
-                "${grid.rows} ردیف بیرون از محدودهٔ فرم (۲۲ تا ۴۶) — اسکن ناقص بود؛ خروجی ناقص صادر نشد"
+                "${grid.rows} ردیف؛ حداقل ۲۰ ردیف برای خواندن جدول لازم است"
             }
             AppLog.add(
                 "جدول رد شد (${deskewed.w}x${deskewed.h}): $why — " + TABLE_NOT_FOUND_FA
@@ -508,11 +508,13 @@ class OcrEngine(context: Context) {
         if (headerRows > 0) AppLog.add("سرردیف: واژهٔ صریح سرستون تشخیص داده شد")
         if (confirmedHere == null && grid.templateMatched) {
             grid = FormGridDetector.recoverLastDataRow(grid, headerRows)
-            if (grid.rows - headerRows != 40) {
-                AppLog.add("جدول فرم ۴۰ردیفی ناقص است: ${grid.rows - headerRows} ردیف داده؛ خروجی ناقص صادر نشد")
-                return null
-            }
+
         }
+        if (!RowRecovery.accepted(grid.rows - headerRows)) {
+            AppLog.add("جدول: فقط ${grid.rows - headerRows} ردیف داده؛ حداقل ۲۰ ردیف لازم است")
+            return null
+        }
+        RowRecovery.warning(grid.rows - headerRows)?.let { AppLog.add(it) }
         val recoveredLastBoundary = if (grid.rows > headerGrid.rows) grid.rows - 1 else null
         if (grid.layoutAssisted) {
             AppLog.add(
@@ -551,7 +553,7 @@ class OcrEngine(context: Context) {
                 TableStructureBuilder.build(
                     deskewed, grid.rowTops, grid.columnBounds,
                     unmergeableColumns = grid.columns.indices.filter { grid.columns[it].key == "rownum" }.toSet(),
-                    unmergeableRowBoundaries = setOfNotNull(recoveredLastBoundary)
+                    unmergeableRowBoundaries = grid.inferredRowBoundaries + setOfNotNull(recoveredLastBoundary)
                 )
             }.onFailure { AppLog.add("ساختار جدول: اندازه‌گیری ناموفق", it) }.getOrNull()
         }
@@ -588,16 +590,7 @@ class OcrEngine(context: Context) {
                 "اولین‌ستون=${grid.firstVisibleColumn} " +
                 "مرزها=${grid.columnBounds.joinToString(",")}"
         )
-        if (confirmedHere == null &&
-            OrientationRules.genericGridRefused(grid.templateMatched, grid.rows)
-        ) {
-            AppLog.add(
-                "جدول رد شد: شبکهٔ ژنریک با ${grid.rows} ردیف × ${grid.columns.size} ستون " +
-                    "(فرم ۲۸ تا ۴۲ ردیف دارد، و این شبکه هیچ خط چاپی را تطبیق نداد) — " +
-                    TABLE_NOT_FOUND_FA
-            )
-            return null
-        }
+
         if (grid.rows !in OrientationRules.FORM_ROWS_BAND) {
             AppLog.add(
                 "هشدار: تعداد ردیف ${grid.rows} بیرون از محدودهٔ فرم " +
