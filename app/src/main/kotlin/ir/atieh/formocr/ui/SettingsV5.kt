@@ -298,6 +298,9 @@ fun SettingsV5(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(12.dp))
+                    FullBackupPanel(app)
+                    Spacer(Modifier.height(12.dp))
+                    Text("پشتیبان JSON قدیمی (سازگاری با نسخه‌های قبل)", style = MaterialTheme.typography.labelSmall)
                     BackupButtons(app)
                 }
             }

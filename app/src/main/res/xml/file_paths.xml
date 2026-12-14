@@ -10,4 +10,7 @@
          report shows, three times, for three scans that were read fine.
          (No double hyphen may appear inside an XML comment.) -->
     <cache-path name="scans" path="scans/" />
+    <!-- Only sanitized user-created backups, never arbitrary private files. -->
+    <external-files-path name="backup_external" path="FormOCR_Backup/" />
+    <external-path name="backup_documents" path="Documents/FormOCR_Backup/" />
 </paths>

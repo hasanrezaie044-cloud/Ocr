@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- The embedded scanner SDK requests camera permission at runtime. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
 
@@ -45,6 +46,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.FormOcr"
         tools:targetApi="35">
+
+        <service android:name=".backup.BackupJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
 
         <activity
             android:name=".DocumentScanActivity"

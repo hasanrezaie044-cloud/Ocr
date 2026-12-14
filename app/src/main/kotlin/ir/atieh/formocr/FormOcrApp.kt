@@ -9,6 +9,7 @@ import ir.atieh.formocr.pipeline.OcrEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -23,6 +24,8 @@ import kotlinx.coroutines.launch
 class FormOcrApp : Application() {
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    val backups by lazy { ir.atieh.formocr.backup.BackupManager(this) }
 
     val database: FormDatabase by lazy { FormDatabase.get(this) }
 
@@ -80,6 +83,15 @@ class FormOcrApp : Application() {
         // can.  See MainThreadGuard -- this is what turns "the app hangs and
         // shows nothing" into a stack trace.
         MainThreadGuard.start(filesDir)
+        ir.atieh.formocr.backup.BackupJobService.schedule(this)
+        appScope.launch {
+            runCatching { backups.initialize(); backups.daily() }
+                .onFailure { ir.atieh.formocr.pipeline.AppLog.add("پشتیبان خودکار ناموفق؛ مسیر را در تنظیمات بررسی کنید", it) }
+            database.formDao().observeAll().collect {
+                runCatching { backups.syncScans() }
+                    .onFailure { ir.atieh.formocr.pipeline.AppLog.add("ذخیرهٔ خروجی اسکن ناموفق؛ از تنظیمات دوباره تلاش کنید", it) }
+            }
+        }
         appScope.launch {
             try {
                 engine()
