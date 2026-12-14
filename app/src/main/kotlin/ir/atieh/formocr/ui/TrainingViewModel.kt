@@ -540,57 +540,48 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
         recordId: Long,
         imagePath: String?,
         cell: ir.atieh.formocr.data.Cell,
-        correctedText: String
+        correctedText: String,
+        memoryPage: Gray? = null,
+        memoryScale: Float = 1f,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
     ) {
-        if (imagePath.isNullOrBlank()) {
-            _message.value = "تصویر صفحه ذخیره نشده؛ نمونه ساخته نشد."
-            return
-        }
-        if (cell.cellLeft == null || cell.cellTop == null || cell.cellRight == null || cell.cellBottom == null) {
-            _message.value = "مختصات خانه ثبت نشده؛ نمونه ساخته نشد."
-            return
-        }
         val category = categoryFor(cell.columnKey)
         val check = PersianNormalizer.check(correctedText, category)
         if (!check.ok) {
-            _message.value = check.problem
+            val message = check.problem ?: "متن نامعتبر است"
+            _message.value = message
+            onResult(false, message)
             return
         }
         viewModelScope.launch {
-            val id = withContext(Dispatchers.IO) {
-                val page = runCatching { File(root, imagePath).let { f -> ImageLoader.fromFile(f)?.gray } }
-                    .getOrNull()
-                if (page == null) {
-                    AppLog.add("آزمایشگاه: خواندن تصویر صفحه برای نمونه ناموفق بود ($imagePath)")
-                    return@withContext null
+            val result = runCatching { withContext(Dispatchers.IO) {
+                // Prefer the already-open page. No Binder/Bundle bitmap size limit,
+                // no disk reload after navigation, and geometry keeps its scale.
+                if(memoryPage != null && !imagePath.isNullOrBlank()) {
+                    val file = TrainingPageImages.resolve(root, imagePath)
+                    AppLog.add("Lab: attempting to load from ${file.absolutePath} (exists: ${file.isFile}); using in-memory page")
                 }
-                val crop = ImageOps.crop(
-                    page,
-                    cell.cellLeft!!, cell.cellTop!!, cell.cellRight!!, cell.cellBottom!!
-                )
-                val stored = runCatching {
-                    SampleStorage.savePng(root, crop, "cell-${recordId}-${cell.rowIndex}-${cell.columnKey}")
-                }.getOrNull()
-                dao.insert(
-                    TrainingSampleEntity(
-                        text = correctedText,
-                        category = category.key,
-                        groupId = "record-$recordId",
-                        imagePath = stored?.path,
-                        verified = true,
-                        contentHash = stored?.hash ?: "",
-                        note = "اصلاح دستی خانهٔ ${cell.columnKey}",
-                        source = "cell"
-                    )
-                )
-            }
-            if (id == null) {
-                _message.value = "نمونه ذخیره نشد؛ تصویر صفحه در دسترس نبود."
-            } else {
-                AppLog.add("آزمایشگاه: خانهٔ ${cell.columnKey} ردیف ${cell.rowIndex} به نمونه‌ها اضافه شد")
-                _message.value = "خانه به‌عنوان نمونهٔ آموزش ذخیره شد."
-                refresh()
-            }
+                val loaded = if(memoryPage == null) TrainingPageImages.load(root, imagePath) else null
+                val page = memoryPage ?: loaded?.gray ?: error("تصویر صفحه در دسترس نبود؛ سند را دوباره باز کنید")
+                val scale = if(memoryPage != null) memoryScale else loaded!!.gray.w.toFloat() / loaded.originalWidth
+                val crop = TrainingPageImages.crop(page, scale, cell)
+                val stored = SampleStorage.savePng(root, crop, "cell-${recordId}-${cell.rowIndex}-${cell.columnKey}-${System.nanoTime()}")
+                dao.insert(TrainingSampleEntity(
+                    text = correctedText, category = category.key, groupId = "record-$recordId",
+                    imagePath = stored.path, verified = true, contentHash = stored.hash,
+                    note = "اصلاح دستی خانهٔ ${cell.columnKey}", source = "cell",
+                    prediction = cell.rawText,
+                    cellBox = org.json.JSONObject().put("left", cell.cellLeft).put("top", cell.cellTop)
+                        .put("right", cell.cellRight).put("bottom", cell.cellBottom).toString(),
+                    pagePath = imagePath?.let { "pages/" + File(it).name }
+                ))
+            } }
+            val message = result.fold(
+                onSuccess = { refresh(); "نمونه با موفقیت ذخیره شد" },
+                onFailure = { AppLog.add("آزمایشگاه: ذخیرهٔ نمونه ناموفق", it); "نمونه ذخیره نشد؛ ${it.message}" }
+            )
+            _message.value = message
+            onResult(result.isSuccess, message)
         }
     }
 

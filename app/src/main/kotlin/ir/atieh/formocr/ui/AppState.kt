@@ -538,7 +538,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // alreadyRectified must stay before onDone: the two UI call sites pass
     // the callback as a trailing lambda, which only binds to a function-typed
     // LAST parameter (a Boolean there swallows the lambda and fails compile).
+    data class PreviewRequest(val page: Gray, val label: String, val rectified: Boolean, val done: (Long?) -> Unit)
+    private val _preview = MutableStateFlow<PreviewRequest?>(null)
+    val preview = _preview.asStateFlow()
+
+    fun discardPreview() {
+        _preview.value = null
+        _progress.value = null
+        clearPendingScan()
+    }
+
+    fun sendPreview(page: Gray) {
+        val request = _preview.value ?: return
+        _preview.value = null
+        processNow(page, request.label, request.rectified, request.done)
+    }
+
     fun process(gray: Gray, sourceLabel: String, alreadyRectified: Boolean = false, onDone: (Long?) -> Unit) {
+        if (appCtx.prefs.getBoolean("scan_preview_enabled", true)) {
+            if (_preview.value != null || scanBusy.get()) { onDone(null); return }
+            _progress.value = null
+            _preview.value = PreviewRequest(gray, sourceLabel, alreadyRectified, onDone)
+        } else processNow(gray, sourceLabel, alreadyRectified, onDone)
+    }
+
+    private fun processNow(gray: Gray, sourceLabel: String, alreadyRectified: Boolean, onDone: (Long?) -> Unit) {
         // Same single-flight rule as beginScan: two OCR jobs at once means two
         // deskewed pages, two sets of grid masks and two engine passes alive in
         // the same heap.  Refusing the second is what keeps a pressed-twice
@@ -650,6 +674,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val imageFile = withContext(Dispatchers.IO) {
                 ImageLoader.saveJpeg(appCtx, outcome.page, "page_${System.currentTimeMillis()}.jpg")
             }
+            ir.atieh.formocr.pipeline.AppLog.add("Scan: saved page image to ${imageFile.absolutePath}")
             val cells = doc.toCells()
             val uncertain = cells.count { it.uncertain }
             val record = Record(

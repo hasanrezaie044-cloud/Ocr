@@ -26,6 +26,8 @@ object Routes {
     const val SETTINGS = "settings"
     const val DIAGNOSTICS = "diagnostics"
     const val TRAINING = "training"
+    const val PREVIEW = "scan-preview"
+    const val HISTORY_SAMPLE = "training/history-sample"
     const val SAMPLE_EDITOR = "training/sample"
     const val MODELS = "training/models"
     const val LAYOUT_EDITOR = "training/layout"
@@ -44,6 +46,10 @@ fun FormOcrNavHost(
     vm: AppViewModel = viewModel(),
     training: TrainingViewModel = viewModel()
 ) {
+    val preview by vm.preview.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(preview) {
+        if(preview != null && nav.currentDestination?.route != Routes.PREVIEW) nav.navigate(Routes.PREVIEW)
+    }
     val records by vm.records.collectAsStateWithLifecycle()
     val progress by vm.progress.collectAsStateWithLifecycle()
     val openId by vm.openRecordId.collectAsStateWithLifecycle()
@@ -321,7 +327,9 @@ fun FormOcrNavHost(
                     if (rec == null) {
                         vm.reportError("سند باز نیست؛ نمونه ذخیره نشد.")
                     } else {
-                        training.addCellSample(rec.id, rec.imagePath, cell, text)
+                        training.addCellSample(rec.id, rec.imagePath, cell, text, openImage, openImageScale) { _, message ->
+                            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+                        }
                     }
                 }
             )
@@ -364,8 +372,25 @@ fun FormOcrNavHost(
                 onModels = { training.refreshModels(); nav.navigate(Routes.MODELS) },
                 onLayoutEditor = { training.refreshLayoutCounts(); nav.navigate(Routes.LAYOUT_EDITOR) },
                 onCellWorkspace = { nav.navigate(Routes.cellWorkspace(false)) },
-                onFreeRegions = { nav.navigate(Routes.cellWorkspace(true)) }
+                onFreeRegions = { nav.navigate(Routes.cellWorkspace(true)) },
+                onHistorySample = { nav.navigate(Routes.HISTORY_SAMPLE) }
             )
+        }
+        composable(Routes.PREVIEW) {
+            preview?.let { request ->
+                ScanPreviewScreen(request.page,
+                    onSend = { filtered -> nav.popBackStack(); vm.sendPreview(filtered) },
+                    onDelete = { vm.discardPreview(); nav.navigate(Routes.HOME) { popUpTo(Routes.HOME) { inclusive = true } }; scanner.scan() })
+            }
+        }
+        composable(Routes.HISTORY_SAMPLE) {
+            HistorySampleScreen(records, openRecord, openCells, openImage, openImageScale,
+                onOpen = { vm.open(it) }, onBack = { nav.popBackStack() },
+                onSave = { cell, text, done ->
+                    val rec = openRecord
+                    if(rec == null) done(false, "ابتدا یک فرم اسکن کنید")
+                    else training.addCellSample(rec.id, rec.imagePath, cell, text, openImage, openImageScale, done)
+                })
         }
         composable(Routes.SAMPLE_EDITOR) {
             SampleEditorScreen(vm = training, onBack = { nav.popBackStack() })

@@ -130,6 +130,7 @@ fun TrainingCenterScreen(
     onLayoutEditor: () -> Unit = {},
     onCellWorkspace: () -> Unit = {},
     onFreeRegions: () -> Unit = {},
+    onHistorySample: () -> Unit = {},
     onHome: () -> Unit = onBack,
     onScans: () -> Unit = onBack,
     onSettings: () -> Unit = onBack
@@ -201,6 +202,7 @@ fun TrainingCenterScreen(
                     MessageCard(message ?: lastExport, onDismiss = { vm.dismissMessage(); lastExport = null })
                 }
                 item {
+                    OutlinedButton(onClick = onHistorySample, modifier = Modifier.fillMaxWidth()) { Text("افزودن نمونه از تصویر") }
                     WorkspaceCard(
                         onCells = onCellWorkspace,
                         onFree = onFreeRegions

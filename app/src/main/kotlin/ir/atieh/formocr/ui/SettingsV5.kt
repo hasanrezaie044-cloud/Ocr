@@ -115,6 +115,7 @@ fun SettingsV5(
         mutableStateOf(app.prefs.getBoolean(FormOcrApp.PREF_AUTO_PROCESS, true))
     }
 
+    var previewEnabled by remember { mutableStateOf(app.prefs.getBoolean("scan_preview_enabled", true)) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -144,10 +145,19 @@ fun SettingsV5(
             // ---- processing -------------------------------------------------
             item { SectionRow("پردازش", action = null) }
             item {
+                SettingsCard(icon = Icons.Default.Info, title = "پیش‌نمایش اسکن") {
+                    Text("پیش از OCR، فیلتر را انتخاب کنید یا تصویر را در گالری ذخیره کنید.")
+                    Switch(checked = previewEnabled, onCheckedChange = {
+                        previewEnabled = it
+                        app.prefs.edit().putBoolean("scan_preview_enabled", it).apply()
+                    })
+                }
+            }
+            item {
                 SettingsCard(icon = Icons.Default.Refresh, title = "پردازش خودکار") {
                     Text(
                         "روشن باشد: بعد از شاتر یا انتخاب فایل، برگه خودکار پیدا و کادرش " +
-                            "تأیید می‌شود و خواندن بدون هیچ صفحهٔ میانی شروع می‌شود. " +
+                            "تأیید می‌شود؛ سپس پیش‌نمایش (اگر روشن باشد) نشان داده می‌شود. " +
                             "خاموش باشد: پیش از خواندن، کادر را خودتان تنظیم می‌کنید.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
