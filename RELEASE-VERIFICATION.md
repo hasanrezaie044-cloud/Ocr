@@ -1,6 +1,6 @@
 # Release APK verification
 
-Run 49255495002 on `main`, commit c65d3c0625128601d142898fe28070d4797a5b14.
+Run 49256031440 on `main`, commit 3a3509b084732c5c322bac9ce7effbfaeb0c1bd8.
 
 | property | value |
 |---|---|
