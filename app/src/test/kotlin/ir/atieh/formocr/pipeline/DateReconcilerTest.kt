@@ -74,4 +74,19 @@ class DateReconcilerTest {
         assertFalse(text.contains("1409/06/02"))
         assertEquals("1409/06/02", cell.rawText)
     }
+    @Test fun reconciliationIsIndependentOfPersianDeviceLocale() {
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("fa"))
+            val rows = mutableListOf(row(8,"۱۴۰۹/۰۶/۰۲"))
+            val summary = DateReconciler.run(rows,"۱۴۰۵/۰۶")
+            assertEquals("1405/06", summary.monthKey)
+            assertEquals(1, summary.corrected)
+            assertEquals(0, summary.remaining)
+            assertEquals("1405/06/02", value(rows.single()).normalized)
+            assertEquals("۱۴۰۹/۰۶/۰۲", value(rows.single()).raw)
+            assertEquals("1405/06/02", WholeCellDateFallback.canonical("۱۴۰۵۰۶۰۲"))
+        } finally { java.util.Locale.setDefault(previous) }
+    }
+
 }

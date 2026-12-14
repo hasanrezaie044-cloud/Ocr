@@ -13,10 +13,11 @@ internal object DateReconciler {
                 if(diagnostics.outOfOrder.isNotEmpty()) " — ${fa(diagnostics.outOfOrder.size)} روز نیازمند بازبینی ترتیب (بدون تغییر روز)" else ""
         }
     }
+    private fun dateOf(value: FieldValue): String? = value.asDate()?.let { PersianText.toAsciiDigits(it) }
     private fun key(context: Pair<Int, Int>) = "%04d/%02d".format(java.util.Locale.US, context.first, context.second)
 
     fun run(rows: MutableList<FormRow>, header: String): Summary {
-        val dates = rows.flatMap { it.fields.values }.mapNotNull { it.asDate() }
+        val dates = rows.flatMap { it.fields.values }.mapNotNull { dateOf(it) }
         val votes = dates.groupingBy { it.take(7) }.eachCount()
         // Count ALL detected dates, not merely a confident minority. No ties/pluralities.
         val majority = votes.maxByOrNull { it.value }?.takeIf { it.value * 2 > dates.size }?.key
@@ -24,7 +25,7 @@ internal object DateReconciler {
         val changed = context?.let { correct(rows, it) } ?: 0
         val monthKey = context?.let { key(it) }
         val remaining = if(monthKey == null) dates.size else rows.flatMap { it.fields.values }
-            .count { !it.corrected && it.asDate()?.let { date -> date.take(7) != monthKey } == true }
+            .count { !it.corrected && dateOf(it)?.let { date -> date.take(7) != monthKey } == true }
         val diagnostics = DateConsensus.run(rows, monthKey)
         return Summary(monthKey, dates.size, changed, remaining, diagnostics)
     }
@@ -34,7 +35,7 @@ internal object DateReconciler {
         var changed = 0
         for(i in rows.indices) {
             val fields = rows[i].fields.mapValues { (_, value) ->
-                val date = value.asDate()
+                val date = dateOf(value)
                 if(value.corrected || date == null) value else {
                     val actualYear = date.take(4).toInt()
                     val actualMonth = date.substring(5,7).toInt()

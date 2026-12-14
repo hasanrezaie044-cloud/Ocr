@@ -6,7 +6,7 @@ internal object WholeCellDateFallback {
     fun canonical(raw: String): String? {
         val digits = PersianText.toAsciiDigits(raw.trim())
         if(!Regex("[0-9]{8}").matches(digits)) return null
-        return PersianText.parseJalaliDate(digits.take(4) + "/" + digits.substring(4,6) + "/" + digits.takeLast(2))
+        return PersianText.parseJalaliDate(digits.take(4) + "/" + digits.substring(4,6) + "/" + digits.takeLast(2))?.let { PersianText.toAsciiDigits(it) }
     }
     fun read(cell: Gray, recognize: (Gray) -> String?): Result {
         val first = recognize(cell).orEmpty()

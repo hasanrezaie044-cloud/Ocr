@@ -81,7 +81,7 @@ object DateConsensus {
         rows.forEachIndexed { i, row ->
             row.fields.forEach { (col, v) ->
                 if (v.corrected) return@forEach
-                val d = v.asDate()
+                val d = v.asDate()?.let { PersianText.toAsciiDigits(it) }
                 if (d == null) {
                     // Date-shaped but not a date: the reader saw ten digits and
                     // two slashes and produced something like 1405/13/05.  That
