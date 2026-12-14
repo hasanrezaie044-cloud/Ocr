@@ -318,7 +318,7 @@ internal class ScanSurfaceView : FrameLayout {
                         try {
                             if(generation == cameraGeneration && isAttachedToWindow && !isCapturing) {
                                 if(detection != null && isAutoCaptureOn) publishDetection(detection)
-                                else clearAndInvalidateCanvas()
+                                else { cancelAutoCapture(); clearAndInvalidateCanvas() }
                             }
                         } finally { publicationPending.compareAndSet(generation, 0) }
                     }
