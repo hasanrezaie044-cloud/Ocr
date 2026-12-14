@@ -211,10 +211,11 @@ class DateReader(
         }
         // A broken 4-2-2 skeleton must not suppress the independent whole-cell model.
         // It sees adaptive B&W, with exact 2x upscaling for short date crops.
-        if (recognizer.available) {
+        val wholeCellModel = recognizer
+        if (wholeCellModel?.available == true) {
             val prepared = WholeCellDate.prepare(cell)
             val input = CellPreparer.toModelInput(prepared)
-            val reading = input?.let { recognizer.recognize(it) }
+            val reading = input?.let { wholeCellModel.recognize(it) }
             val canonical = reading?.let { WholeCellDate.canonical(it.text) }
             if (canonical != null && reading != null) {
                 AppLog.add("تاریخ ردیف $row: بازیابی از digit-crnn تمام خانه (${prepared.w}x${prepared.h})")
