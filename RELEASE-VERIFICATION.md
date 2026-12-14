@@ -1,16 +1,16 @@
 # Release APK verification
 
-Run 49325985938 on `arena/32144e4c-ocr`, commit 84a8c596850e3b6b256af14dfa59965de0847161.
+Run 49334853887 on `arena/32144e4c-ocr`, commit 9aeed5a16243ef3b4e0767a4c92c93123edd1678.
 
 | property | value |
 |---|---|
 | package | ir.atieh.formocr |
-| versionCode | 60 |
-| versionName | 1.18.10 |
+| versionCode | 61 |
+| versionName | 1.19.0 |
 | signing | bundled-key (certificate SHA-256 `e0dd58a602137c1ea42f93eb9c5df4a2047655ce303d4454adbd1b31a83344a0`) |
 | in-place update | signer is the committed key, so this APK installs over the previous build without uninstalling |
-| APK size | 60811869 bytes |
-| unit tests | 956 tests, 0 failures, 0 errors |
+| APK size | 60811873 bytes |
+| unit tests | 978 tests, 0 failures, 0 errors |
 | INTERNET permission | present, GitHub-only, cleartext refused (asserted) |
 | ABIs | arm64-v8a only (asserted) |
 | OCR assets | digits_crnn.onnx, fas.traineddata, libtesseract/libleptonica/libonnxruntime (asserted) |
