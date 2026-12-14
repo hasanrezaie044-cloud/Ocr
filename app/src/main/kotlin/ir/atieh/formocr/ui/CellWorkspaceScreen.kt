@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -129,11 +130,18 @@ fun CellWorkspaceScreen(
 
     LaunchedEffect(page) { if (page != null) vm.refreshPredictionStats() }
 
+    DisposableEffect(vm) {
+        onDispose { vm.releaseLabPage() }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         busy = true
         message = null
         scope.launch {
+            preview = null
+            page = null
+            vm.releaseLabPage()
             val loaded = vm.loadLayoutPage(uri)
             if (loaded == null) {
                 busy = false

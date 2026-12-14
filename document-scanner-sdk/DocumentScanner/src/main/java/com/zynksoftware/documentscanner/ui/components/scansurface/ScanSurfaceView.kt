@@ -42,7 +42,9 @@ import android.widget.Toast
 import androidx.camera.core.*
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import java.lang.ref.WeakReference
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.zynksoftware.documentscanner.common.utils.CaptureBrightness
@@ -78,6 +80,17 @@ internal class ScanSurfaceView : FrameLayout {
 
     companion object {
         private val TAG = ScanSurfaceView::class.simpleName
+        private var activeView: WeakReference<ScanSurfaceView>? = null
+        /** Host forwards diagnostics into its persistent log, never a view/activity reference. */
+        var diagnosticSink: ((String) -> Unit)? = null
+        private fun diagnostic(message: String) {
+            Log.d("FormOCRCamera", message)
+            diagnosticSink?.invoke(message)
+        }
+        fun resetPendingSession() {
+            activeView?.get()?.cleanupCamera()
+            activeView = null
+        }
 
         private const val CAPTURE_SETTLE_MS = 500L
         private const val DEFAULT_TIME_POST_PICTURE = 1500L
@@ -104,6 +117,20 @@ internal class ScanSurfaceView : FrameLayout {
     @Volatile private var use720p = false
     private val frameRate = PreviewFrameRate()
     private var captureJob: Job? = null
+    private var startRequested = false
+    private var observerInstalled = false
+    private var stabilizationEnabled = true
+    private var defaultRetryUsed = false
+    private val sessionObserver = object : DefaultLifecycleObserver {
+        override fun onStart(owner: LifecycleOwner) { if(startRequested) startPreview() }
+        override fun onStop(owner: LifecycleOwner) { cleanupCamera() }
+        override fun onDestroy(owner: LifecycleOwner) {
+            startRequested = false
+            cleanupCamera()
+            owner.lifecycle.removeObserver(this)
+            observerInstalled = false
+        }
+    }
 
     private var imageAnalysis: ImageAnalysis? = null
     private var camera: Camera? = null
@@ -122,7 +149,21 @@ internal class ScanSurfaceView : FrameLayout {
     }
 
     fun start() {
+        startRequested = true
+        if(!observerInstalled) {
+            observerInstalled = true
+            lifecycleOwner.lifecycle.addObserver(sessionObserver)
+        } else if(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) startPreview()
+    }
+
+    private fun startPreview() {
+        cleanupCamera()
+        activeView?.get()?.takeIf { it !== this }?.cleanupCamera()
+        activeView = WeakReference(this)
+        val expectedGeneration = cameraGeneration
         viewFinder.post {
+            if(!isAttachedToWindow || expectedGeneration != cameraGeneration ||
+                !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@post
             viewFinder.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED)
             previewSize = android.util.Size(viewFinder.width, viewFinder.height)
             openCamera()
@@ -134,22 +175,43 @@ internal class ScanSurfaceView : FrameLayout {
     }
 
     private fun openCamera() {
+        val expectedGeneration = cameraGeneration
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
-
         cameraProviderFuture.addListener({
-            cameraProvider = cameraProviderFuture.get()
-
+            if(expectedGeneration != cameraGeneration || !isAttachedToWindow ||
+                !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@addListener
             try {
-                bindCamera()
-                checkIfFlashIsPresent()
-            } catch (exc: Exception) {
-                Log.e(TAG, ErrorMessage.CAMERA_USE_CASE_BINDING_FAILED.error, exc)
-                listener.onError(DocumentScannerErrorModel(ErrorMessage.CAMERA_USE_CASE_BINDING_FAILED, exc))
-            }
+                cameraProvider = cameraProviderFuture.get()
+                bindWithRecovery()
+            } catch (exc: Exception) { reportOpenError(exc) }
         }, ContextCompat.getMainExecutor(context))
     }
 
+    private fun reportOpenError(exc: Exception) {
+        diagnostic("Camera: open failed: ${exc.javaClass.simpleName}: ${exc.message}")
+        listener.onError(DocumentScannerErrorModel(ErrorMessage.CAMERA_USE_CASE_BINDING_FAILED, exc))
+    }
+
+    private fun bindWithRecovery() {
+        try {
+            bindCamera()
+            checkIfFlashIsPresent()
+        } catch(exc: Exception) {
+            if(!defaultRetryUsed && stabilizationEnabled) {
+                defaultRetryUsed = true
+                stabilizationEnabled = false
+                diagnostic("CameraStab: OIS/EIS failed, using default")
+                bindCamera()
+                checkIfFlashIsPresent()
+            } else throw exc
+        }
+    }
+
     private fun bindCamera() {
+        cameraGeneration++
+        imageAnalysis?.clearAnalyzer()
+        if(::lifecycleOwner.isInitialized) camera?.cameraInfo?.cameraState?.removeObservers(lifecycleOwner)
+        preview?.setSurfaceProvider(null)
         cameraProvider?.unbindAll()
         camera = null
         setUseCases()
@@ -177,8 +239,11 @@ internal class ScanSurfaceView : FrameLayout {
         publicationPending.set(0)
         lastAnalysisNs = 0L
         frameRate.reset()
-        val previewBuilder = Preview.Builder()
+        fun freshPreview() = Preview.Builder()
             .setTargetResolution(if(use720p) android.util.Size(1280, 720) else previewSize)
+        var previewBuilder = freshPreview()
+        try {
+        if(stabilizationEnabled) {
         val interop = Camera2Interop.Extender(previewBuilder)
         // Prefer optical stabilization. Some Samsung HALs cannot combine OIS
         // and EIS: enable ONE supported mode instead of blindly forcing both.
@@ -200,6 +265,13 @@ internal class ScanSurfaceView : FrameLayout {
             }
             else -> Log.d("CameraFPS", "Stabilization: unavailable; no unsupported request sent")
         }
+        }
+        } catch(exc: Exception) {
+            stabilizationEnabled = false
+            previewBuilder = freshPreview() // discard even partially applied options
+            diagnostic("CameraStab: OIS/EIS failed, using default")
+        }
+        val interop = Camera2Interop.Extender(previewBuilder)
         interop.setSessionCaptureCallback(object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
                 if(generation != cameraGeneration) return
@@ -211,7 +283,7 @@ internal class ScanSurfaceView : FrameLayout {
                         use720p = true
                         Log.d("CameraFPS", "Sustained FPS < 20: reducing preview to 1280x720; still capture unchanged")
                         cancelAutoCapture()
-                        bindCamera()
+                        try { bindWithRecovery() } catch(exc: Exception) { reportOpenError(exc) }
                     }
                 }
             }
@@ -263,6 +335,21 @@ internal class ScanSurfaceView : FrameLayout {
         }
 
         camera = cameraProvider!!.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageAnalysis, imageCapture)
+        diagnostic("Camera: bound (stabilization=$stabilizationEnabled, generation=$generation)")
+        camera?.cameraInfo?.cameraState?.observe(lifecycleOwner) { state ->
+            if(generation != cameraGeneration) return@observe
+            if(state.error != null && stabilizationEnabled && !defaultRetryUsed) {
+                defaultRetryUsed = true
+                stabilizationEnabled = false
+                diagnostic("CameraStab: OIS/EIS failed, using default")
+                viewFinder.post {
+                    if(generation == cameraGeneration && isAttachedToWindow &&
+                        lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        try { bindWithRecovery() } catch(exc: Exception) { reportOpenError(exc) }
+                    }
+                }
+            } else if(state.error != null) diagnostic("Camera: state error ${state.error?.code}")
+        }
     }
 
     private data class Detection(val width: Float, val height: Float, val points: Array<Point>, val valid: Boolean)
@@ -381,14 +468,34 @@ internal class ScanSurfaceView : FrameLayout {
         Toast.makeText(context, "لطفاً دوربین را ثابت نگه دارید و دوباره عکس بگیرید", Toast.LENGTH_LONG).show()
     }
 
-    override fun onDetachedFromWindow() {
+    private fun cleanupCamera() {
+        cameraGeneration++ // invalidate queued callbacks BEFORE unbinding
         cancelAutoCapture()
         captureJob?.cancel()
-        cameraGeneration++
+        captureJob = null
         imageAnalysis?.clearAnalyzer()
-        cameraProvider?.unbind(preview, imageAnalysis, imageCapture)
-        analysisExecutor?.shutdownNow()
+        if(::lifecycleOwner.isInitialized) camera?.cameraInfo?.cameraState?.removeObservers(lifecycleOwner)
+        preview?.setSurfaceProvider(null)
+        cameraProvider?.unbindAll()
+        analysisExecutor?.shutdown() // allow in-flight native work to finish and close its ImageProxy
         analysisExecutor = null
+        imageAnalysis = null
+        preview = null
+        imageCapture = null
+        camera = null
+        cameraProvider = null
+        publicationPending.set(0)
+        isCapturing = false
+        clearAndInvalidateCanvas()
+        diagnostic("Camera: cleanup complete, executor shutdown")
+    }
+
+    override fun onDetachedFromWindow() {
+        startRequested = false
+        cleanupCamera()
+        if(observerInstalled) lifecycleOwner.lifecycle.removeObserver(sessionObserver)
+        observerInstalled = false
+        if(activeView?.get() === this) activeView = null
         super.onDetachedFromWindow()
     }
 

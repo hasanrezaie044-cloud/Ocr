@@ -79,6 +79,25 @@ class FormOcrApp : Application() {
         // Before anything else: capture crashes with their stack trace, so a
         // user who only has the phone in hand can still hand us evidence.
         CrashLog.install(this)
+        com.zynksoftware.documentscanner.ui.components.scansurface.CameraSessionRecovery.installLogger {
+            ir.atieh.formocr.pipeline.AppLog.add(it)
+        }
+        val sessionMarker = ir.atieh.formocr.pipeline.SessionMarker(java.io.File(cacheDir, "foreground-session-active"))
+        if(sessionMarker.begin()) {
+            ir.atieh.formocr.pipeline.AppLog.add("Session: previous session crashed, resetting camera state")
+            ir.atieh.formocr.pipeline.AppLog.add("Session: unclean foreground exit (crash or OS kill); process-owned images/executors are not reused")
+            com.zynksoftware.documentscanner.ui.components.scansurface.CameraSessionRecovery.reset()
+        }
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            private var started = 0
+            override fun onActivityStarted(activity: android.app.Activity) { if(started++ == 0) sessionMarker.begin() }
+            override fun onActivityStopped(activity: android.app.Activity) { if(--started == 0) sessionMarker.end() }
+            override fun onActivityCreated(activity: android.app.Activity, state: android.os.Bundle?) {}
+            override fun onActivityResumed(activity: android.app.Activity) {}
+            override fun onActivityPaused(activity: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(activity: android.app.Activity, state: android.os.Bundle) {}
+            override fun onActivityDestroyed(activity: android.app.Activity) {}
+        })
         // A frozen main thread cannot record anything itself; a second thread
         // can.  See MainThreadGuard -- this is what turns "the app hangs and
         // shows nothing" into a stack trace.

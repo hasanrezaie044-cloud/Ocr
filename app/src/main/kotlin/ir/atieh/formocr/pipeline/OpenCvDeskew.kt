@@ -32,14 +32,18 @@ internal object OpenCvDeskew {
                 if (angle < -90) angle += 180.0
                 if (abs(angle) <= 12.0) angles += angle to hypot(dx, dy)
             }
-            if (angles.size < 3) {
-                AppLog.add("صاف‌کردن OpenCV: خط افقی کافی نبود؛ تصویر تغییر نکرد")
+            if (angles.isEmpty()) {
+                AppLog.add("Deskew: skipped (only 0 lines, angle=unknown°)")
                 return page
             }
             val sorted = angles.sortedBy { it.first }
             val half = sorted.sumOf { it.second } / 2
             var accumulated = 0.0
             val angle = sorted.first { accumulated += it.second; accumulated >= half }.first
+            if (!DeskewGuard.accepts(angles.size, angle)) {
+                AppLog.add("Deskew: skipped (only ${angles.size} lines, angle=${angle}°)")
+                return page
+            }
             AppLog.add("صاف‌کردن OpenCV: زاویه=%.3f°، خط=%d".format(angle, angles.size))
             if (abs(angle) <= .3) return page
             // Expanded white canvas preserves corner cells, not a clipped fixed-size rotation.

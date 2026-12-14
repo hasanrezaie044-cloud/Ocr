@@ -366,6 +366,10 @@ object PageLocator {
         val touchesT = r.minY <= 1
         val touchesB = r.maxY >= h - 2
         val touches = listOf(touchesL, touchesR, touchesT, touchesB).count { it }
+        if (bboxArea >= w * h * 0.95f) {
+            AppLog.add("BrightArea: full frame, skipping crop")
+            return null // no extent crop: caller retains full image / independent outline evidence
+        }
         if (touches >= 4) return no("ناحیهٔ روشن تمام کادر را گرفته — کادری برای برش نمانده")
         if (bboxArea >= w * h * 0.985f) return no("جعبهٔ ناحیهٔ روشن ۹۸٫۵٪ کادر یا بیشتر است — برشی نمی‌ماند")
 

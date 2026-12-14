@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -116,10 +117,17 @@ fun LayoutEditorScreen(vm: TrainingViewModel, onBack: () -> Unit) {
     var labelMode by remember { mutableStateOf(true) }
     var labelling by remember { mutableStateOf<CellSpan?>(null) }
 
+    DisposableEffect(vm) {
+        onDispose { vm.releaseLabPage() }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         busy = true
         scope.launch {
+            bitmap = null
+            page = null
+            vm.releaseLabPage()
             val loaded = vm.loadLayoutPage(uri)
             if (loaded == null) {
                 note = "تصویر خوانده نشد."

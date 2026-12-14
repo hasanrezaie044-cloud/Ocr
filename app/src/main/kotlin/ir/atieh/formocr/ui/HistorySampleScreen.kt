@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -34,7 +35,26 @@ internal fun HistorySampleScreen(records: List<Record>, record: Record?, cells: 
     var saving by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var bitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(page, selectedId) { bitmap = null; page?.let { bitmap = withContext(Dispatchers.Default) { it.previewBitmap() } } }
+    fun releasePreview() {
+        bitmap?.asAndroidBitmap()?.let {
+            if(!it.isRecycled) it.recycle()
+            ir.atieh.formocr.pipeline.AppLog.add("Lab: released page bitmap, heap=${Runtime.getRuntime().totalMemory()/1024/1024}MB")
+        }
+        bitmap = null
+    }
+    DisposableEffect(Unit) { onDispose { releasePreview() } }
+    LaunchedEffect(page, selectedId) {
+        releasePreview()
+        var candidate: ImageBitmap? = null
+        try {
+            if(page != null) {
+                withContext(Dispatchers.Default) { candidate = page.previewBitmap(1400) }
+                bitmap = candidate
+            }
+        } finally {
+            if(candidate !== bitmap) candidate?.asAndroidBitmap()?.recycle()
+        }
+    }
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("افزودن نمونه از تصویر", style = MaterialTheme.typography.titleLarge)
         if(records.isEmpty()) Text("ابتدا یک فرم اسکن کنید")

@@ -126,6 +126,24 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
     /** A page the user is annotating: the pixels and a bitmap of the same frame. */
     data class LayoutPage(val gray: Gray, val bitmap: Bitmap)
 
+    private var ownedLabPage: LayoutPage? = null
+    private var labPageGeneration = 0
+    @Synchronized private fun labGeneration() = labPageGeneration
+    @Synchronized fun releaseLabPage() {
+        labPageGeneration++
+        ownedLabPage?.bitmap?.let { bitmap ->
+            if(!bitmap.isRecycled) bitmap.recycle()
+            AppLog.add("Lab: released page bitmap, heap=${Runtime.getRuntime().totalMemory()/1024/1024}MB")
+        }
+        ownedLabPage = null
+    }
+    @Synchronized private fun ownLabPage(page: Gray, generation: Int): LayoutPage {
+        if(generation != labPageGeneration) throw kotlinx.coroutines.CancellationException("Lab page closed/replaced")
+        releaseLabPage()
+        return LayoutPage(page, page.previewBitmap(1600).asAndroidBitmap()).also { ownedLabPage = it }
+    }
+    override fun onCleared() { releaseLabPage(); super.onCleared() }
+
     /**
      * The starting structure for one document.
      *
@@ -161,6 +179,7 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
      * first removes the whole class of mismatch rather than an index offset.
      */
     suspend fun loadLayoutPage(uri: Uri): LayoutPage? = withContext(Dispatchers.IO) {
+        val generation = labGeneration()
         runCatching {
             // ImageLoader applies the EXIF rotation, the PDF rasterisation and
             // the working-width cap the rest of the app uses, so the editor
@@ -175,7 +194,7 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
             val page = runCatching { ScanPipeline.run(upright, allowExtent = true, deskew = ir.atieh.formocr.pipeline.OpenCvDeskew::apply) }.getOrNull()?.rectified
                 ?: upright
             AppLog.add("آزمایشگاه: برگهٔ ویرایش ${page.w}x${page.h} (همان فریم OCR)")
-            LayoutPage(page, page.previewBitmap(1600).asAndroidBitmap())
+            ownLabPage(page, generation)
         }.getOrNull()
     }
 
@@ -536,6 +555,8 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
      * rectangle the pipeline itself measured.  Nothing is invented — the crop
      * comes from the stored page photograph.
      */
+    private val samplePageMutex = kotlinx.coroutines.sync.Mutex()
+
     fun addCellSample(
         recordId: Long,
         imagePath: String?,
@@ -554,7 +575,8 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         viewModelScope.launch {
-            val result = runCatching { withContext(Dispatchers.IO) {
+            val result = runCatching { withContext(Dispatchers.IO) { samplePageMutex.lock()
+                try {
                 // Prefer the already-open page. No Binder/Bundle bitmap size limit,
                 // no disk reload after navigation, and geometry keeps its scale.
                 if(memoryPage != null && !imagePath.isNullOrBlank()) {
@@ -575,6 +597,10 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
                         .put("right", cell.cellRight).put("bottom", cell.cellBottom).toString(),
                     pagePath = imagePath?.let { "pages/" + File(it).name }
                 ))
+                } finally {
+                    samplePageMutex.unlock()
+                    AppLog.add("Lab: released sample page reference, heap=${Runtime.getRuntime().totalMemory()/1024/1024}MB (review page borrowed, not recycled)")
+                }
             } }
             val message = result.fold(
                 onSuccess = { refresh(); "نمونه با موفقیت ذخیره شد" },
@@ -1036,9 +1062,10 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Reopens a page that was imported in an earlier session. */
     suspend fun loadPageFromFile(relativePath: String): LayoutPage? = withContext(Dispatchers.IO) {
+        val generation = labGeneration()
         runCatching {
             val gray = SampleStorage.load(root, relativePath) ?: return@withContext null
-            LayoutPage(gray, gray.previewBitmap(1600).asAndroidBitmap())
+            ownLabPage(gray, generation)
         }.getOrNull()
     }
 
