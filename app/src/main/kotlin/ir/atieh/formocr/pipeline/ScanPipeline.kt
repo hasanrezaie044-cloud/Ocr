@@ -158,7 +158,7 @@ object ScanPipeline {
          */
         presentMode: ScanMode = ScanMode.SMART,
         /** Android callers inject native Hough/warpAffine; JVM fixtures remain native-free. */
-        deskew: (Gray) -> Gray = Deskew::autoRotate
+        deskew: ((Gray) -> Gray)? = null
     ): Result {
         val t0 = System.currentTimeMillis()
         val notes = ArrayList<String>(6)
@@ -317,7 +317,8 @@ object ScanPipeline {
         // Perspective follows the paper; this residual pass follows the printed table.
         // Native implementation thresholds first, estimates horizontal Hough lines,
         // then rotates the evidence. All later images and geometry share this frame.
-        val straightened = deskew(rectified)
+        val straightened = deskew?.invoke(rectified)
+            ?: if (quad != null) Deskew.autoRotate(rectified) else rectified
         if (straightened !== rectified) notes.add("چرخش خطوط جدول اصلاح شد")
         rectified = straightened
         if (rectified.w < 300 || rectified.h < 300) {

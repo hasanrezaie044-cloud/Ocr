@@ -23,8 +23,10 @@ class OpenCvDeskewTest {
             assertTrue(result.w >= page.w && result.h >= page.h)
             // The central printed rule must have the same y across the table.
             fun darkest(x: Int): Int {
-                val center = result.h / 2
-                return (center - 8..center + 8).minByOrNull { y -> result[x, y] }!!
+                val target = (470 + (result.h - page.h) / 2.0).roundToInt()
+                val y = (target - 6..target + 6).minByOrNull { y -> result[x, y] }!!
+                assertTrue("must find actual ink, not matching white pixels", result[x, y] < 100)
+                return y
             }
             assertTrue(abs(darkest(300) - darkest(result.w - 300)) <= 2)
             assertEquals(255, result[0, 0])
