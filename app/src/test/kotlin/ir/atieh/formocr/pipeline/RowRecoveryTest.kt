@@ -37,4 +37,33 @@ class RowRecoveryTest {
         assertNull(RowRecovery.warning(50, 50))
         assertNotNull(RowRecovery.warning(48, 50))
     }
+    @Test fun fortyMeasuredRowsAreNeverExpandedEvenWithLargeFinalGap() {
+        val lines = (0..39).map { 20 + it*20 } + 860
+        assertEquals(40, lines.size-1)
+        assertEquals(lines, RowRecovery.interpolate(lines))
+        for(count in listOf(41,42,50)) {
+            val many = (0 until count).map { 20 + it*20 } + (count*20+60)
+            assertEquals(many, RowRecovery.interpolate(many))
+        }
+    }
+    @Test fun interpolationRequiresContentInEveryProposedBand() {
+        val lines = (0..38).map { 20+it*20 } + 840
+        assertEquals(lines, RowRecovery.interpolate(lines) { a,_ -> a < 780 })
+        assertEquals(40, RowRecovery.interpolate(lines) { _,_ -> true }.size-1)
+    }
+    @Test fun fortyRealRowsAndThreeWhitespaceRowsTrimToForty() {
+        val lines = (0..43).map { 20+it*20 }
+        assertEquals(lines.take(41), RowRecovery.trimTrailingWhitespace(lines) { a,_ -> a < 820 })
+        assertEquals(lines, RowRecovery.trimTrailingWhitespace(lines) { _,_ -> true })
+    }
+    @Test fun verticalRulesAndDustAreNotCellContentButTextIs() {
+        val ink = Gray.of(120,100,0)
+        val rules = listOf(10,50,100)
+        for(x in rules) for(y in 0 until 100) ink[x,y] = 255
+        for(x in 10..100) { ink[x,20]=255; ink[x,80]=255 }
+        ink[30,40]=255
+        assertFalse(RowRecovery.hasCellContent(ink,rules,20,80))
+        for(y in 35..43) for(x in 27..32) ink[x,y]=255
+        assertTrue(RowRecovery.hasCellContent(ink,rules,20,80))
+    }
 }

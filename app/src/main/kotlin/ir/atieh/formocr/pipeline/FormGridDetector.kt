@@ -387,11 +387,6 @@ class FormGridDetector(
                     "خطوط اندازه‌گیری‌شده جابه‌جا نشدند"
             )
         }
-        if(robust) {
-            val measured = mergedTops.size - 1
-            mergedTops = RowRecovery.interpolate(mergedTops)
-            if(mergedTops.size - 1 > measured) AppLog.add("Detected $measured rows but span suggests ${mergedTops.size - 1}; interpolated ${mergedTops.size - 1 - measured} missing rows.")
-        }
         var rows = mergedTops.size - 1
         // The form has 28-42 data rows, depending on the month, but the table
         // engine is deliberately not specialised to it: any ruled table with
@@ -442,6 +437,15 @@ class FormGridDetector(
             return null
         }
 
+        if(robust) {
+            val measured = mergedTops.size - 1
+            mergedTops = RowRecovery.interpolate(mergedTops) { a,b -> RowRecovery.hasCellContent(ink, vRules, a,b) }
+            if(mergedTops.size - 1 > measured) AppLog.add("Detected $measured rows but span suggests ${mergedTops.size - 1}; interpolated ${mergedTops.size - 1 - measured} missing rows.")
+            rows = mergedTops.size - 1
+            yBottom = mergedTops.last()
+            pitch = (yBottom-yTop).toDouble()/rows
+        }
+
         // ---- table extent from the vertical rules ------------------------
         //
         // Root cause of the missing row: the row ladder is built from the
@@ -461,7 +465,8 @@ class FormGridDetector(
         var recoveredBottom = false
         val extent = verticalRuleExtent(ink, vRules)
         if (robust && mergedTops.size in 3..6 && extent != null && vRules.size >= 3) {
-            val expanded = RowRecovery.extend(mergedTops, extent[0], extent[1], gray.h)
+            val supportedBottom = if(RowRecovery.hasCellContent(ink, vRules, yBottom, extent[1])) extent[1] else yBottom
+            val expanded = RowRecovery.extend(mergedTops, extent[0], supportedBottom, gray.h)
             recoveredTop = expanded.first() < mergedTops.first()
             recoveredBottom = expanded.last() > mergedTops.last()
             if(expanded.size > mergedTops.size) {
@@ -479,7 +484,7 @@ class FormGridDetector(
             // text column mistaken for a rule, and adding a boundary there
             // would invent rows -- the opposite of the bug being fixed.
             if (bottom > yBottom + 0.5 * pitch && bottom <= yBottom + 1.6 * pitch &&
-                bottom <= gray.h - 2
+                bottom <= gray.h - 2 && RowRecovery.hasCellContent(ink, vRules, yBottom, bottom)
             ) {
                 mergedTops = mergedTops + bottom
                 recoveredBottom = true
@@ -505,6 +510,20 @@ class FormGridDetector(
                         "pitch=${"%.1f".format(pitch)})؛ " +
                         "خط افقی آن مرز در تصویر پیدا نشده بود"
                 )
+            }
+        }
+
+        if(robust) {
+            val trimmed = RowRecovery.trimTrailingWhitespace(mergedTops) { a,b ->
+                RowRecovery.hasCellContent(ink, vRules, a,b)
+            }
+            if(trimmed.size < mergedTops.size) {
+                AppLog.add("جدول: ${mergedTops.size - trimmed.size} ردیف سفید انتهایی حذف شد")
+                mergedTops = trimmed
+                rows = trimmed.size - 1
+                yBottom = trimmed.last()
+                pitch = (yBottom-yTop).toDouble()/rows
+                recoveredBottom = false
             }
         }
 
