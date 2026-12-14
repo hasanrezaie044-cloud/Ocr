@@ -159,17 +159,17 @@ jobs:
           if [ -n "$CARD" ]; then
             mkdir -p baseline/run && cp "$CARD" baseline/run/model_card.json && BASELINE="--baseline baseline/run"
           fi
-          mkdir -p runs
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/runs"
           set +e
           python tools/training/train_text.py \
             --dataset "$(realpath "$DATASET")" --target "$TARGET" \
-            --out "runs/${TARGET}" --epochs "${EPOCHS:-12}" ${BASELINE:+"$BASELINE"} \
+            --out "$GITHUB_WORKSPACE/artifacts/runs/${TARGET}" --epochs "${EPOCHS:-12}" ${BASELINE:+"$BASELINE"} \
             | tee "$RUNNER_TEMP/train.log"
           STATUS=${PIPESTATUS[0]}
           set -e
           # A refused run (not enough data) writes REFUSED.txt and exits 2.
-          if [ -f "runs/${TARGET}/REFUSED.txt" ]; then
-            REFUSAL=$(head -c 600 "runs/${TARGET}/REFUSED.txt" | tr '\n' ' ')
+          if [ -f "$GITHUB_WORKSPACE/artifacts/runs/${TARGET}/REFUSED.txt" ]; then
+            REFUSAL=$(head -c 600 "$GITHUB_WORKSPACE/artifacts/runs/${TARGET}/REFUSED.txt" | tr '\n' ' ')
             echo "::error::training refused: ${REFUSAL}"
             exit 1
           fi
@@ -179,13 +179,39 @@ jobs:
             exit "$STATUS"
           fi
 
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - name: Verify model was created
+        env:
+          TARGET: ${{ needs.validate.outputs.target }}
+        run: |
+          set -euo pipefail
+          RUN="$GITHUB_WORKSPACE/artifacts/runs/$TARGET"
+          for file in model.onnx charset.txt model_card.json; do
+            test -s "$RUN/$file" || {
+              echo "::error::Training did not create $RUN/$file"
+              ls -la "$RUN" 2>&1 || true
+              exit 1
+            }
+          done
+          ls -la "$RUN"
+
+      # A single directory is the artifact root: downloading into artifacts/runs
+      # restores <target>/model.onnx. Never mix runner.temp into this upload:
+      # upload-artifact chooses the least common ancestor of all input paths.
+      - name: Upload trained run
+        uses: actions/upload-artifact@v4
         with:
           name: training-run
+          path: ${{ github.workspace }}/artifacts/runs/
+          if-no-files-found: error
+
+      - name: Upload training diagnostics
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: training-diagnostics
           path: |
-            runs/**
             ${{ runner.temp }}/train.log
+            ${{ github.workspace }}/artifacts/runs/**/REFUSED.txt
           if-no-files-found: warn
 
   evaluate:
@@ -209,7 +235,22 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: training-run
-          path: artifacts
+          path: ${{ github.workspace }}/artifacts/runs/
+
+      - name: Ensure ONNX model exists
+        env:
+          TARGET: ${{ needs.validate.outputs.target }}
+        run: |
+          set -euo pipefail
+          RUN="$GITHUB_WORKSPACE/artifacts/runs/$TARGET"
+          for file in model.onnx charset.txt model_card.json; do
+            test -s "$RUN/$file" || {
+              echo "::error::$RUN/$file missing from training-run artifact"
+              ls -la "$RUN" 2>&1 || true
+              find "$GITHUB_WORKSPACE/artifacts" -maxdepth 6 -type f -print 2>/dev/null || true
+              exit 1
+            }
+          done
 
       - name: Verify the exported graph with ONNX Runtime
         id: verify
@@ -217,7 +258,7 @@ jobs:
           TARGET: ${{ needs.validate.outputs.target }}
         run: |
           set -euo pipefail
-          RUN="artifacts/runs/${TARGET}"
+          RUN="$GITHUB_WORKSPACE/artifacts/runs/${TARGET}"
           python tools/training/verify_onnx.py \
             --model "$RUN/model.onnx" --charset "$RUN/charset.txt" \
             --report "$RUN/verify.json" | tee "$RUNNER_TEMP/verify.log"
@@ -229,8 +270,8 @@ jobs:
           TARGET: ${{ needs.validate.outputs.target }}
         run: |
           set -euo pipefail
-          RUN="artifacts/runs/${TARGET}"
-          python tools/training/gate_check.py --run "artifacts/runs/${TARGET}" | tee "$RUNNER_TEMP/gate.txt"
+          RUN="$GITHUB_WORKSPACE/artifacts/runs/${TARGET}"
+          python tools/training/gate_check.py --run "$RUN" | tee "$RUNNER_TEMP/gate.txt"
 
       - uses: actions/upload-artifact@v4
         if: always()

@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+from pathlib import Path
 import sys
 import time
 
@@ -32,6 +33,11 @@ EXPECTED_OUTPUT_RANK = 3
 
 def verify(model_path: str, charset_path: str | None, infer: bool = True) -> dict:
     report: dict = {"model": model_path, "ok": False, "problems": [], "notes": []}
+    for label, path in (("model", model_path), ("charset", charset_path)):
+        if path is not None and not Path(path).is_file():
+            report["problems"].append(f"{label} file is missing: {path}; check training artifact upload/download paths")
+    if report["problems"]:
+        return report
     try:
         import onnxruntime as ort
     except Exception as exc:  # pragma: no cover - CI installs it
@@ -137,6 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     text = json.dumps(report, ensure_ascii=False, indent=2)
     print(text)
     if args.report:
+        Path(args.report).parent.mkdir(parents=True, exist_ok=True)
         with open(args.report, "w", encoding="utf-8") as handle:
             handle.write(text + "\n")
     if report["ok"]:

@@ -67,14 +67,29 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: training-run
-          path: artifacts
+          path: ${{ github.workspace }}/artifacts/runs/
+
+      - name: Ensure ONNX model exists
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          RUN="$GITHUB_WORKSPACE/artifacts/runs/$TARGET"
+          for file in model.onnx charset.txt model_card.json; do
+            test -s "$RUN/$file" || {
+              echo "::error::$RUN/$file missing from training-run artifact"
+              ls -la "$RUN" 2>&1 || true
+              find "$GITHUB_WORKSPACE/artifacts" -maxdepth 6 -type f -print 2>/dev/null || true
+              exit 1
+            }
+          done
 
       - name: Verify before publishing (again, on purpose)
         env:
           TARGET: ${{ inputs.target }}
         run: |
           set -euo pipefail
-          RUN="artifacts/runs/${TARGET}"
+          RUN="$GITHUB_WORKSPACE/artifacts/runs/${TARGET}"
           python tools/training/verify_onnx.py \
             --model "$RUN/model.onnx" --charset "$RUN/charset.txt" \
             --report "dist-verify.json"
