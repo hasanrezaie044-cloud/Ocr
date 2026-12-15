@@ -86,3 +86,51 @@ No recognition/model files, thresholds, preprocessing policy, crop dimensions/in
 physical-row logic, column/header policy, zero/date policy, camera implementation,
 model-management architecture, Room schema, dependencies or permissions were changed.
 No Phase 2 extraction/recognition changes were started.
+
+## Final verification
+
+Final source commit: `8f2c7595d22196b4e548d715bd06e521008c3927`.
+Android CI: https://github.com/hasanrezaie044-cloud/Ocr/actions/runs/49508995718
+All five jobs succeeded, including debug/release unit suites, instrumentation Kotlin
+compilation, evaluation, layout training and training pipeline checks.
+CI reports **1,072 unit-test executions, 0 failures, 0 errors**. The 15 new JVM test
+methods execute in debug and release variants (30 additional executions over baseline).
+The added Room instrumentation test compiled; it was **not executed** on a device.
+Intermediate runs superseded by source updates were cancelled; the final run is green.
+
+Release APK: https://github.com/hasanrezaie044-cloud/Ocr/releases/download/latest/formocr-8f2c759.apk
+- 73,258,103 bytes; arm64-v8a.
+- Existing version 1.20.0 / code 66 retained (no unrelated version change).
+- Signature verification passed against the existing pinned distribution certificate.
+- CI-generated verification commit: `17c6c77` (metadata/benchmark artifacts only).
+
+Final local rerun: layout 12 passed; training 41 passed / 4 skipped; agent suite
+25 passed / 1 pre-existing dependency-decision failure. No local Java toolchain,
+Android emulator or physical device was available. No device-validation claim.
+The separate Agent workflow remains red; Android CI and Release build are green.
+
+### Exact changed files (relative to baseline)
+
+Implementation:
+- `app/src/main/kotlin/ir/atieh/formocr/data/TableGeometryStore.kt`
+- `app/src/main/kotlin/ir/atieh/formocr/pipeline/GeometryRunSnapshot.kt`
+- `app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt`
+- `app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrRunOwnership.kt`
+- `app/src/main/kotlin/ir/atieh/formocr/pipeline/TableGeometry.kt`
+- `app/src/main/kotlin/ir/atieh/formocr/ui/AppState.kt`
+- `app/src/main/kotlin/ir/atieh/formocr/ui/TrainingViewModel.kt`
+
+Tests:
+- `app/src/test/kotlin/ir/atieh/formocr/pipeline/GeometryResultSnapshotTest.kt`
+- `app/src/test/kotlin/ir/atieh/formocr/pipeline/GeometryRunSafetyTest.kt`
+- `app/src/test/kotlin/ir/atieh/formocr/pipeline/OcrRunOwnershipTest.kt`
+- `app/src/androidTest/kotlin/ir/atieh/formocr/data/OcrRunTransactionTest.kt`
+
+Documentation and automatically generated CI evidence:
+- `docs/GEOMETRY-RESULT-SAFETY-PHASE1.md`
+- `RELEASE-VERIFICATION.md`
+- `eval/SCANNER-BENCHMARK.md`
+- `eval/corners.json`
+
+Earlier untracked audit reports and the earlier clean-room proposal were neither
+edited nor committed as part of Phase 1.
