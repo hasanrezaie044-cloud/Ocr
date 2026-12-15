@@ -1,0 +1,67 @@
+{
+  "parity_by_variant": {
+    "box_cv_compatible": {
+      "compared": 0,
+      "max_abs_error": null
+    },
+    "gaussian_cv_compatible": {
+      "compared": 0,
+      "max_abs_error": null
+    }
+  },
+  "summary": {
+    "runtime": {
+      "n": 334,
+      "nominal_correct": 277,
+      "improved": 0,
+      "regressed": 0,
+      "stress_cells": 307,
+      "correct_all_tested_offsets": 190
+    },
+    "box_cv_compatible": {
+      "n": 334,
+      "nominal_correct": 294,
+      "improved": 20,
+      "regressed": 3,
+      "stress_cells": 307,
+      "correct_all_tested_offsets": 206
+    },
+    "gaussian_cv_compatible": {
+      "n": 334,
+      "nominal_correct": 299,
+      "improved": 26,
+      "regressed": 4,
+      "stress_cells": 307,
+      "correct_all_tested_offsets": 222
+    }
+  },
+  "tested_offsets": [
+    [
+      0,
+      0
+    ],
+    [
+      -2,
+      0
+    ],
+    [
+      2,
+      0
+    ],
+    [
+      0,
+      -2
+    ],
+    [
+      0,
+      2
+    ]
+  ],
+  "parity": {
+    "compared": 0,
+    "max_abs_error": null,
+    "bitwise_equal": 0
+  },
+  "helper_sha256": "e9b5a322c42166d3fac33ab60f5ef310417a012fb8f21c80caeac68513165489",
+  "limits": "Offline JVM candidate, not Android source set. Gaussian map remains OpenCV Python; weighted resize is Kotlin. Same previously-seen Persian crops, no held-out Test or release gate bypass."
+}
