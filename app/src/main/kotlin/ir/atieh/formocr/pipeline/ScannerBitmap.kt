@@ -15,13 +15,23 @@ fun loadScannerBitmap(context: Context, uri: Uri): Bitmap {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
     require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Invalid scanner image" }
-    var sample = 1
-    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > ScanPipeline.MAX_WARP_LONG_EDGE) sample *= 2
-    val bitmap = context.contentResolver.openInputStream(uri)?.use {
-        BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+    val plan = ScannerDecodePlan.compute(bounds.outWidth, bounds.outHeight,
+        Runtime.getRuntime().maxMemory(), ScanPipeline.MAX_WARP_LONG_EDGE)
+    AppLog.add("Capture decode budget: sample=${plan.sample}, target=${plan.width}x${plan.height}, estimatedPeakMB=${plan.peakBytes / (1024 * 1024)}")
+    var bitmap = context.contentResolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = plan.sample })
     } ?: error("Cannot decode scanner image")
     // BitmapFactory never applies EXIF itself; one explicit transform preserves the full frame.
     try {
+        // Use the actual decoded dimensions for rounding and aspect preservation.
+        val scale = minOf(1.0, ScanPipeline.MAX_WARP_LONG_EDGE.toDouble() / maxOf(bitmap.width, bitmap.height))
+        if (scale < 1.0) {
+            val scaled = Bitmap.createScaledBitmap(bitmap,
+                (bitmap.width * scale).toInt().coerceAtLeast(1),
+                (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+            if (scaled !== bitmap) bitmap.recycle()
+            bitmap = scaled
+        }
         val exif = context.contentResolver.openInputStream(uri)?.use { ExifInterface(it) }
             ?: error("Cannot read camera image orientation")
         AppLog.add("Capture decode: JPEG=${bounds.outWidth}x${bounds.outHeight}, sampled=${bitmap.width}x${bitmap.height}, EXIF=${exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)}, rotation=${exif.rotationDegrees}, flipped=${exif.isFlipped}")
