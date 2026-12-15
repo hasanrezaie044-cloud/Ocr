@@ -915,7 +915,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val loaded = withContext(Dispatchers.IO) {
                     if (path == null) null
                     else runCatching {
-                        ImageLoader.fromFile(
+                        ImageLoader.fromStoredPage(
                             java.io.File(java.io.File(appCtx.filesDir, "pages"), path)
                         )
                     }.getOrElse { t ->
@@ -927,7 +927,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Keep cell overlays in the stored page's coordinate system.
                 _openImage.value = loaded?.gray
                 _openImageScale.value = loaded?.let {
-                    CellOverlayMath.pageToDecodedScale(it.originalWidth, it.gray.w)
+                    CellOverlayMath.pageToDecodedScale(it.originalWidth, it.gray.w).also { scale ->
+                        ir.atieh.formocr.pipeline.AppLog.add(
+                            "Review frame: stored=${it.originalWidth}x${it.originalHeight}, decoded=${it.gray.w}x${it.gray.h}, overlayScale=$scale")
+                    }
                 } ?: 1f
                 if (path != null && loaded == null) {
                     ir.atieh.formocr.pipeline.AppLog.add("تصویر ذخیره‌شدهٔ رکورد $id خوانده نشد: $path")

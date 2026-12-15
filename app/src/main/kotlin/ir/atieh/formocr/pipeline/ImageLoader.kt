@@ -162,6 +162,19 @@ object ImageLoader {
         return decodeFile(file, targetWidth)
     }
 
+    /** Stored evidence is already upright and in the OCR geometry frame.
+     * decodeFile may resize BEFORE finish(), so finish's dimensions cannot be
+     * used as the original geometry dimensions. Read those from the JPEG header.
+     * Do not route external imports through this stored-page contract.
+     */
+    fun fromStoredPage(file: File, targetWidth: Int = TARGET_WIDTH): Loaded? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val loaded = fromFile(file, targetWidth) ?: return null
+        return loaded.copy(originalWidth = bounds.outWidth, originalHeight = bounds.outHeight)
+    }
+
     // ------------------------------------------------------------------ format
 
     /** Read the actual dimensions so the UI can report them, not just "failed". */
