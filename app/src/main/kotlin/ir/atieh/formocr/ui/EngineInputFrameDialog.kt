@@ -3,6 +3,8 @@ package ir.atieh.formocr.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -71,15 +73,26 @@ fun EngineInputFrameDialog(source: Gray, rotation: Int, onDismiss: () -> Unit,
                 if (!automatic) {
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(width,{width=PersianText.toPersianDigits(it.filter { c -> PersianText.isDigit(c) }.take(4))},
-                            label={Text("عرض پیکسل")},singleLine=true,modifier=Modifier.weight(1f))
+                            label={Text("عرض پیکسل")},singleLine=true,modifier=Modifier.weight(1f),
+                            keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),
+                            colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Color.White,unfocusedTextColor=Color.White,focusedLabelColor=Color.White,unfocusedLabelColor=Color.LightGray))
                         OutlinedTextField(height,{height=PersianText.toPersianDigits(it.filter { c -> PersianText.isDigit(c) }.take(4))},
-                            label={Text("ارتفاع پیکسل")},singleLine=true,modifier=Modifier.weight(1f))
+                            label={Text("ارتفاع پیکسل")},singleLine=true,modifier=Modifier.weight(1f),
+                            keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),
+                            colors=OutlinedTextFieldDefaults.colors(focusedTextColor=Color.White,unfocusedTextColor=Color.White,focusedLabelColor=Color.White,unfocusedLabelColor=Color.LightGray))
                     }
                     Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
                         TextButton(onClick={width="۱۶۰۰";height="۲۲۴۰";zoom=1f;cx=.5f;cy=.5f}) { Text("سبک") }
                         TextButton(onClick={width="۲۰۰۰";height="۲۸۰۰";zoom=1f;cx=.5f;cy=.5f}) { Text("متعادل") }
                         TextButton(onClick={width="۲۲۰۰";height="۳۱۰۰";zoom=1f;cx=.5f;cy=.5f}) { Text("جزئیات") }
-                        TextButton(onClick={zoom=1f;cx=.5f;cy=.5f}) { Text("بازنشانی") }
+                        TextButton(onClick={
+                            current?.let { original ->
+                                val limit=min(1.0,min(3200.0/max(original.w,original.h),sqrt(8_000_000.0/(original.w.toDouble()*original.h))))
+                                width=PersianText.toPersianDigits((original.w*limit).roundToInt().coerceAtLeast(640).toString())
+                                height=PersianText.toPersianDigits((original.h*limit).roundToInt().coerceAtLeast(640).toString())
+                            }
+                            zoom=1f;cx=.5f;cy=.5f
+                        }) { Text("کامل") }
                     }
                     Slider(value=zoom,onValueChange={zoom=it},valueRange=1f..4f)
                 }
