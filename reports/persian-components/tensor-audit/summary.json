@@ -1,0 +1,50 @@
+{
+  "summary": {
+    "box_cv_compatible": {
+      "0.0": {
+        "n": 334,
+        "raw_exact": 276
+      },
+      "0.25": {
+        "n": 334,
+        "raw_exact": 284
+      },
+      "0.5": {
+        "n": 334,
+        "raw_exact": 286
+      },
+      "0.75": {
+        "n": 334,
+        "raw_exact": 288
+      },
+      "1.0": {
+        "n": 334,
+        "raw_exact": 294
+      }
+    },
+    "gaussian_cv_compatible": {
+      "0.0": {
+        "n": 334,
+        "raw_exact": 276
+      },
+      "0.25": {
+        "n": 334,
+        "raw_exact": 270
+      },
+      "0.5": {
+        "n": 334,
+        "raw_exact": 252
+      },
+      "0.75": {
+        "n": 334,
+        "raw_exact": 283
+      },
+      "1.0": {
+        "n": 334,
+        "raw_exact": 299
+      }
+    }
+  },
+  "input_results_sha256": "72c1326c5b7d1a1de7d79da9c70862691145647ba310b40ead1faa5ac4b62c6b",
+  "scope": "Fixed convex interpolation of normalized tensors, raw exact only; NOT actual preprocessing, not parser accuracy, not a product candidate. Previously seen Persian crops."
+}
