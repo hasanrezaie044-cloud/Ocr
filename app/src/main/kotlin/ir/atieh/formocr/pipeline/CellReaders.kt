@@ -32,13 +32,18 @@ class NumericReader(private val recognizer: DigitRecognizer) {
         return reading.text
     }
 
-    fun read(cell: Gray, column: TableColumn, row: Int): Result {
+    fun read(cell: Gray, column: TableColumn, row: Int,
+             observe: ((FloatArray?, DigitRecognizer.Reading?, Result) -> Unit)? = null): Result {
+        fun observed(result: Result, input: FloatArray? = null, reading: DigitRecognizer.Reading? = null): Result {
+            observe?.invoke(input, reading, result)
+            return result
+        }
         if (!CellPreparer.hasMeaningfulInk(cell, allowNumericZeroMarks = column.isNumeric)) {
             val zero = NumericCellParser.parse("", 0f, column, row, hasInk = false)
-            return Result(value = zero, blank = zero == null, note = zero?.note ?: "empty cell")
+            return observed(Result(value = zero, blank = zero == null, note = zero?.note ?: "empty cell"))
         }
         if (!recognizer.available) {
-            return Result(
+            return observed(Result(
                 value = FieldValue(
                     column = column,
                     row = row,
@@ -50,7 +55,7 @@ class NumericReader(private val recognizer: DigitRecognizer) {
                     note = "digit model unavailable: " + (recognizer.error ?: "not installed")
                 ),
                 blank = false
-            )
+            ))
         }
         val input = CellPreparer.toModelInput(cell)
         val reading = input?.let { recognizer.recognize(it) }
@@ -58,7 +63,7 @@ class NumericReader(private val recognizer: DigitRecognizer) {
             raw = reading?.text.orEmpty(), confidence = reading?.confidence ?: 0f,
             column = column, row = row, hasInk = true
         )
-        return Result(value = value, blank = false, note = value?.note)
+        return observed(Result(value = value, blank = false, note = value?.note), input, reading)
 
     }
 }
