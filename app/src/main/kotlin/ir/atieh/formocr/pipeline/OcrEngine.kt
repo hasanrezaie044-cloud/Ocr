@@ -508,6 +508,7 @@ class OcrEngine(context: Context) {
             AppLog.add("جدول: هر ۱۱ ستون داخل تصویر نیست؛ برش ناقص پذیرفته نشد")
             return null
         }
+        if (confirmedHere == null) grid = FormGridDetector.refinePrintedColumns(grid, deskewed)
         val strictForm = grid.templateMatched && grid.columns.size == 11
         // Only explicit printed header words can remove a leading band.
         // Neither template matching nor a missing date is header evidence.

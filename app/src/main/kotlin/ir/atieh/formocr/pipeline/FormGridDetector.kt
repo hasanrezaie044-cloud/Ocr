@@ -90,6 +90,64 @@ class FormGridDetector(
                 firstVisibleColumn = 0, tableLeft = full.first(), tableRight = full.last())
         }
 
+        /** Experimental still-frame refinement. Never resizes/warps the page or
+         * changes rows. Rejects partial/ambiguous evidence as a whole; caller
+         * preserves the original detector and all confirmed geometry.
+         */
+        internal fun refinePrintedColumns(grid: Grid, page: Gray): Grid {
+            if (!grid.templateMatched || grid.columnBounds.size != 12 || grid.columns.size != 11 ||
+                grid.rowTops.size < 21) return grid
+            val bounds = measuredColumnBounds(page, grid.columnBounds, grid.rowTops.first(), grid.rowTops.last())
+                ?: return grid
+            if (bounds.contentEquals(grid.columnBounds)) return grid
+            AppLog.add("هندسهٔ آزمایشی: ۱۲ مرز عمودی با پیکسل‌های همان فریم بازسنجی شد")
+            return grid.copy(columnBounds = bounds, tableLeft = bounds.first(), tableRight = bounds.last())
+        }
+
+        internal fun measuredColumnBounds(page: Gray, previous: IntArray, top: Int, bottom: Int): IntArray? {
+            if (previous.size != 12 || top < 0 || bottom >= page.h || bottom-top < 200 ||
+                previous.toList().zipWithNext().any { (a,b) -> b-a < 12 }) return null
+            val middle = (top+bottom)/2
+            val radius = min(40, max(8, (page.w*.022).roundToInt()))
+            val output = IntArray(12)
+            for (k in previous.indices) {
+                val candidates = mutableListOf<Pair<Int, Double>>()
+                for (x in max(2,previous[k]-radius)..min(page.w-3,previous[k]+radius)) {
+                    var best = 0.0
+                    for (slope in doubleArrayOf(-.005, 0.0, .005)) {
+                        var hits = 0
+                        var total = 0
+                        val bands = IntArray(4)
+                        val counts = IntArray(4)
+                        for (y in top..bottom step 4) {
+                            val xx = x + ((y-middle)*slope).roundToInt()
+                            if (xx < 1 || xx >= page.w-1) continue
+                            val band = min(3, (y-top)*4/(bottom-top+1))
+                            val dark = (xx-1..xx+1).any { page[it,y] < 180 }
+                            counts[band]++; total++
+                            if (dark) { hits++; bands[band]++ }
+                        }
+                        if (total > 0 && bands.indices.all { counts[it] > 0 && bands[it].toDouble()/counts[it] >= .45 }) {
+                            best = max(best, hits.toDouble()/total)
+                        }
+                    }
+                    if (best >= .65) candidates.add(x to best)
+                }
+                if (candidates.isEmpty()) return null
+                val peak = candidates.maxOf { it.second }
+                val supported = candidates.filter { it.second >= peak-.025 }.map { it.first }
+                // Two competing distant strokes are ambiguous, not permission to guess.
+                if (supported.last()-supported.first() > 10) return null
+                output[k] = supported[supported.size/2]
+            }
+            for (k in 1..11) {
+                val oldWidth = previous[k]-previous[k-1]
+                val width = output[k]-output[k-1]
+                if (width < 12 || width < oldWidth*.65 || width > oldWidth*1.35) return null
+            }
+            return output
+        }
+
         /** Repair only a measured double-height final band of the 40-row work form.
          * Never append a fictitious row outside the measured table borders.
          */
