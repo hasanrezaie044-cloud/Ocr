@@ -57,3 +57,7 @@ Python ONNX Runtime CPU successfully loaded the actual bundled model and produce
 ## Tests / release record
 
 New JVM tests cover heatmap peaks/failure, quad ordering/validation, geometry dimensions/cap, straight/coherent/spurious curve samples, real synthetic boundary evidence and remap, equal-luminance color edges, guidance and polygon IoU. Device-only test loads and runs the real native model and then calls the synthetic bitmap adapter; synthetic image detection may legitimately be null. Existing scanner bitmap test is updated only to invoke the now-suspending capture entry. CI and device execution status will be recorded after the build; do not infer device validation from compilation.
+
+### CI iteration 1
+
+Run 49488203982 stopped at Kotlin compilation: the new decoder initially reused the name `HeatmapCorners`, which already existed as a pure decoding helper (but was not wired to a capture model/session). Fixed by naming the model-contract-specific decoder `CaptureHeatmapDecoder`, preserving the old helper and its tests unchanged. This corrects the baseline: **runtime capture ML integration/model was missing; a heatmap utility already existed**. Existing `CornerRefiner` and `CaptureGeometry` utilities likewise remain intact. Also removed per-pixel object allocation in the eight-point remapper to avoid phone GC stalls. No failing build is offered as an APK.

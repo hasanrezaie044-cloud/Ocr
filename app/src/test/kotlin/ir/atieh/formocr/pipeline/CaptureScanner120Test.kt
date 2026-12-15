@@ -9,15 +9,15 @@ class CaptureScanner120Test {
     @Test fun heatmapFourPeaksMapToOriginalPixelCoordinates() {
         val data=FloatArray(4*25)
         intArrayOf(0,4,24,20).forEachIndexed { c,i -> data[c*25+i]=.9f }
-        val points=HeatmapCorners.decode(data,5,5,701,1001)!!
+        val points=CaptureHeatmapDecoder.decode(data,5,5,701,1001)!!
         assertEquals(listOf(0.0 to 0.0,700.0 to 0.0,700.0 to 1000.0,0.0 to 1000.0),points)
     }
     @Test fun heatmapRejectsWeakNonfiniteAndDuplicatePeaks() {
-        assertNull(HeatmapCorners.decode(FloatArray(100),5,5,700,1000))
+        assertNull(CaptureHeatmapDecoder.decode(FloatArray(100),5,5,700,1000))
         val data=FloatArray(100); for(c in 0..3) data[c*25]=.9f
-        assertNull(HeatmapCorners.decode(data,5,5,700,1000))
+        assertNull(CaptureHeatmapDecoder.decode(data,5,5,700,1000))
         data[2]=Float.NaN
-        assertNull(HeatmapCorners.decode(data,5,5,700,1000))
+        assertNull(CaptureHeatmapDecoder.decode(data,5,5,700,1000))
     }
     @Test fun validatesPortraitAndLandscape() {
         assertTrue(CaptureQuadValidation.validate(quad(),800,1100,true).accepted)

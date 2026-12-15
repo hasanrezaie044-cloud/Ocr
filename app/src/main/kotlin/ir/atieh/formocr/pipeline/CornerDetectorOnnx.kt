@@ -47,7 +47,7 @@ internal object CornerDetectorOnnx {
                             require(shape.size == 4 && shape[0] == 1L && shape[1] == 4L)
                             val data = FloatArray(shape.fold(1L) { a,b -> a*b }.toInt())
                             output.floatBuffer.get(data)
-                            HeatmapCorners.decode(data,shape[3].toInt(),shape[2].toInt(),bitmap.width,bitmap.height)
+                            CaptureHeatmapDecoder.decode(data,shape[3].toInt(),shape[2].toInt(),bitmap.width,bitmap.height)
                                 ?.map { Point(it.first,it.second) }
                                 ?: error("heatmap low confidence/nonfinite or duplicate peaks")
                         }
@@ -61,7 +61,7 @@ internal object CornerDetectorOnnx {
 }
 
 /** Pure decoder: four sigmoid channels, argmax, 0.26 confidence gate; endpoints map to pixel bounds. */
-internal object HeatmapCorners {
+internal object CaptureHeatmapDecoder {
     fun decode(data: FloatArray, w: Int, h: Int, imageW: Int, imageH: Int,
                threshold: Float = .26f): List<Pair<Double,Double>>? {
         if(w < 2 || h < 2 || imageW < 2 || imageH < 2 || data.size != 4*w*h) return null

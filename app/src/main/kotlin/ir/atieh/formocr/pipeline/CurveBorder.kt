@@ -79,12 +79,24 @@ internal object CurveBorder {
             if(!p.x.isFinite() || !p.y.isFinite() || dx.x*dy.y-dx.y*dy.x<=0) return null
         }
         val out=Gray.of(w,h)
-        for(y in 0 until h) for(x in 0 until w) {
-            val p=map(b,x.toDouble()/(w-1),y.toDouble()/(h-1))
-            if(p.x<0 || p.y<0 || p.x>=gray.w-1 || p.y>=gray.h-1) continue
-            val ix=p.x.toInt(); val iy=p.y.toInt(); val fx=p.x-ix; val fy=p.y-iy
-            out[x,y]=((gray[ix,iy]*(1-fx)+gray[ix+1,iy]*fx)*(1-fy)+
-                (gray[ix,iy+1]*(1-fx)+gray[ix+1,iy+1]*fx)*fy).roundToInt()
+        val c=b.corners
+        val delta=(0..3).map { side -> b.midpoints[side]-line(c[side],c[(side+1)%4],.5) }
+        val us=DoubleArray(w) { it.toDouble()/(w-1) }
+        val bends=DoubleArray(w) { 4*us[it]*(1-us[it]) }
+        // Allocation-free inner loop: millions of temporary P objects would stall a phone's GC.
+        for(y in 0 until h) {
+            val v=y.toDouble()/(h-1); val bendV=4*v*(1-v)
+            for(x in 0 until w) {
+                val u=us[x]; val uv=u*v
+                val px=c[0].x+u*(c[1].x-c[0].x)+v*(c[3].x-c[0].x)+uv*(c[2].x-c[1].x-c[3].x+c[0].x)+
+                    bends[x]*((1-v)*delta[0].x+v*delta[2].x)+bendV*((1-u)*delta[3].x+u*delta[1].x)
+                val py=c[0].y+u*(c[1].y-c[0].y)+v*(c[3].y-c[0].y)+uv*(c[2].y-c[1].y-c[3].y+c[0].y)+
+                    bends[x]*((1-v)*delta[0].y+v*delta[2].y)+bendV*((1-u)*delta[3].y+u*delta[1].y)
+                if(px<0 || py<0 || px>=gray.w-1 || py>=gray.h-1) continue
+                val ix=px.toInt(); val iy=py.toInt(); val fx=px-ix; val fy=py-iy
+                out[x,y]=((gray[ix,iy]*(1-fx)+gray[ix+1,iy]*fx)*(1-fy)+
+                    (gray[ix,iy+1]*(1-fx)+gray[ix+1,iy+1]*fx)*fy).roundToInt()
+            }
         }
         return out
     }
