@@ -44,4 +44,10 @@ class DateSuggestionPolicyTest {
         assertTrue(csv.contains("1409/06/02") || csv.contains("۱۴۰۹/۰۶/۰۲"))
         assertEquals("1405/06/02",cell.copy(correctedText="1405/06/02").effectiveText)
     }
+    @Test fun unresolvedCrnnFallbackStaysEmptyEvenThoughRawAuditContainsAmbiguity() {
+        val cell=Cell(recordId=1,rowIndex=7,columnKey="date",rawText="140506?2",normalizedText="",
+            confidence=.1f,uncertain=true)
+        assertEquals("",cell.effectiveText)
+        assertEquals("140506?2",cell.rawText)
+    }
 }

@@ -128,7 +128,7 @@ data class Cell(
 ) {
     /** The value that should be displayed and exported. */
     val effectiveText: String get() = correctedText ?: if(columnKey == "date" &&
-        rawText.isNotBlank() && (ocrConfidence ?: confidence) < .7f) rawText else normalizedText
+        normalizedText.isNotBlank() && rawText.isNotBlank() && (ocrConfidence ?: confidence) < .7f) rawText else normalizedText
     val needsReview: Boolean get() = uncertain && !wasCorrected
     val wasCorrected: Boolean get() = correctedText != null
 }
