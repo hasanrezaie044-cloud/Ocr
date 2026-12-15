@@ -70,7 +70,8 @@ import ir.atieh.formocr.pipeline.Gray
 fun CropScreen(
     image: Gray?,
     onConfirm: (DocumentDetector.Quad?) -> Unit,
-    onRetake: () -> Unit
+    onRetake: () -> Unit,
+    initialQuad: DocumentDetector.Quad? = null
 ) {
     var confirming by remember(image) { mutableStateOf(false) }
     // Corner positions in image coordinates.  TL TR BR BL, like DocumentDetector.Quad.
@@ -84,17 +85,17 @@ fun CropScreen(
     var detected by remember(image) { mutableStateOf(false) }
     var invalidCrop by remember(image) { mutableStateOf(false) }
 
-    LaunchedEffect(image) {
+    LaunchedEffect(image, initialQuad) {
         val img = image ?: return@LaunchedEffect
         // Auto-detect is best-effort here; a failure must not kill the screen.
-        val located = withContext(Dispatchers.Default) {
+        val located = if (initialQuad != null) null else withContext(Dispatchers.Default) {
             runCatching { DocumentDetector.locate(img) }
                 .getOrElse { t ->
                     ir.atieh.formocr.pipeline.CrashLog.record("تشخیص خودکار کادر در صفحهٔ برش ناموفق", t)
                     null
                 }
         }
-        val quad = located?.quad
+        val quad = initialQuad ?: located?.quad
         confidence = located?.cornerConfidence
             ?.takeIf { it.size == 4 } ?: List(4) { 0.5f }
         if (quad != null) {

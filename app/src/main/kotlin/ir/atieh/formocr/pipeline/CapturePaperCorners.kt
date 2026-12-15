@@ -96,6 +96,17 @@ internal object CapturePaperCorners {
             return PageLocator.Page(ml,PageLocator.Source.OUTLINE,"Capture: onnx_ml")
         }
         if(ml != null) AppLog.add("onnx_failed → classical CV: invalid quad")
+        val region = runCatching { CapturePaperRegion.detect(bitmap) }
+            .onFailure { AppLog.add("Capture paper-surface fallback failed", it) }.getOrNull()
+        if (region != null) {
+            val touchesFrame = (0..3).any {
+                region.x[it] <= 1f || region.y[it] <= 1f ||
+                    region.x[it] >= bitmap.width - 2f || region.y[it] >= bitmap.height - 2f
+            }
+            AppLog.add("Capture corner source: paper_surface; frameContact=$touchesFrame")
+            return PageLocator.Page(region, PageLocator.Source.OUTLINE,
+                "Capture: paper surface outer hull (not table rules)", clipped = touchesFrame)
+        }
         val color=runCatching { saturation(bitmap) }.onFailure {
             AppLog.add("Capture saturation mask failed; trying edge detection",it)
         }.getOrNull()

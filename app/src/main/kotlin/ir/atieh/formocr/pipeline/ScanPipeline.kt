@@ -121,7 +121,9 @@ object ScanPipeline {
         /** 180 when the page is believed to be upside down; 0 otherwise. */
         val displayRotation: Int,
         val notes: List<String>,
-        val elapsedMs: Long
+        val elapsedMs: Long,
+        /** Raw captures require a successful warp; a fallback full frame is not a scan. */
+        val captureRequiresReview: Boolean = false
     ) {
         /** One-line Persian summary for the log / review banner. */
         fun summary(): String = buildString {
@@ -180,6 +182,7 @@ object ScanPipeline {
 
         // ---- 3+4. rectify at captured resolution, then downscale --------
         var rectified: Gray
+        var warpSucceeded = false
         val quad = page.quad
         if (quad != null) {
             val aspect = Perspective.measureAspect(quad, source.w, source.h)
@@ -298,7 +301,7 @@ object ScanPipeline {
                     notes.add("اصلاح پرسپکتیو ممکن نشد؛ تصویر خام استفاده شد")
                     downscaleTo(source, requestedLongEdge)
                 }
-                else -> warped
+                else -> { warpSucceeded = true; warped }
             }
             AppLog.add(
                 "اسکن: برگه ${source.w}x${source.h} -> تلنگر ${warpTarget}px" +
@@ -366,7 +369,8 @@ object ScanPipeline {
             quality = quality,
             displayRotation = displayRotation,
             notes = notes,
-            elapsedMs = System.currentTimeMillis() - t0
+            elapsedMs = System.currentTimeMillis() - t0,
+            captureRequiresReview = CaptureAcceptance.needsReview(isoCapture, warpSucceeded, page.clipped)
         )
         AppLog.add(result.summary())
         return result

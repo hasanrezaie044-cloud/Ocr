@@ -136,6 +136,7 @@ fun ReviewScreen(
     /** The recognised cells as hOCR: XHTML with a box around each value. */
     onExportHocr: (Uri) -> Unit = {},
     onSharePdf: () -> Unit = {},
+    onExportImage: (Uri) -> Unit = {},
     /**
      * Hands a corrected cell to the training centre as a verified sample.
      * Null when the collector is not wired (previews, tests).
@@ -164,6 +165,9 @@ fun ReviewScreen(
     // highlighted, so «مشاهده» compares the OCR values against the paper.
     var imageRow by remember(record?.id) { mutableStateOf<Int?>(null) }
 
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("image/jpeg")
+    ) { uri -> uri?.let { onExportImage(it) } }
     val csvPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv")
     ) { uri -> uri?.let { scope.launch { busy = true; onExportCsv(it); busy = false } } }
@@ -239,6 +243,13 @@ fun ReviewScreen(
                         Icon(Icons.Default.FileDownload, contentDescription = "خروجی")
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("ذخیرهٔ عکس اسکن (JPEG)") },
+                            onClick = {
+                                menuOpen = false
+                                imagePicker.launch("scan_${record?.id ?: 0}.jpg")
+                            }
+                        )
                         DropdownMenuItem(
                             text = { Text("خروجی Excel (xlsx)") },
                             onClick = {

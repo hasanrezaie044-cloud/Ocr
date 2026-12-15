@@ -146,6 +146,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Where the pending page came from; also the record label. */
     private var pendingLabel: String = ""
     private var pendingAllowExtent: Boolean = true
+    private var scannerContinuation: ((Long) -> Unit)? = null
 
     /**
      * Run the scan pipeline on a capture and show the result for review.
@@ -197,7 +198,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         ir.atieh.formocr.pipeline.AppLog.add("تنظیمات: حالت نمایش/PDF = ${mode.labelFa}")
     }
 
-    fun beginScan(gray: Gray, label: String, hint: DocumentDetector.Quad? = null, allowExtent: Boolean = true): Boolean {
+    fun beginScan(gray: Gray, label: String, hint: DocumentDetector.Quad? = null, allowExtent: Boolean = true, manualQuad: Boolean = false): Boolean {
         val run = runs.acquire()
         if (run == null) {
             // Refusing silently is what made this look like a dead button: the
@@ -225,7 +226,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             hint = hint,
                             allowExtent = allowExtent,
                             presentMode = scanPresentMode(),
-                            deskew = ir.atieh.formocr.pipeline.OpenCvDeskew::apply
+                            deskew = ir.atieh.formocr.pipeline.OpenCvDeskew::apply,
+                            capturePage = if (manualQuad && hint != null && isQuadUsable(hint))
+                                ir.atieh.formocr.pipeline.PageLocator.Page(hint, ir.atieh.formocr.pipeline.PageLocator.Source.HINT,
+                                    "کادر دستی تأییدشده") else null,
+                            isoCapture = manualQuad
                         )
                     }
                         .getOrElse { t ->
@@ -285,6 +290,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val was = runs.invalidate()
         scanJob?.cancel()
         scanJob = null
+        _progress.value = null
         _preview.value = null
         _scanning.value = null
         ir.atieh.formocr.pipeline.AppLog.add(
@@ -295,7 +301,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Re-run the pipeline using corners the user pulled by hand. */
     fun rescanWithQuad(quad: DocumentDetector.Quad?) {
         val source = _pendingScan.value?.source ?: return
-        beginScan(source, pendingLabel, hint = quad, allowExtent = pendingAllowExtent)
+        if (quad == null || !isQuadUsable(quad)) {
+            reportError("چهار گوشهٔ معتبر کاغذ را مشخص کنید؛ تصویر خام به OCR فرستاده نشد.")
+            return
+        }
+        beginScan(source, pendingLabel, hint = quad, allowExtent = pendingAllowExtent, manualQuad = true)
     }
 
     fun setPendingMode(mode: ScanMode) {
@@ -312,6 +322,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearPendingScan() {
+        if (scannerContinuation != null) {
+            scannerContinuation = null
+            reportError("بازبینی دستهٔ اسکن لغو شد؛ صفحه‌های باقی‌مانده خوانده نشدند و باید دوباره انتخاب شوند.")
+        }
         if (runs.isBusy()) abortScan()
         _pendingScan.value = null
         _pendingDisplay.value = null
@@ -347,6 +361,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun confirmScan(onDone: (Long?) -> Unit) {
         val scan = _pendingScan.value ?: run { onDone(null); return }
+        if (scan.captureRequiresReview) {
+            reportError("کادر کاغذ معتبر نیست؛ ابتدا گوشه‌ها را تنظیم کنید. تصویر خام خوانده نشد.")
+            onDone(null)
+            return
+        }
         val label = pendingLabel
         val rotation = _pendingRotation.value
         val corrected = _pendingDisplay.value ?: scan.corrected
@@ -394,7 +413,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         // failed attempt does not leave orphans in filesDir.
                         runCatching { file.delete() }
                     }
-                    onDone(id)
+                    val continuation = scannerContinuation
+                    if (id != null && continuation != null) {
+                        scannerContinuation = null
+                        continuation(id)
+                    } else onDone(id)
                 }
             } finally {
                 runs.release(run)
@@ -777,6 +800,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun processScannerUris(
         uris: List<android.net.Uri>,
         label: String,
+        onNeedsCrop: () -> Unit = {},
         onDone: (List<Long>) -> Unit
     ) {
         var run = runs.acquire() ?: run { onDone(emptyList()); return }
@@ -792,7 +816,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         try {
                             val bitmap = loadScannerBitmap(appCtx, uri)
                             try {
-                                withContext(Dispatchers.Default) { ScanPipeline.run(bitmap).rectified }
+                                withContext(Dispatchers.Default) { ScanPipeline.run(bitmap) }
                             } finally { bitmap.recycle() }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -803,7 +827,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     runs.requireCurrent(run)
                     if (gray != null) {
-                        recognizeAndStore(gray, "$label ${i + 1}/${uris.size}", true, run)?.let { ids += it }
+                        if (gray.captureRequiresReview) {
+                            // Keep the remaining URI queue, not decoded bitmaps. Resume only
+                            // after this page has been manually rectified and stored.
+                            val remaining = uris.drop(i + 1)
+                            scannerContinuation = { confirmedId ->
+                                val accepted = ids.toList() + confirmedId
+                                if (remaining.isEmpty()) onDone(accepted)
+                                else processScannerUris(remaining, label, onNeedsCrop) { rest ->
+                                    onDone(accepted + rest)
+                                }
+                            }
+                            pendingLabel = "$label ${i + 1}/${uris.size}"
+                            pendingAllowExtent = true
+                            _pendingScan.value = gray
+                            _pendingRotation.value = gray.displayRotation
+                            _pendingDisplay.value = gray.corrected
+                            _pendingMode.value = ScanMode.SMART
+                            _progress.value = null
+                            runs.release(run)
+                            onNeedsCrop()
+                            return@launch
+                        }
+                        recognizeAndStore(gray.rectified, "$label ${i + 1}/${uris.size}", true, run)?.let { ids += it }
                     }
                 }
                 runs.requireCurrent(run)
@@ -939,6 +985,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * configured for) and sent as a content:// Uri, so the receiving app needs no
      * storage permission of its own.
      */
+    /** Explicit JPEG export, independent of backup-tree grants and OCR text export. */
+    suspend fun exportPageImage(id: Long, destination: android.net.Uri) = withContext(Dispatchers.IO) {
+        val record = dao.record(id) ?: error("اسکن پیدا نشد")
+        val name = record.imagePath ?: error("تصویر اسکن ذخیره نشده است")
+        require(name == java.io.File(name).name)
+        val source = java.io.File(java.io.File(appCtx.filesDir, "pages"), name)
+        check(source.isFile) { "فایل تصویر اسکن پیدا نشد" }
+        appCtx.contentResolver.openOutputStream(destination, "wt")?.use { output ->
+            source.inputStream().use { it.copyTo(output) }
+        } ?: error("نوشتن تصویر در مقصد ممکن نشد")
+    }
+
     suspend fun sharePage(context: android.content.Context, id: Long): Boolean =
         withContext(Dispatchers.IO) {
             val rec = dao.record(id) ?: return@withContext false
@@ -987,6 +1045,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
  * corners are rejected by the zero-length threshold.
  */
 internal fun isQuadUsable(q: DocumentDetector.Quad): Boolean {
+    if (q.x.size != 4 || q.y.size != 4 || q.x.any { !it.isFinite() } || q.y.any { !it.isFinite() }) return false
     var sign = 0
     for (i in 0 until 4) {
         val j = (i + 1) % 4

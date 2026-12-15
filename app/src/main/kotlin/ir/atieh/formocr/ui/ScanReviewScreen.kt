@@ -222,7 +222,7 @@ fun ScanReviewScreen(
                     // ---------------- warnings -----------------
                     val warnings = buildList {
                         if (scan.quad == null) {
-                            add("کادر برگه پیدا نشد؛ کل تصویر خوانده می‌شود. اگر برگه کج است، گوشه‌ها را دستی تنظیم کنید.")
+                            add("کادر برگه پیدا نشد؛ پیش از خواندن، گوشه‌های کاغذ را تنظیم کنید.")
                         }
                         if (scan.clipped) {
                             add("لبهٔ برگه از کادر بیرون زده و بخشی از آن ثبت نشده است.")
@@ -330,7 +330,7 @@ fun ScanReviewScreen(
                             }
                             Spacer(Modifier.weight(1f))
                             Button(
-                                onClick = onConfirm,
+                                onClick = if (scan?.captureRequiresReview == true) onCrop else onConfirm,
                                 enabled = !confirming,
                                 modifier = Modifier.height(FormOcrSpacing.rowMinHeight),
                                 shape = RoundedCornerShape(50),

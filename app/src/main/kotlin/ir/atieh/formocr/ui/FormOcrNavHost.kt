@@ -117,7 +117,10 @@ fun FormOcrNavHost(
         },
         onPages = { pages ->
             scope.launch {
-                vm.processScannerUris(pages, "اسکن") { ids ->
+                vm.processScannerUris(pages, "اسکن", onNeedsCrop = {
+                    nav.navigate(Routes.SCAN_REVIEW)
+                    nav.navigate(Routes.CROP)
+                }) { ids ->
                     val first = ids.firstOrNull()
                     if (first == null) {
                         vm.reportError(
@@ -270,6 +273,7 @@ fun FormOcrNavHost(
         composable(Routes.CROP) {
             CropScreen(
                 image = pendingScan?.source ?: pendingCapture,
+                initialQuad = pendingScan?.quad,
                 onConfirm = { quad ->
                     // The corners now feed the scanner, not the OCR engine:
                     // the page is re-rectified and re-reviewed before anything
@@ -305,6 +309,10 @@ fun FormOcrNavHost(
                 onExportXlsx = { uri ->
                     val rec = openRecord
                     if (rec != null) export("XLSX") { ExportActions.xlsx(context, rec, openCells, uri) }
+                },
+                onExportImage = { uri ->
+                    val rec = openRecord
+                    if (rec != null) export("تصویر JPEG") { vm.exportPageImage(rec.id, uri) }
                 },
                 onExportPdf = { uri ->
                     val rec = openRecord
