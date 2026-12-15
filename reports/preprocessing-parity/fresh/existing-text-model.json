@@ -1,0 +1,14 @@
+{
+  "fresh_latin": {
+    "n": 120,
+    "digit_model_correct": 0,
+    "text_model_correct": 72,
+    "limits": "Raw whole-string exact match only; no confidence gates, no per-cell engine selection. Python Paddle smoke preprocessing, not full Android NumericReader."
+  },
+  "previous_persian": {
+    "n": 95,
+    "digit_model_correct": 86,
+    "text_model_correct": 14,
+    "limits": "Raw whole-string exact match only; no confidence gates, no per-cell engine selection. Python Paddle smoke preprocessing, not full Android NumericReader."
+  }
+}

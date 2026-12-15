@@ -1,0 +1,597 @@
+{
+  "summary": {
+    "runtime": {
+      "fresh_esfand": {
+        "n": 40,
+        "correct": 0,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 16,
+        "correct_zeros": 0
+      },
+      "fresh_bahman": {
+        "n": 40,
+        "correct": 0,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 17,
+        "correct_zeros": 0
+      },
+      "fresh_ordibehesht": {
+        "n": 40,
+        "correct": 0,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 14,
+        "correct_zeros": 0
+      },
+      "ALL": {
+        "n": 120,
+        "correct": 0,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 47,
+        "correct_zeros": 0
+      }
+    },
+    "gaussian_only": {
+      "fresh_esfand": {
+        "n": 40,
+        "correct": 0,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 16,
+        "correct_zeros": 0
+      },
+      "fresh_bahman": {
+        "n": 40,
+        "correct": 0,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 17,
+        "correct_zeros": 0
+      },
+      "fresh_ordibehesht": {
+        "n": 40,
+        "correct": 0,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 14,
+        "correct_zeros": 0
+      },
+      "ALL": {
+        "n": 120,
+        "correct": 0,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 47,
+        "correct_zeros": 0
+      }
+    },
+    "evaluator_full": {
+      "fresh_esfand": {
+        "n": 40,
+        "correct": 0,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 16,
+        "correct_zeros": 0
+      },
+      "fresh_bahman": {
+        "n": 40,
+        "correct": 0,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 17,
+        "correct_zeros": 0
+      },
+      "fresh_ordibehesht": {
+        "n": 40,
+        "correct": 0,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 14,
+        "correct_zeros": 0
+      },
+      "ALL": {
+        "n": 120,
+        "correct": 0,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 47,
+        "correct_zeros": 0
+      }
+    }
+  },
+  "positive_controls_matched": 15,
+  "manifest": [
+    {
+      "page": "fresh_esfand",
+      "source_group": "Tooka1402_12",
+      "file": "CamScanner ۲۰۲۶-۱۲-۱۴ ۲۲.۱۴.jpg",
+      "sha256": "ad8f3f6bf6b596433d4e1a72ab47b47a2c681b8d0704eef99fb3fadc2524936b",
+      "source_size": [
+        1424,
+        2032
+      ],
+      "horizontal_rules": [
+        {
+          "slope": 0.0,
+          "intercept": 282.0,
+          "support": 1017.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 282.0,
+              "length": 1017.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 326.0,
+          "support": 831.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 326.0,
+              "length": 831.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 368.5,
+          "support": 2200.0,
+          "n": 2,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 368.0,
+              "length": 1149.0
+            },
+            {
+              "slope": 0.0,
+              "intercept": 369.0,
+              "length": 1051.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 413.0,
+          "support": 490.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 413.0,
+              "length": 490.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 456.0,
+          "support": 561.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 456.0,
+              "length": 561.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 500.0,
+          "support": 504.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 500.0,
+              "length": 504.0
+            }
+          ]
+        },
+        {
+          "slope": -0.008065563128854269,
+          "intercept": 547.2290814670562,
+          "support": 1124.0361078214223,
+          "n": 2,
+          "segments": [
+            {
+              "slope": -0.008438818565400843,
+              "intercept": 546.3966244725739,
+              "length": 474.01687733666193
+            },
+            {
+              "slope": -0.007692307692307693,
+              "intercept": 548.0615384615385,
+              "length": 650.0192304847603
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 586.0,
+          "support": 585.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 586.0,
+              "length": 585.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 630.0,
+          "support": 503.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 630.0,
+              "length": 503.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 673.0,
+          "support": 490.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 673.0,
+              "length": 490.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 716.0,
+          "support": 560.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 716.0,
+              "length": 560.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "page": "fresh_bahman",
+      "source_group": "Tooka1402_11",
+      "file": "CamScanner ۲۰۲۶-۱۲-۱۴ ۲۲.۱۵.jpg",
+      "sha256": "4aac0cd14615f4ffa16b0c15f68ee8d567392dd043ae36e1930d549139884fb4",
+      "source_size": [
+        1932,
+        2776
+      ],
+      "horizontal_rules": [
+        {
+          "slope": -0.00846262341325811,
+          "intercept": 284.4471086036671,
+          "support": 709.0253874157116,
+          "n": 1,
+          "segments": [
+            {
+              "slope": -0.00846262341325811,
+              "intercept": 284.4471086036671,
+              "length": 709.0253874157116
+            }
+          ]
+        },
+        {
+          "slope": -0.006259933500394902,
+          "intercept": 327.10814473902315,
+          "support": 642.0125197426216,
+          "n": 2,
+          "segments": [
+            {
+              "slope": -0.006688963210702341,
+              "intercept": 326.3678929765886,
+              "length": 299.0066888883926
+            },
+            {
+              "slope": -0.0058309037900874635,
+              "intercept": 327.8483965014577,
+              "length": 343.0058308542291
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 368.0,
+          "support": 389.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 368.0,
+              "length": 389.0
+            }
+          ]
+        },
+        {
+          "slope": -0.009146341463414634,
+          "intercept": 417.015243902439,
+          "support": 656.0274384505575,
+          "n": 1,
+          "segments": [
+            {
+              "slope": -0.009146341463414634,
+              "intercept": 417.015243902439,
+              "length": 656.0274384505575
+            }
+          ]
+        },
+        {
+          "slope": -0.0058309037900874635,
+          "intercept": 459.97376093294463,
+          "support": 343.0058308542291,
+          "n": 1,
+          "segments": [
+            {
+              "slope": -0.0058309037900874635,
+              "intercept": 459.97376093294463,
+              "length": 343.0058308542291
+            }
+          ]
+        },
+        {
+          "slope": -0.016034985422740525,
+          "intercept": 512.536443148688,
+          "support": 686.0881867515283,
+          "n": 1,
+          "segments": [
+            {
+              "slope": -0.016034985422740525,
+              "intercept": 512.536443148688,
+              "length": 686.0881867515283
+            }
+          ]
+        },
+        {
+          "slope": -0.013986013986013986,
+          "intercept": 555.7132867132867,
+          "support": 286.02797066021355,
+          "n": 1,
+          "segments": [
+            {
+              "slope": -0.013986013986013986,
+              "intercept": 555.7132867132867,
+              "length": 286.02797066021355
+            }
+          ]
+        },
+        {
+          "slope": -0.016833150657632523,
+          "intercept": 602.504072837784,
+          "support": 1604.227228325094,
+          "n": 2,
+          "segments": [
+            {
+              "slope": -0.01683937823834197,
+              "intercept": 603.0129533678756,
+              "length": 772.1094482001888
+            },
+            {
+              "slope": -0.016826923076923076,
+              "intercept": 601.9951923076923,
+              "length": 832.1177801249052
+            }
+          ]
+        },
+        {
+          "slope": -0.011049723756906077,
+          "intercept": 639.8397790055249,
+          "support": 362.0220987729893,
+          "n": 1,
+          "segments": [
+            {
+              "slope": -0.011049723756906077,
+              "intercept": 639.8397790055249,
+              "length": 362.0220987729893
+            }
+          ]
+        },
+        {
+          "slope": -0.01728395061728395,
+          "intercept": 690.6469135802469,
+          "support": 810.1209786198602,
+          "n": 1,
+          "segments": [
+            {
+              "slope": -0.01728395061728395,
+              "intercept": 690.6469135802469,
+              "length": 810.1209786198602
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 722.0,
+          "support": 644.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 722.0,
+              "length": 644.0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "page": "fresh_ordibehesht",
+      "source_group": "Tooka1402_02",
+      "file": "CamScanner ۲۰۲۶-۱۲-۱۴ ۲۲.۱۸.jpg",
+      "sha256": "1d42cfca6a9218f2b35f4e6b52416d7a32d8c1d06001338c3824426b2b776435",
+      "source_size": [
+        1616,
+        2304
+      ],
+      "horizontal_rules": [
+        {
+          "slope": 0.0,
+          "intercept": 300.0,
+          "support": 1287.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 300.0,
+              "length": 1287.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 344.0,
+          "support": 805.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 344.0,
+              "length": 805.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 388.0,
+          "support": 764.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 388.0,
+              "length": 764.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 432.0,
+          "support": 277.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 432.0,
+              "length": 277.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 475.0,
+          "support": 680.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 475.0,
+              "length": 680.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 519.0,
+          "support": 291.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 519.0,
+              "length": 291.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 562.0,
+          "support": 842.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 562.0,
+              "length": 842.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 605.0,
+          "support": 825.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 605.0,
+              "length": 825.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 648.0,
+          "support": 862.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 648.0,
+              "length": 862.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 691.0,
+          "support": 950.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 691.0,
+              "length": 950.0
+            }
+          ]
+        },
+        {
+          "slope": 0.0,
+          "intercept": 734.0,
+          "support": 978.0,
+          "n": 1,
+          "segments": [
+            {
+              "slope": 0.0,
+              "intercept": 734.0,
+              "length": 978.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "label_sha256": "c23905fe1106bc494de392d2f8402f5af1cada631fef99a5b9c8e2022ff504d5",
+  "model_sha256": "89fc433f7fb09bd1e15bf61e4d27375ee924ab968687a50763f10b7ac6a1661d",
+  "limits": "Three newly probed source pages, printed Latin digits and ten-column layout. Single-agent labels frozen before inference. No claim about unknown ONNX training provenance or official Test independence. Manual columns, raw grayscale crops, image-only horizontal detection; not Android extraction."
+}
