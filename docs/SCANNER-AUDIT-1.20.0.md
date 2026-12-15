@@ -61,3 +61,7 @@ New JVM tests cover heatmap peaks/failure, quad ordering/validation, geometry di
 ### CI iteration 1
 
 Run 49488203982 stopped at Kotlin compilation: the new decoder initially reused the name `HeatmapCorners`, which already existed as a pure decoding helper (but was not wired to a capture model/session). Fixed by naming the model-contract-specific decoder `CaptureHeatmapDecoder`, preserving the old helper and its tests unchanged. This corrects the baseline: **runtime capture ML integration/model was missing; a heatmap utility already existed**. Existing `CornerRefiner` and `CaptureGeometry` utilities likewise remain intact. Also removed per-pixel object allocation in the eight-point remapper to avoid phone GC stalls. No failing build is offered as an APK.
+
+Device smoke tests are also compiled by CI (`:app:compileDebugAndroidTestKotlin`), but not executed without an Android device. CI verifies the bundled model's exact SHA-256 before running tests. Existing pure `HeatmapCorners` and `CornerRefiner` are baseline **partial** corner infrastructure, not active capture neural detection.
+
+CI run [49488612308](https://github.com/hasanrezaie044-cloud/Ocr/actions/runs/49488612308) passed all five jobs for source f0e2156, including both JVM build variants, minified signed release packaging and APK verification. A follow-up CI change adds model-integrity enforcement and compilation (not execution) of Android instrumentation sources, plus shutter-snapshot freshness tests. Device acceptance on bright-seat A4/A5 is still pending.

@@ -118,6 +118,7 @@ jobs:
           echo "--- OCR assets"
           ls -la app/src/main/assets/models || true
           ls -la app/src/main/assets/tessdata || true
+          echo "950070fd4a46e25d46db7c35d0ed77612d9063f70d4543c7c504f0da6a943a89  app/src/main/assets/models/docaligner_heatmap.onnx" | sha256sum --check
           test -s app/src/main/assets/models/digits_crnn.onnx || {
             echo "::error::digit model missing"; exit 1; }
           test -s app/src/main/assets/tessdata/fas.traineddata || {
@@ -139,7 +140,7 @@ jobs:
       - name: Unit tests
         run: |
           set -o pipefail
-          ./gradlew --no-daemon --stacktrace testDebugUnitTest testReleaseUnitTest :DocumentScanner:testDebugUnitTest :DocumentScanner:testReleaseUnitTest 2>&1 | tee build-test.log
+          ./gradlew --no-daemon --stacktrace testDebugUnitTest testReleaseUnitTest :app:compileDebugAndroidTestKotlin :DocumentScanner:testDebugUnitTest :DocumentScanner:testReleaseUnitTest 2>&1 | tee build-test.log
 
       - name: Surface build failures as annotations
         # The job log is not retrievable from outside the runner for this
