@@ -384,7 +384,7 @@ internal class ScanSurfaceView : FrameLayout {
             val now = SystemClock.elapsedRealtime()
             if(now-lastPitchSampleMs >= 1000) {
                 lastPitchSampleMs = now
-                val measured = PreviewRowPitch.measure(mat)
+                val measured = runCatching { PreviewRowPitch.measure(mat) }.getOrNull()
                 val output = imageCapture?.resolutionInfo?.resolution
                 val scale = output?.let { maxOf(it.width,it.height).toDouble()/max(mat.cols(),mat.rows()) }
                 estimatedCapturePitch = if(measured != null && scale != null) measured*scale else null

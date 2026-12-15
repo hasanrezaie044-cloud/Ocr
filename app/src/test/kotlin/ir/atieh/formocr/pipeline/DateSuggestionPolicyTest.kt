@@ -35,4 +35,13 @@ class DateSuggestionPolicyTest {
         assertEquals("1405/08/02",rows.first().fields.getValue(col).normalized)
         assertNull(rows.first().fields.getValue(col).suggestedDate)
     }
+    @Test fun lowConfidenceDateCsvUsesRawButHumanCorrectionAlwaysWins() {
+        val cell=Cell(recordId=1,rowIndex=1,columnKey="date",rawText="1409/06/02",normalizedText="1405/06/02",
+            confidence=.6f,uncertain=true,rawYear=1409,correctedYear=1405,suggestedDate="1405/06/02",ocrConfidence=.6f)
+        val out=java.io.ByteArrayOutputStream()
+        ir.atieh.formocr.export.Exporter.writeCsv(ir.atieh.formocr.data.Record(id=1,capturedAt=0),listOf(cell),out)
+        val csv=out.toString("UTF-8")
+        assertTrue(csv.contains("1409/06/02") || csv.contains("۱۴۰۹/۰۶/۰۲"))
+        assertEquals("1405/06/02",cell.copy(correctedText="1405/06/02").effectiveText)
+    }
 }

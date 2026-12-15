@@ -480,6 +480,10 @@ private fun DataTable(
         }
         Divider()
 
+        val missingRows = mappedRows.count { it.sourceKey == null }
+        if(missingRows > 0) Text("$missingRows ردیف از قالب تشخیص داده نشده؛ جای فیزیکی آن‌ها نامعلوم است (فقط جای‌نگهدار نمایشی)",
+            modifier = Modifier.padding(8.dp), style = MaterialTheme.typography.labelSmall,
+            color = ReviewColors.uncertain)
         LazyColumn(Modifier.fillMaxSize()) {
             val rows = mappedRows.filter { row ->
                 !filterUncertain || row.sourceKey == null || row.cells.any { it.uncertain && !it.wasCorrected }
