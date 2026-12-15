@@ -1,0 +1,821 @@
+[
+  {
+    "page": "A",
+    "row": "13",
+    "column": "km",
+    "variant": "runtime",
+    "expected": "80",
+    "raw": "80",
+    "correct": "True",
+    "frames": 32,
+    "expected_logp": -0.004773412741593896,
+    "decoded_logp": -0.004773412741593896,
+    "log_ratio_expected_to_decoded": 0.0,
+    "greedy_spans": [
+      {
+        "start": 0,
+        "end_exclusive": 10,
+        "label": "blank",
+        "entry_probability": 0.9999860498098543
+      },
+      {
+        "start": 10,
+        "end_exclusive": 12,
+        "label": "8",
+        "entry_probability": 0.9814853118597564
+      },
+      {
+        "start": 12,
+        "end_exclusive": 30,
+        "label": "blank",
+        "entry_probability": 0.850380958011029
+      },
+      {
+        "start": 30,
+        "end_exclusive": 32,
+        "label": "0",
+        "entry_probability": 0.778408408459409
+      }
+    ]
+  },
+  {
+    "page": "A",
+    "row": "13",
+    "column": "km",
+    "variant": "box_cv_compatible",
+    "expected": "80",
+    "raw": "80",
+    "correct": "True",
+    "frames": 32,
+    "expected_logp": -0.004368467282998202,
+    "decoded_logp": -0.004368467282998202,
+    "log_ratio_expected_to_decoded": 0.0,
+    "greedy_spans": [
+      {
+        "start": 0,
+        "end_exclusive": 10,
+        "label": "blank",
+        "entry_probability": 0.9999857853843368
+      },
+      {
+        "start": 10,
+        "end_exclusive": 12,
+        "label": "8",
+        "entry_probability": 0.9961180410744052
+      },
+      {
+        "start": 12,
+        "end_exclusive": 30,
+        "label": "blank",
+        "entry_probability": 0.9736449883610017
+      },
+      {
+        "start": 30,
+        "end_exclusive": 32,
+        "label": "0",
+        "entry_probability": 0.7894866732255794
+      }
+    ]
+  },
+  {
+    "page": "A",
+    "row": "13",
+    "column": "km",
+    "variant": "gaussian_cv_compatible",
+    "expected": "80",
+    "raw": "00",
+    "correct": "False",
+    "frames": 32,
+    "expected_logp": -2.2810569490061585,
+    "decoded_logp": -1.0685425485911564,
+    "log_ratio_expected_to_decoded": -1.2125144004150021,
+    "greedy_spans": [
+      {
+        "start": 0,
+        "end_exclusive": 10,
+        "label": "blank",
+        "entry_probability": 0.9999861058731033
+      },
+      {
+        "start": 10,
+        "end_exclusive": 11,
+        "label": "0",
+        "entry_probability": 0.35145450449886484
+      },
+      {
+        "start": 11,
+        "end_exclusive": 30,
+        "label": "blank",
+        "entry_probability": 0.9987880596538827
+      },
+      {
+        "start": 30,
+        "end_exclusive": 32,
+        "label": "0",
+        "entry_probability": 0.746910357547787
+      }
+    ]
+  },
+  {
+    "page": "A",
+    "row": "24",
+    "column": "serial",
+    "variant": "runtime",
+    "expected": "2658",
+    "raw": "2658",
+    "correct": "True",
+    "frames": 32,
+    "expected_logp": -0.04282309279570696,
+    "decoded_logp": -0.04282309279570696,
+    "log_ratio_expected_to_decoded": 0.0,
+    "greedy_spans": [
+      {
+        "start": 0,
+        "end_exclusive": 14,
+        "label": "blank",
+        "entry_probability": 0.9999898376925934
+      },
+      {
+        "start": 14,
+        "end_exclusive": 16,
+        "label": "2",
+        "entry_probability": 0.997525860111515
+      },
+      {
+        "start": 16,
+        "end_exclusive": 17,
+        "label": "blank",
+        "entry_probability": 0.9974680955091718
+      },
+      {
+        "start": 17,
+        "end_exclusive": 18,
+        "label": "6",
+        "entry_probability": 0.9994345488720078
+      },
+      {
+        "start": 18,
+        "end_exclusive": 19,
+        "label": "blank",
+        "entry_probability": 0.9999323868545383
+      },
+      {
+        "start": 19,
+        "end_exclusive": 20,
+        "label": "5",
+        "entry_probability": 0.9992546999795947
+      },
+      {
+        "start": 20,
+        "end_exclusive": 31,
+        "label": "blank",
+        "entry_probability": 0.6179805644622495
+      },
+      {
+        "start": 31,
+        "end_exclusive": 32,
+        "label": "8",
+        "entry_probability": 0.9932202750373704
+      }
+    ]
+  },
+  {
+    "page": "A",
+    "row": "24",
+    "column": "serial",
+    "variant": "box_cv_compatible",
+    "expected": "2658",
+    "raw": "12658",
+    "correct": "False",
+    "frames": 32,
+    "expected_logp": -2.089477666705755,
+    "decoded_logp": -0.16186287275811173,
+    "log_ratio_expected_to_decoded": -1.9276147939476433,
+    "greedy_spans": [
+      {
+        "start": 0,
+        "end_exclusive": 8,
+        "label": "blank",
+        "entry_probability": 0.9999899703365895
+      },
+      {
+        "start": 8,
+        "end_exclusive": 9,
+        "label": "1",
+        "entry_probability": 0.8662593764788572
+      },
+      {
+        "start": 9,
+        "end_exclusive": 14,
+        "label": "blank",
+        "entry_probability": 0.9522454584843947
+      },
+      {
+        "start": 14,
+        "end_exclusive": 15,
+        "label": "2",
+        "entry_probability": 0.9959416263549319
+      },
+      {
+        "start": 15,
+        "end_exclusive": 17,
+        "label": "blank",
+        "entry_probability": 0.7637323759889133
+      },
+      {
+        "start": 17,
+        "end_exclusive": 18,
+        "label": "6",
+        "entry_probability": 0.9991775985023044
+      },
+      {
+        "start": 18,
+        "end_exclusive": 19,
+        "label": "blank",
+        "entry_probability": 0.9999288099494721
+      },
+      {
+        "start": 19,
+        "end_exclusive": 20,
+        "label": "5",
+        "entry_probability": 0.9984790537413937
+      },
+      {
+        "start": 20,
+        "end_exclusive": 31,
+        "label": "blank",
+        "entry_probability": 0.9285261383087308
+      },
+      {
+        "start": 31,
+        "end_exclusive": 32,
+        "label": "8",
+        "entry_probability": 0.9940959676599417
+      }
+    ]
+  },
+  {
+    "page": "A",
+    "row": "24",
+    "column": "serial",
+    "variant": "gaussian_cv_compatible",
+    "expected": "2658",
+    "raw": "12658",
+    "correct": "False",
+    "frames": 32,
+    "expected_logp": -1.6655616515335572,
+    "decoded_logp": -0.24407912818077676,
+    "log_ratio_expected_to_decoded": -1.4214825233527804,
+    "greedy_spans": [
+      {
+        "start": 0,
+        "end_exclusive": 8,
+        "label": "blank",
+        "entry_probability": 0.9999900004630783
+      },
+      {
+        "start": 8,
+        "end_exclusive": 9,
+        "label": "1",
+        "entry_probability": 0.8014490091207357
+      },
+      {
+        "start": 9,
+        "end_exclusive": 14,
+        "label": "blank",
+        "entry_probability": 0.9810355240862146
+      },
+      {
+        "start": 14,
+        "end_exclusive": 15,
+        "label": "2",
+        "entry_probability": 0.9963320109643963
+      },
+      {
+        "start": 15,
+        "end_exclusive": 17,
+        "label": "blank",
+        "entry_probability": 0.7471269833683332
+      },
+      {
+        "start": 17,
+        "end_exclusive": 18,
+        "label": "6",
+        "entry_probability": 0.9990494248140902
+      },
+      {
+        "start": 18,
+        "end_exclusive": 19,
+        "label": "blank",
+        "entry_probability": 0.9999277867624141
+      },
+      {
+        "start": 19,
+        "end_exclusive": 20,
+        "label": "5",
+        "entry_probability": 0.9981772550250725
+      },
+      {
+        "start": 20,
+        "end_exclusive": 31,
+        "label": "blank",
+        "entry_probability": 0.9141945554509016
+      },
+      {
+        "start": 31,
+        "end_exclusive": 32,
+        "label": "8",
+        "entry_probability": 0.9938007359706622
+      }
+    ]
+  },
+  {
+    "page": "D",
+    "row": "15",
+    "column": "serial",
+    "variant": "runtime",
+    "expected": "2472",
+    "raw": "2472",
+    "correct": "True",
+    "frames": 32,
+    "expected_logp": -0.09858187555194227,
+    "decoded_logp": -0.09858187555194227,
+    "log_ratio_expected_to_decoded": 0.0,
+    "greedy_spans": [
+      {
+        "start": 0,
+        "end_exclusive": 13,
+        "label": "blank",
+        "entry_probability": 0.9999859198765401
+      },
+      {
+        "start": 13,
+        "end_exclusive": 15,
+        "label": "2",
+        "entry_probability": 0.9155904017748472
+      },
+      {
+        "start": 15,
+        "end_exclusive": 17,
+        "label": "blank",
+        "entry_probability": 0.9999873488330359
+      },
+      {
+        "start": 17,
+        "end_exclusive": 18,
+        "label": "4",
+        "entry_probability": 0.9858696847406394
+      },
+      {
+        "start": 18,
+        "end_exclusive": 20,
+        "label": "blank",
+        "entry_probability": 0.9999942650046114
+      },
+      {
+        "start": 20,
+        "end_exclusive": 21,
+        "label": "7",
+        "entry_probability": 0.9844803987831879
+      },
+      {
+        "start": 21,
+        "end_exclusive": 31,
+        "label": "blank",
+        "entry_probability": 0.9999962408744795
+      },
+      {
+        "start": 31,
+        "end_exclusive": 32,
+        "label": "2",
+        "entry_probability": 0.9975646577351278
+      }
+    ]
+  },
+  {
+    "page": "D",
+    "row": "15",
+    "column": "serial",
+    "variant": "box_cv_compatible",
+    "expected": "2472",
+    "raw": "2472",
+    "correct": "True",
+    "frames": 32,
+    "expected_logp": -0.35053718387541155,
+    "decoded_logp": -0.35053718387541155,
+    "log_ratio_expected_to_decoded": 0.0,
+    "greedy_spans": [
+      {
+        "start": 0,
+        "end_exclusive": 13,
+        "label": "blank",
+        "entry_probability": 0.9999860178346907
+      },
+      {
+        "start": 13,
+        "end_exclusive": 15,
+        "label": "2",
+        "entry_probability": 0.9894252567110725
+      },
+      {
+        "start": 15,
+        "end_exclusive": 16,
+        "label": "blank",
+        "entry_probability": 0.999986173852737
+      },
+      {
+        "start": 16,
+        "end_exclusive": 18,
+        "label": "4",
+        "entry_probability": 0.8905337881367804
+      },
+      {
+        "start": 18,
+        "end_exclusive": 19,
+        "label": "blank",
+        "entry_probability": 0.9999935424623249
+      },
+      {
+        "start": 19,
+        "end_exclusive": 21,
+        "label": "7",
+        "entry_probability": 0.9539114961765965
+      },
+      {
+        "start": 21,
+        "end_exclusive": 31,
+        "label": "blank",
+        "entry_probability": 0.999996988663176
+      },
+      {
+        "start": 31,
+        "end_exclusive": 32,
+        "label": "2",
+        "entry_probability": 0.9946548324857447
+      }
+    ]
+  },
+  {
+    "page": "D",
+    "row": "15",
+    "column": "serial",
+    "variant": "gaussian_cv_compatible",
+    "expected": "2472",
+    "raw": "24272",
+    "correct": "False",
+    "frames": 32,
+    "expected_logp": -1.059723353736693,
+    "decoded_logp": -1.129909782807859,
+    "log_ratio_expected_to_decoded": 0.07018642907116601,
+    "greedy_spans": [
+      {
+        "start": 0,
+        "end_exclusive": 13,
+        "label": "blank",
+        "entry_probability": 0.9999861103093879
+      },
+      {
+        "start": 13,
+        "end_exclusive": 15,
+        "label": "2",
+        "entry_probability": 0.9828537829696913
+      },
+      {
+        "start": 15,
+        "end_exclusive": 16,
+        "label": "blank",
+        "entry_probability": 0.9999864021636966
+      },
+      {
+        "start": 16,
+        "end_exclusive": 17,
+        "label": "4",
+        "entry_probability": 0.6395129505325864
+      },
+      {
+        "start": 17,
+        "end_exclusive": 18,
+        "label": "2",
+        "entry_probability": 0.511485903837493
+      },
+      {
+        "start": 18,
+        "end_exclusive": 19,
+        "label": "blank",
+        "entry_probability": 0.99999060899509
+      },
+      {
+        "start": 19,
+        "end_exclusive": 21,
+        "label": "7",
+        "entry_probability": 0.9474207607331618
+      },
+      {
+        "start": 21,
+        "end_exclusive": 31,
+        "label": "blank",
+        "entry_probability": 0.9999964587355483
+      },
+      {
+        "start": 31,
+        "end_exclusive": 32,
+        "label": "2",
+        "entry_probability": 0.9963353648935871
+      }
+    ]
+  },
+  {
+    "page": "D",
+    "row": "24",
+    "column": "km",
+    "variant": "runtime",
+    "expected": "80",
+    "raw": "80",
+    "correct": "True",
+    "frames": 32,
+    "expected_logp": -0.5956217277132247,
+    "decoded_logp": -0.5956217277132247,
+    "log_ratio_expected_to_decoded": 0.0,
+    "greedy_spans": [
+      {
+        "start": 0,
+        "end_exclusive": 10,
+        "label": "blank",
+        "entry_probability": 0.9999860145185153
+      },
+      {
+        "start": 10,
+        "end_exclusive": 11,
+        "label": "8",
+        "entry_probability": 0.5126111669870719
+      },
+      {
+        "start": 11,
+        "end_exclusive": 30,
+        "label": "blank",
+        "entry_probability": 0.8585229797721423
+      },
+      {
+        "start": 30,
+        "end_exclusive": 32,
+        "label": "0",
+        "entry_probability": 0.48909943429552294
+      }
+    ]
+  },
+  {
+    "page": "D",
+    "row": "24",
+    "column": "km",
+    "variant": "box_cv_compatible",
+    "expected": "80",
+    "raw": "0",
+    "correct": "False",
+    "frames": 32,
+    "expected_logp": -1.1970139962705963,
+    "decoded_logp": -1.1536732676469912,
+    "log_ratio_expected_to_decoded": -0.04334072862360516,
+    "greedy_spans": [
+      {
+        "start": 0,
+        "end_exclusive": 30,
+        "label": "blank",
+        "entry_probability": 0.9999862291533747
+      },
+      {
+        "start": 30,
+        "end_exclusive": 32,
+        "label": "0",
+        "entry_probability": 0.7221376988443203
+      }
+    ]
+  },
+  {
+    "page": "D",
+    "row": "24",
+    "column": "km",
+    "variant": "gaussian_cv_compatible",
+    "expected": "80",
+    "raw": "80",
+    "correct": "True",
+    "frames": 32,
+    "expected_logp": -0.40903070352103654,
+    "decoded_logp": -0.40903070352103654,
+    "log_ratio_expected_to_decoded": 0.0,
+    "greedy_spans": [
+      {
+        "start": 0,
+        "end_exclusive": 10,
+        "label": "blank",
+        "entry_probability": 0.999986219690791
+      },
+      {
+        "start": 10,
+        "end_exclusive": 11,
+        "label": "8",
+        "entry_probability": 0.6416353598780821
+      },
+      {
+        "start": 11,
+        "end_exclusive": 30,
+        "label": "blank",
+        "entry_probability": 0.896304948033173
+      },
+      {
+        "start": 30,
+        "end_exclusive": 32,
+        "label": "0",
+        "entry_probability": 0.7217267646849649
+      }
+    ]
+  },
+  {
+    "page": "trace",
+    "row": "2",
+    "column": "serial",
+    "variant": "runtime",
+    "expected": "2558",
+    "raw": "2558",
+    "correct": "True",
+    "frames": 32,
+    "expected_logp": -0.6066667908750054,
+    "decoded_logp": -0.6066667908750054,
+    "log_ratio_expected_to_decoded": 0.0,
+    "greedy_spans": [
+      {
+        "start": 0,
+        "end_exclusive": 14,
+        "label": "blank",
+        "entry_probability": 0.9999881535185183
+      },
+      {
+        "start": 14,
+        "end_exclusive": 15,
+        "label": "2",
+        "entry_probability": 0.5816256063677737
+      },
+      {
+        "start": 15,
+        "end_exclusive": 16,
+        "label": "blank",
+        "entry_probability": 0.9999628607627389
+      },
+      {
+        "start": 16,
+        "end_exclusive": 17,
+        "label": "5",
+        "entry_probability": 0.9992650756170656
+      },
+      {
+        "start": 17,
+        "end_exclusive": 18,
+        "label": "blank",
+        "entry_probability": 0.9670774897411059
+      },
+      {
+        "start": 18,
+        "end_exclusive": 19,
+        "label": "5",
+        "entry_probability": 0.9996103733346625
+      },
+      {
+        "start": 19,
+        "end_exclusive": 31,
+        "label": "blank",
+        "entry_probability": 0.9996210881822539
+      },
+      {
+        "start": 31,
+        "end_exclusive": 32,
+        "label": "8",
+        "entry_probability": 0.9803623197065473
+      }
+    ]
+  },
+  {
+    "page": "trace",
+    "row": "2",
+    "column": "serial",
+    "variant": "box_cv_compatible",
+    "expected": "2558",
+    "raw": "3558",
+    "correct": "False",
+    "frames": 32,
+    "expected_logp": -0.7904112398495692,
+    "decoded_logp": -0.6747104575413121,
+    "log_ratio_expected_to_decoded": -0.11570078230825709,
+    "greedy_spans": [
+      {
+        "start": 0,
+        "end_exclusive": 14,
+        "label": "blank",
+        "entry_probability": 0.9999893130323322
+      },
+      {
+        "start": 14,
+        "end_exclusive": 15,
+        "label": "3",
+        "entry_probability": 0.5255623037974542
+      },
+      {
+        "start": 15,
+        "end_exclusive": 16,
+        "label": "blank",
+        "entry_probability": 0.9998966622442865
+      },
+      {
+        "start": 16,
+        "end_exclusive": 17,
+        "label": "5",
+        "entry_probability": 0.9989833575182302
+      },
+      {
+        "start": 17,
+        "end_exclusive": 18,
+        "label": "blank",
+        "entry_probability": 0.9910180979027992
+      },
+      {
+        "start": 18,
+        "end_exclusive": 19,
+        "label": "5",
+        "entry_probability": 0.9995429803299783
+      },
+      {
+        "start": 19,
+        "end_exclusive": 31,
+        "label": "blank",
+        "entry_probability": 0.9996815377035062
+      },
+      {
+        "start": 31,
+        "end_exclusive": 32,
+        "label": "8",
+        "entry_probability": 0.9872140247222555
+      }
+    ]
+  },
+  {
+    "page": "trace",
+    "row": "2",
+    "column": "serial",
+    "variant": "gaussian_cv_compatible",
+    "expected": "2558",
+    "raw": "3558",
+    "correct": "False",
+    "frames": 32,
+    "expected_logp": -0.9675954197147515,
+    "decoded_logp": -0.5383395395645714,
+    "log_ratio_expected_to_decoded": -0.4292558801501801,
+    "greedy_spans": [
+      {
+        "start": 0,
+        "end_exclusive": 14,
+        "label": "blank",
+        "entry_probability": 0.9999895476304951
+      },
+      {
+        "start": 14,
+        "end_exclusive": 15,
+        "label": "3",
+        "entry_probability": 0.6013461673397648
+      },
+      {
+        "start": 15,
+        "end_exclusive": 16,
+        "label": "blank",
+        "entry_probability": 0.9998371876327566
+      },
+      {
+        "start": 16,
+        "end_exclusive": 17,
+        "label": "5",
+        "entry_probability": 0.9989991211163837
+      },
+      {
+        "start": 17,
+        "end_exclusive": 18,
+        "label": "blank",
+        "entry_probability": 0.9944070282676631
+      },
+      {
+        "start": 18,
+        "end_exclusive": 19,
+        "label": "5",
+        "entry_probability": 0.9995620833345893
+      },
+      {
+        "start": 19,
+        "end_exclusive": 31,
+        "label": "blank",
+        "entry_probability": 0.9996518501329225
+      },
+      {
+        "start": 31,
+        "end_exclusive": 32,
+        "label": "8",
+        "entry_probability": 0.9856792824148737
+      }
+    ]
+  }
+]
