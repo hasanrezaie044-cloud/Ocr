@@ -1,0 +1,73 @@
+{
+  "summary": {
+    "box_cv_compatible": {
+      "erase_candidate": {
+        "n": 1562,
+        "affected": 380,
+        "raw_exact": 1364,
+        "improved": 34,
+        "regressed": 3,
+        "raw_correct_all_five_of_307": 220
+      },
+      "erase_baseline": {
+        "n": 1562,
+        "affected": 380,
+        "raw_exact": 1313,
+        "improved": 32,
+        "regressed": 7,
+        "raw_correct_all_five_of_307": 200
+      },
+      "baseline_inside": {
+        "n": 1562,
+        "affected": 380,
+        "raw_exact": 1331,
+        "improved": 6,
+        "regressed": 8,
+        "raw_correct_all_five_of_307": 207
+      },
+      "baseline_outside": {
+        "n": 1562,
+        "affected": 380,
+        "raw_exact": 1291,
+        "improved": 10,
+        "regressed": 7,
+        "raw_correct_all_five_of_307": 191
+      }
+    },
+    "gaussian_cv_compatible": {
+      "erase_candidate": {
+        "n": 1562,
+        "affected": 401,
+        "raw_exact": 1401,
+        "improved": 28,
+        "regressed": 4,
+        "raw_correct_all_five_of_307": 231
+      },
+      "erase_baseline": {
+        "n": 1562,
+        "affected": 401,
+        "raw_exact": 1315,
+        "improved": 33,
+        "regressed": 6,
+        "raw_correct_all_five_of_307": 200
+      },
+      "baseline_inside": {
+        "n": 1562,
+        "affected": 401,
+        "raw_exact": 1360,
+        "improved": 6,
+        "regressed": 23,
+        "raw_correct_all_five_of_307": 212
+      },
+      "baseline_outside": {
+        "n": 1562,
+        "affected": 401,
+        "raw_exact": 1294,
+        "improved": 15,
+        "regressed": 9,
+        "raw_correct_all_five_of_307": 190
+      }
+    }
+  },
+  "scope": "Seen Persian cells. Fixed .2/height24/width8/side48,80 union component mask; no dilation, no renormalization, raw only; no production policy."
+}

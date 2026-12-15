@@ -1,0 +1,65 @@
+{
+  "summary": {
+    "box_cv_compatible": {
+      "erase_candidate": {
+        "n": 334,
+        "affected": 74,
+        "raw_exact": 296,
+        "improved": 4,
+        "regressed": 2
+      },
+      "erase_baseline": {
+        "n": 334,
+        "affected": 74,
+        "raw_exact": 278,
+        "improved": 5,
+        "regressed": 3
+      },
+      "baseline_inside": {
+        "n": 334,
+        "affected": 74,
+        "raw_exact": 292,
+        "improved": 1,
+        "regressed": 3
+      },
+      "baseline_outside": {
+        "n": 334,
+        "affected": 74,
+        "raw_exact": 275,
+        "improved": 2,
+        "regressed": 3
+      }
+    },
+    "gaussian_cv_compatible": {
+      "erase_candidate": {
+        "n": 334,
+        "affected": 79,
+        "raw_exact": 303,
+        "improved": 5,
+        "regressed": 1
+      },
+      "erase_baseline": {
+        "n": 334,
+        "affected": 79,
+        "raw_exact": 280,
+        "improved": 6,
+        "regressed": 2
+      },
+      "baseline_inside": {
+        "n": 334,
+        "affected": 79,
+        "raw_exact": 298,
+        "improved": 3,
+        "regressed": 4
+      },
+      "baseline_outside": {
+        "n": 334,
+        "affected": 79,
+        "raw_exact": 276,
+        "improved": 3,
+        "regressed": 3
+      }
+    }
+  },
+  "scope": "Seen Persian cells. Fixed .2/height24/width8/side48,80 union component mask; no dilation, no renormalization, raw only; no production policy."
+}
