@@ -66,5 +66,7 @@ fun ScanPipeline.run(bitmap: Bitmap): ScanPipeline.Result {
                 (pixel shr 8 and 255) * 587 + (pixel and 255) * 114) / 1000).toByte()
         }
     }
-    return run(gray, deskew = OpenCvDeskew::apply)
+    val located = CapturePaperCorners.locate(bitmap, gray)
+    AppLog.add("Paper size: unknown (A4/A5/A6 share √2; no measured distance/reference); using detected pixel scale")
+    return run(gray, deskew = OpenCvDeskew::apply, capturePage = located, isoCapture = true)
 }

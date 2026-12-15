@@ -158,7 +158,10 @@ object ScanPipeline {
          */
         presentMode: ScanMode = ScanMode.SMART,
         /** Android callers inject native Hough/warpAffine; JVM fixtures remain native-free. */
-        deskew: ((Gray) -> Gray)? = null
+        deskew: ((Gray) -> Gray)? = null,
+        /** Still-capture-only colour decision; gallery/manual callers retain their existing geometry. */
+        capturePage: PageLocator.Page? = null,
+        isoCapture: Boolean = false
     ): Result {
         val t0 = System.currentTimeMillis()
         val notes = ArrayList<String>(6)
@@ -169,7 +172,7 @@ object ScanPipeline {
         quality.hintFa?.let { notes.add(it) }
 
         // ---- 2. find the sheet ------------------------------------------
-        val page = PageLocator.locate(source, hint, allowExtent)
+        val page = capturePage ?: PageLocator.locate(source, hint, allowExtent)
         AppLog.add(page.reason)
         if (page.clipped) {
             notes.add("لبهٔ برگه از کادر بیرون زده است؛ برگه کامل ثبت نشده")
@@ -250,8 +253,14 @@ object ScanPipeline {
                 // wider than tall, because the corners cannot express that the
                 // sheet may be lying sideways: see [formAspect].
                 val prior = if (boxIsLandscape(quad)) formAspect(page.source) else null
+                val isoSize = if(isoCapture) IsoPaperWarp.size(quad) else null
+                if(isoSize != null) {
+                    AppLog.add("Warp: forcing √2 ratio (detected ratio=%.2f)".format(java.util.Locale.US,isoSize.detectedRatio))
+                    AppLog.add("Warp: output=${isoSize.width}x${isoSize.height} (detected paper ratio=%.2f, forced √2)".format(java.util.Locale.US,isoSize.detectedRatio))
+                }
                 val natural = Perspective.rectify(
-                    source, quad, warpTarget, aspectOverride = prior
+                    source, quad, warpTarget, aspectOverride = prior,
+                    exactSize = isoSize?.let { it.width to it.height }
                 )
                 if (natural == null) {
                     null

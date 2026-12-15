@@ -305,7 +305,9 @@ object Perspective {
         quad: DocumentDetector.Quad,
         targetLongEdge: Int = TARGET_LONG_EDGE,
         quarterTurn: Int = 0,
-        aspectOverride: Double? = null
+        aspectOverride: Double? = null,
+        /** Capture-only ISO dimensions, already capped by caller; no fixed resolution floor. */
+        exactSize: Pair<Int,Int>? = null
     ): Gray? {
         val wTop = hypot(quad.x[1] - quad.x[0], quad.y[1] - quad.y[0])
         val wBot = hypot(quad.x[2] - quad.x[3], quad.y[2] - quad.y[3])
@@ -378,7 +380,11 @@ object Perspective {
         // Expressed as a fraction of the long edge rather than a pixel count so
         // it scales with the page: 1 % is ~17 px at the working width, enough to
         // host a rule and its stroke, small enough that nothing printed is lost.
-        val margin = (max(outW, outH) * MARGIN_FRACTION).roundToInt().coerceAtLeast(3)
+        if(exactSize != null) {
+            require(exactSize.first in 1..4000 && exactSize.second in 1..4000)
+            outW=exactSize.first; outH=exactSize.second
+        }
+        val margin = if(exactSize != null) 0 else (max(outW, outH) * MARGIN_FRACTION).roundToInt().coerceAtLeast(3)
         outW += 2 * margin
         outH += 2 * margin
 
