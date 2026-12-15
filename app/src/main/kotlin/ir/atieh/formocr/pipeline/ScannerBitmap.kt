@@ -3,27 +3,15 @@ package ir.atieh.formocr.pipeline
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import androidx.exifinterface.media.ExifInterface
 import android.net.Uri
-import android.os.Build
 
-/** Decode the original CameraX JPEG as software pixels (ImageDecoder applies EXIF). */
+/** Decode JPEG storage pixels, then apply EXIF exactly once on every Android version.
+ * Do not derive a target width/height from EXIF dimension tags or decoder metadata:
+ * Samsung may report different storage/upright dimensions. Only a uniform scale is allowed.
+ */
 fun loadScannerBitmap(context: Context, uri: Uri): Bitmap {
-    if (Build.VERSION.SDK_INT >= 28) {
-        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            val longest = maxOf(info.size.width, info.size.height)
-            if (longest > ScanPipeline.MAX_WARP_LONG_EDGE) {
-                val scale = ScanPipeline.MAX_WARP_LONG_EDGE.toDouble() / longest
-                decoder.setTargetSize(
-                    (info.size.width * scale).toInt().coerceAtLeast(1),
-                    (info.size.height * scale).toInt().coerceAtLeast(1)
-                )
-            }
-        }
-    }
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
     require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Invalid scanner image" }
@@ -32,10 +20,11 @@ fun loadScannerBitmap(context: Context, uri: Uri): Bitmap {
     val bitmap = context.contentResolver.openInputStream(uri)?.use {
         BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
     } ?: error("Cannot decode scanner image")
-    // BitmapFactory (API 26–27) does not apply the CameraX JPEG's EXIF itself.
+    // BitmapFactory never applies EXIF itself; one explicit transform preserves the full frame.
     try {
         val exif = context.contentResolver.openInputStream(uri)?.use { ExifInterface(it) }
             ?: error("Cannot read camera image orientation")
+        AppLog.add("Capture decode: JPEG=${bounds.outWidth}x${bounds.outHeight}, sampled=${bitmap.width}x${bitmap.height}, EXIF=${exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)}, rotation=${exif.rotationDegrees}, flipped=${exif.isFlipped}")
         if (!exif.isFlipped && exif.rotationDegrees == 0) return bitmap
         val matrix = Matrix().apply {
             if (exif.isFlipped) postScale(-1f, 1f)
@@ -43,6 +32,7 @@ fun loadScannerBitmap(context: Context, uri: Uri): Bitmap {
         }
         val upright = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
         if (upright !== bitmap) bitmap.recycle()
+        AppLog.add("Capture decode: upright=${upright.width}x${upright.height}; full frame, no crop")
         return upright
     } catch (error: Exception) {
         bitmap.recycle()

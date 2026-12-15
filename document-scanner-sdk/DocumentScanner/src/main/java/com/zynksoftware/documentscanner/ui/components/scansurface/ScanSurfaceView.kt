@@ -246,8 +246,13 @@ internal class ScanSurfaceView : FrameLayout {
         }
 
         imageCapture = null
+        val requested = com.zynksoftware.documentscanner.ui.DocumentScanner.captureResolution
+        val (width, height) = com.zynksoftware.documentscanner.common.utils.StillCaptureSize.portrait(requested.width, requested.height)
+        val rotation = display?.rotation ?: android.view.Surface.ROTATION_0
+        diagnostic("CameraQuality: portrait capture target=${width}x${height}, displayRotation=$rotation")
         imageCapture = ImageCapture.Builder()
-            .setTargetResolution(com.zynksoftware.documentscanner.ui.DocumentScanner.captureResolution)
+            .setTargetRotation(rotation)
+            .setTargetResolution(android.util.Size(width, height))
             .setFlashMode(flashMode)
             .build()
     }
@@ -473,6 +478,7 @@ internal class ScanSurfaceView : FrameLayout {
                 if (!isAttachedToWindow ||
                     !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@launch
                 val capture = imageCapture ?: return@launch
+                capture.targetRotation = display?.rotation ?: android.view.Surface.ROTATION_0
                 val photo = originalImageFile
                 val outputOptions = ImageCapture.OutputFileOptions.Builder(photo).build()
                 com.zynksoftware.documentscanner.common.utils.PreviewCaptureDiagnostics.freeze(SystemClock.elapsedRealtime())
