@@ -310,12 +310,6 @@ fun SettingsV5(
                 }
             }
 
-            item {
-                SettingsCard(icon = Icons.Default.Info, title = "تشخیص ورودی خانه‌های عددی (اختیاری)") {
-                    NumericTraceControls()
-                }
-            }
-
             // ---- training sync ---------------------------------------------
             item { SectionRow("همگام‌سازی آموزش (اختیاری)") }
             item { TrainingSyncSettingsCard() }

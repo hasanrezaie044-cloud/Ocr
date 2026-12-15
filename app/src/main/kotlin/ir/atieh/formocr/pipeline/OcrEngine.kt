@@ -657,7 +657,6 @@ class OcrEngine(context: Context) {
         val promotion = ColumnTyper.promoteDateColumn(cells)
         if (promotion != null) AppLog.add("ستون‌بندی: ${promotion.describeFa()}")
         val byRow = cells.groupBy { it.row }
-        val numericTrace = NumericTrace.start(appContext, deskewed, ocrChoice.image)
 
         val rowsOut = ArrayList<FormRow>()
         val geometryCells = LinkedHashMap<String, CellRect>()
@@ -727,8 +726,7 @@ class OcrEngine(context: Context) {
                         dateReader.read(cell.image, col, rowIndex).value
                             ?: blank(col, rowIndex)
                     else -> {
-                        val r = numericReader.read(cell.image, col, rowIndex,
-                            numericTrace?.observer(rowIndex, grid.rows - headerRows, col, cell.rect, cell.image))
+                        val r = numericReader.read(cell.image, col, rowIndex)
                         r.value ?: blank(col, rowIndex, r.blank)
                     }
                 }
