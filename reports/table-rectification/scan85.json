@@ -1,0 +1,105 @@
+{
+  "source_sha256": "64045e4265bdca5fd1b632c06ccba7786f4f8424a03598e5520aa05df4d61861",
+  "source_size": [
+    1787,
+    2471
+  ],
+  "table_quad": [
+    [
+      154.43209838867188,
+      327.78570556640625
+    ],
+    [
+      1659.357177734375,
+      316.75445556640625
+    ],
+    [
+      1630.9920654296875,
+      2326.017822265625
+    ],
+    [
+      126.0670166015625,
+      2308.682861328125
+    ]
+  ],
+  "homography": [
+    [
+      1.0163436716033007,
+      0.014557377082343163,
+      -131.68096600174673
+    ],
+    [
+      0.007682468625780918,
+      1.0090736583558986,
+      -301.8995208172171
+    ],
+    [
+      9.530609673645396e-06,
+      2.7101498620630644e-07,
+      1.0
+    ]
+  ],
+  "output_size": [
+    1565,
+    2055
+  ],
+  "detection": {
+    "original": {
+      "detected_bands": 40,
+      "heading_bands_excluded": 0,
+      "bounds": [
+        146,
+        217,
+        350,
+        490,
+        646,
+        771,
+        848,
+        928,
+        1196,
+        1402,
+        1579,
+        1644
+      ],
+      "first_data_y": 403.61622516556287,
+      "last_data_y": 2313.6913043478257
+    },
+    "table_warp": {
+      "detected_bands": 41,
+      "heading_bands_excluded": 1,
+      "bounds": [
+        17,
+        94,
+        240,
+        381,
+        538,
+        664,
+        742,
+        821,
+        1088,
+        1293,
+        1467,
+        1532
+      ],
+      "first_data_y": 111.0,
+      "last_data_y": 2022.0
+    }
+  },
+  "summary": {
+    "hours": {
+      "n": 40,
+      "baseline_correct": 30,
+      "warp_correct": 34,
+      "improved": 5,
+      "regressed": 1
+    },
+    "km": {
+      "n": 40,
+      "baseline_correct": 38,
+      "warp_correct": 39,
+      "improved": 2,
+      "regressed": 1
+    }
+  },
+  "scope": "Manual table-quad; independent Python re-extraction; exact Kotlin numeric decisions; no Android page replay or training"
+}
