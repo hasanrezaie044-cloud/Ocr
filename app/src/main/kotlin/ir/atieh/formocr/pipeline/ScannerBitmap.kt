@@ -55,7 +55,7 @@ fun loadScannerBitmap(context: Context, uri: Uri): Bitmap {
  * pipeline for page location, perspective correction and OCR preparation.
  * Caller owns the bitmap and may recycle it after this synchronous call.
  */
-fun ScanPipeline.run(bitmap: Bitmap): ScanPipeline.Result {
+suspend fun ScanPipeline.run(bitmap: Bitmap): ScanPipeline.Result {
     val gray = Gray.of(bitmap.width, bitmap.height)
     val row = IntArray(bitmap.width)
     for (y in 0 until bitmap.height) {
@@ -67,6 +67,10 @@ fun ScanPipeline.run(bitmap: Bitmap): ScanPipeline.Result {
         }
     }
     val located = CapturePaperCorners.locate(bitmap, gray)
-    AppLog.add("Paper size: unknown (A4/A5/A6 share √2; no measured distance/reference); using detected pixel scale")
+    CaptureOverlapDiagnostic.compare(located.quad,bitmap.width,bitmap.height)
+    located.quad?.let { q ->
+        AppLog.add(CaptureGuidance.message(CaptureQuadValidation.area(q)/(bitmap.width.toDouble()*bitmap.height),CaptureQuadValidation.ratio(q)))
+    }
+    AppLog.add("Paper size: unknown (no distance/reference); using measured edges with bounded OCR upscale")
     return run(gray, deskew = OpenCvDeskew::apply, capturePage = located, isoCapture = true)
 }

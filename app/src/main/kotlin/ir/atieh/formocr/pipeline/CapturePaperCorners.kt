@@ -52,6 +52,9 @@ internal object CapturePaperCorners {
                     val q=DocumentDetector.Quad(ordered.map { it.x.toFloat() }.toFloatArray(),ordered.map { it.y.toFloat() }.toFloatArray())
                     if(!ImageOps.isConvexQuad(q.x,q.y)) continue
                     if(ordered.count { it.x <= 2 || it.y <= 2 || it.x >= mask.w-3 || it.y >= mask.h-3 } >= 3) continue
+                    val validation=CaptureQuadValidation.validate(q,mask.w,mask.h)
+                    AppLog.add(validation.logLine())
+                    if(!validation.accepted) continue
                     return q
                 } finally { approx.release(); curve.release() }
             }
@@ -59,7 +62,40 @@ internal object CapturePaperCorners {
         } finally { contours.forEach { it.release() }; kernel.release(); hierarchy.release(); closed.release(); src.release() }
     }
 
-    fun locate(bitmap: Bitmap, gray: Gray): PageLocator.Page {
+    private fun colorEdges(bitmap: Bitmap): DocumentDetector.Quad? {
+        check(OpenCVLoader.initLocal())
+        val scale=minOf(1.0,720.0/maxOf(bitmap.width,bitmap.height))
+        val w=(bitmap.width*scale).toInt().coerceAtLeast(3)
+        val h=(bitmap.height*scale).toInt().coerceAtLeast(3)
+        val small=Bitmap.createScaledBitmap(bitmap,w,h,true)
+        try {
+            val pixels=IntArray(w*h); small.getPixels(pixels,0,w,0,0,w,h)
+            val combined=ColorEdges.detect(pixels,w,h)
+            val gray=ImageOps.fromArgb(pixels,w,h)
+            val src=Mat(h,w,CvType.CV_8UC1); val edges=Mat()
+            try {
+                src.put(0,0,gray.data)
+                Imgproc.Canny(src,edges,60.0,140.0)
+                val luminance=ByteArray(w*h); edges.get(0,0,luminance)
+                for(i in luminance.indices) if(luminance[i].toInt()!=0) combined.data[i]=255.toByte()
+            } finally { src.release(); edges.release() }
+            AppLog.add("Edge detection: color-based (R+G+B channels combined)")
+            return fromMask(combined)?.let { q -> DocumentDetector.Quad(
+                FloatArray(4) { q.x[it]*bitmap.width/w },FloatArray(4) { q.y[it]*bitmap.height/h }) }
+        } finally { if(small !== bitmap) small.recycle() }
+    }
+
+    suspend fun locate(bitmap: Bitmap, gray: Gray): PageLocator.Page {
+        val ml = CornerDetectorOnnx.detectCorners(bitmap)?.let { points ->
+            CaptureQuadValidation.ordered(points.map { it.x to it.y })
+        }
+        val mlValidation=ml?.let { CaptureQuadValidation.validate(it,bitmap.width,bitmap.height,ml=true) }
+        mlValidation?.let { AppLog.add(it.logLine()) }
+        if(ml != null && mlValidation?.accepted == true) {
+            AppLog.add("Capture corner source: onnx_ml (4 corners, ratio=%.2f)".format(java.util.Locale.US,CaptureQuadValidation.ratio(ml)))
+            return PageLocator.Page(ml,PageLocator.Source.OUTLINE,"Capture: onnx_ml")
+        }
+        if(ml != null) AppLog.add("onnx_failed → classical CV: invalid quad")
         val color=runCatching { saturation(bitmap) }.onFailure {
             AppLog.add("Capture saturation mask failed; trying edge detection",it)
         }.getOrNull()
@@ -67,15 +103,30 @@ internal object CapturePaperCorners {
             AppLog.add("Capture corner source: saturation_mask")
             return PageLocator.Page(color,PageLocator.Source.OUTLINE,"Capture: saturation_mask (اشباع≤45)")
         }
+        val colorEdge = runCatching { colorEdges(bitmap) }.onFailure {
+            AppLog.add("Color edge fallback failed; retaining existing CV", it)
+        }.getOrNull()
+        if(colorEdge != null) {
+            AppLog.add("Capture corner source: color_canny")
+            return PageLocator.Page(colorEdge,PageLocator.Source.OUTLINE,"Capture: color_canny")
+        }
         // Existing grayscale detector tries measured outlines before its bright extent fallback.
         val result=DocumentDetector.locate(gray)
+        val finalQuad=result.quad?.takeIf {
+            val validation=CaptureQuadValidation.validate(it,bitmap.width,bitmap.height)
+            AppLog.add(validation.logLine()); validation.accepted
+        }
+        if(result.quad != null && finalQuad == null) {
+            AppLog.add("Capture corner source: none (all candidates rejected)")
+            return PageLocator.Page(null,PageLocator.Source.NONE,"Capture: no validated quad; manual review required")
+        }
         val source=when(result.kind) {
             DocumentDetector.Kind.EDGE -> "edge"
             DocumentDetector.Kind.EXTENT -> "bright_fallback"
             DocumentDetector.Kind.NONE -> "none (full_frame)"
         }
         AppLog.add("Capture corner source: $source")
-        return PageLocator.Page(result.quad,when(result.kind) {
+        return PageLocator.Page(finalQuad,when(result.kind) {
             DocumentDetector.Kind.EDGE -> PageLocator.Source.OUTLINE
             DocumentDetector.Kind.EXTENT -> PageLocator.Source.EXTENT
             DocumentDetector.Kind.NONE -> PageLocator.Source.NONE

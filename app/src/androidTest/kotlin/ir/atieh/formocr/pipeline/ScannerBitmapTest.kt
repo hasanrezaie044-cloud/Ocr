@@ -17,7 +17,7 @@ class ScannerBitmapTest {
         bitmap.eraseColor(Color.WHITE)
         try {
             val expected = ScanPipeline.run(Gray.of(600, 800).apply { data.fill(255.toByte()) })
-            val actual = ScanPipeline.run(bitmap)
+            val actual = kotlinx.coroutines.runBlocking { ScanPipeline.run(bitmap) }
             assertEquals(expected.quadSource, actual.quadSource)
             assertEquals(expected.clipped, actual.clipped)
             assertEquals(expected.rectified.w, actual.rectified.w)

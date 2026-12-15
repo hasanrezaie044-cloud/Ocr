@@ -202,7 +202,9 @@ object ScanPipeline {
                 val side = sqrt(((wTop + wBot) / 2.0) * ((hLeft + hRight) / 2.0))
                 val perRow = side / FORM_ROWS
                 if (perRow < SMALL_SHEET_PX_PER_ROW) {
-                    val msg = "برگه در کادر کوچک است: هر ردیف حدود ${perRow.roundToInt()} پیکسل " +
+                    val msg = if(isoCapture) CaptureGuidance.message(
+                        CaptureQuadValidation.area(quad)/(source.w.toDouble()*source.h),CaptureQuadValidation.ratio(quad)
+                    ) + " (وضوح واقعی هر ردیف حدود ${perRow.roundToInt()} پیکسل)" else "برگه در کادر کوچک است: هر ردیف حدود ${perRow.roundToInt()} پیکسل " +
                         "(برای خواندن دست‌کم ${SMALL_SHEET_PX_PER_ROW.roundToInt()} لازم است)؛ " +
                         "نزدیک‌تر عکس بگیرید تا برگه بیشتر کادر را پر کند"
                     notes.add(msg)
@@ -253,12 +255,18 @@ object ScanPipeline {
                 // wider than tall, because the corners cannot express that the
                 // sheet may be lying sideways: see [formAspect].
                 val prior = if (boxIsLandscape(quad)) formAspect(page.source) else null
-                val isoSize = if(isoCapture) IsoPaperWarp.size(quad) else null
+                val isoSize = if(isoCapture) CaptureWarpDimensions.compute(quad) else null
                 if(isoSize != null) {
-                    AppLog.add("Warp: forcing √2 ratio (detected ratio=%.2f)".format(java.util.Locale.US,isoSize.detectedRatio))
-                    AppLog.add("Warp: output=${isoSize.width}x${isoSize.height} (detected paper ratio=%.2f, forced √2)".format(java.util.Locale.US,isoSize.detectedRatio))
+                    AppLog.add("Warp output: ${isoSize.width}x${isoSize.height} (computed from edges, not forced √2; skewed=${isoSize.skewed})")
                 }
-                val natural = Perspective.rectify(
+                val curved = if(isoSize != null) runCatching {
+                    val boundary=CurveBorder.detect(source,quad)
+                    val dewarped=CurveBorder.rectify(source,boundary,isoSize.width,isoSize.height)
+                    if(dewarped != null) AppLog.add("Paper edge check: curved (deviation=%.1f%%), using 8-point warp".format(java.util.Locale.US,boundary.deviation*100))
+                    else AppLog.add("Paper edge check: straight or unsupported curvature, using 4-point warp")
+                    dewarped
+                }.onFailure { AppLog.add("Curved-edge check failed; using 4-point warp",it) }.getOrNull() else null
+                val natural = curved ?: Perspective.rectify(
                     source, quad, warpTarget, aspectOverride = prior,
                     exactSize = isoSize?.let { it.width to it.height }
                 )

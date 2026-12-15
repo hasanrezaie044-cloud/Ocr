@@ -79,6 +79,7 @@ class FormOcrApp : Application() {
         // Before anything else: capture crashes with their stack trace, so a
         // user who only has the phone in hand can still hand us evidence.
         CrashLog.install(this)
+        ir.atieh.formocr.pipeline.CornerDetectorOnnx.initialize(assets)
         com.zynksoftware.documentscanner.ui.components.scansurface.CameraSessionRecovery.installLogger {
             ir.atieh.formocr.pipeline.AppLog.add(it)
         }

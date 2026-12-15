@@ -13,8 +13,8 @@ android {
         applicationId = "ir.atieh.formocr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 65
-        versionName = "1.19.4"
+        versionCode = 66
+        versionName = "1.20.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -220,6 +220,7 @@ dependencies {
 
     // Digit recogniser: ONNX Runtime is the smallest general-purpose inference
     // runtime that handles our CRNN + CTC graph without a bespoke native build.
+    // Shared by digit OCR and capture corners; retain the working runtime instead of downgrading to 1.17.0.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
 
     testImplementation("junit:junit:4.13.2")

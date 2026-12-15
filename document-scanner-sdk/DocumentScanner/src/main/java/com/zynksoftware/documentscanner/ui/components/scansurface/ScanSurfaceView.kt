@@ -394,6 +394,10 @@ internal class ScanSurfaceView : FrameLayout {
             val quad = nativeClass.detectLargestQuadrilateral(mat) ?: return null
             try {
                 val points = quad.points
+                com.zynksoftware.documentscanner.common.utils.PreviewCaptureDiagnostics.record(
+                    com.zynksoftware.documentscanner.common.utils.PreviewCaptureDiagnostics.Sample(
+                        points.map { it.x.toFloat() to it.y.toFloat() },mat.cols(),mat.rows(),
+                        image.imageInfo.rotationDegrees,SystemClock.elapsedRealtime()))
                 val previewWidth = stdSize.height.toFloat()
                 val previewHeight = stdSize.width.toFloat()
                 val resultWidth = max(previewWidth - points[0].y.toFloat(), previewWidth - points[1].y.toFloat()) -
@@ -407,10 +411,14 @@ internal class ScanSurfaceView : FrameLayout {
     }
 
     private fun publishDetection(result: Detection) {
-        val pitch = estimatedCapturePitch
-        qualityHint.text = if(pitch != null && pitch < 45.0)
-            "کیفیت پایین است. نزدیک‌تر بگیرید."
-        else "برای کیفیت بهتر، برگه را پرتر در کادر بگیرید"
+        val points=result.points
+        val area=kotlin.math.abs(points.indices.sumOf { i ->
+            val j=(i+1)%points.size; points[i].x*points[j].y-points[j].x*points[i].y })/2
+        val lengths=points.indices.map { i ->
+            val j=(i+1)%points.size; kotlin.math.hypot(points[i].x-points[j].x,points[i].y-points[j].y) }
+        val ratio=(lengths[0]+lengths[2])/(lengths[1]+lengths[3]).coerceAtLeast(1.0)
+        qualityHint.text = com.zynksoftware.documentscanner.common.utils.PreviewCaptureDiagnostics.guidance(
+            area/(result.width*result.height),ratio)
         if(!result.valid) {
             scanCanvasView.clearShape()
             cancelAutoCapture()
@@ -453,7 +461,7 @@ internal class ScanSurfaceView : FrameLayout {
         if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         estimatedCapturePitch?.let { pitch ->
             diagnostic("CameraQuality: estimated captured row pitch=%.1fpx (preview-rule estimate)".format(pitch))
-            if(pitch < 45) Toast.makeText(context, "کیفیت پایین است. نزدیک‌تر بگیرید.", Toast.LENGTH_LONG).show()
+            if(pitch < 45) Toast.makeText(context, qualityHint.text, Toast.LENGTH_LONG).show()
         }
         isCapturing = true
         cancelAutoCapture()
@@ -467,6 +475,7 @@ internal class ScanSurfaceView : FrameLayout {
                 val capture = imageCapture ?: return@launch
                 val photo = originalImageFile
                 val outputOptions = ImageCapture.OutputFileOptions.Builder(photo).build()
+                com.zynksoftware.documentscanner.common.utils.PreviewCaptureDiagnostics.freeze(SystemClock.elapsedRealtime())
                 suspendCancellableCoroutine<Unit> { continuation ->
                     capture.takePicture(outputOptions, ContextCompat.getMainExecutor(context),
                         object : ImageCapture.OnImageSavedCallback {
