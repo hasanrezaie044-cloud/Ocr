@@ -1,0 +1,26 @@
+{
+  "summary": {
+    "fresh_latin": {
+      "n": 120,
+      "digit_model_correct": 0,
+      "smoke_correct": 72,
+      "kotlin_prep_correct": 70,
+      "improved_vs_smoke": 7,
+      "regressed_vs_smoke": 9
+    },
+    "previous_persian": {
+      "n": 95,
+      "digit_model_correct": 86,
+      "smoke_correct": 14,
+      "kotlin_prep_correct": 18,
+      "improved_vs_smoke": 7,
+      "regressed_vs_smoke": 3
+    }
+  },
+  "source_hashes": {
+    "app/src/main/kotlin/ir/atieh/formocr/pipeline/ImageOps.kt": "3437095ecb0b041a69201ba5a65913bd713c8224bf1fc7ec3a78fb687209d791",
+    "app/src/main/kotlin/ir/atieh/formocr/pipeline/PaddleTextRecognizer.kt": "ee53e41ea9e9e338be6f4f68fb08f4e1b4236a06a6c6c33766ee3ce2c3dbaffc",
+    "app/src/main/assets/models/paddle_arabic_ppocrv5.onnx": "6d406e284ce53d45ca9e333662a8ac8c2e89856eb56daf648384abde0f2a3add"
+  },
+  "limits": "Verbatim Kotlin core preparation, not bitwise-validated against device. ONNX CPU and Python greedy numeric decode. Raw whole-string metric, no Android NumericReader confidence gates or script routing."
+}

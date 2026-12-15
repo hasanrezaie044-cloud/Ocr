@@ -1,0 +1,216 @@
+group,page,row,column,expected,digit_model_correct,smoke_raw,smoke_correct,kotlin_prep_raw,kotlin_prep_numeric,kotlin_prep_confidence,kotlin_prep_correct,parsed_numeric,parser_uncertain,parser_note,has_ink,route,selected_correct
+fresh_latin,fresh_esfand,1,serial,929,False,929,True,929,929,0.9898084004720052,True,929,false,,true,text,True
+fresh_latin,fresh_esfand,1,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_esfand,1,hours,2,False,2,True,2,2,0.6425731480121613,True,2,true,uncertain numeric reading; verify raw image,true,text,True
+fresh_latin,fresh_esfand,1,km,120,False,120,True,120,120,0.9807191888491312,True,120,false,,true,text,True
+fresh_latin,fresh_esfand,2,serial,1346,False,1346,True,1346,1346,0.9991912245750427,True,1346,false,,true,text,True
+fresh_latin,fresh_esfand,2,toll,0,False,,False,0,0,0.9914336204528809,True,0,false,,true,text,True
+fresh_latin,fresh_esfand,2,hours,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_esfand,2,km,120,False,120,True,120,120,0.9824739694595337,True,120,false,,true,text,True
+fresh_latin,fresh_esfand,3,serial,1354,False,1354,True,1354,1354,0.9996068626642227,True,1354,false,,true,text,True
+fresh_latin,fresh_esfand,3,toll,0,False,,False,0,0,0.45753103494644165,True,0,true,uncertain numeric reading; verify raw image,true,text,True
+fresh_latin,fresh_esfand,3,hours,8,False,8,True,8,8,0.9137598872184753,True,8,false,,true,text,True
+fresh_latin,fresh_esfand,3,km,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_esfand,4,serial,926,False,926,True,926,926,0.9929219881693522,True,926,false,,true,text,True
+fresh_latin,fresh_esfand,4,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_esfand,4,hours,2,False,2,True,2,2,0.7386467307806015,True,2,false,,true,text,True
+fresh_latin,fresh_esfand,4,km,100,False,100,True,100,100,0.9891489545504252,True,100,false,,true,text,True
+fresh_latin,fresh_esfand,5,serial,1347,False,1347,True,1347,1347,0.9992645084857941,True,1347,false,,true,text,True
+fresh_latin,fresh_esfand,5,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_esfand,5,hours,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_esfand,5,km,120,False,120,True,120,120,0.9930436412493387,True,120,false,,true,text,True
+fresh_latin,fresh_esfand,6,serial,1355,False,1355,True,1355,1355,0.9959770888090134,True,1355,false,,true,text,True
+fresh_latin,fresh_esfand,6,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_esfand,6,hours,8,False,8,True,8,8,0.7575801908969879,True,8,false,,true,text,True
+fresh_latin,fresh_esfand,6,km,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_esfand,7,serial,927,False,927,True,927,927,0.9821200172106425,True,927,false,,true,text,True
+fresh_latin,fresh_esfand,7,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_esfand,7,hours,2,False,2,True,2|,,0.6393003662427267,False,,true,low-confidence numeric reading; verify raw image,true,text,False
+fresh_latin,fresh_esfand,7,km,100,False,100,True,100,100,0.9788139661153158,True,100,false,,true,text,True
+fresh_latin,fresh_esfand,8,serial,1348,False,1348,True,1348,1348,0.9992656260728836,True,1348,false,,true,text,True
+fresh_latin,fresh_esfand,8,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_esfand,8,hours,0,False,,False,I,,0.39431232213974,False,,true,low-confidence numeric reading; verify raw image,true,text,False
+fresh_latin,fresh_esfand,8,km,120,False,120,True,120,120,0.9674431681632996,True,120,false,,true,text,True
+fresh_latin,fresh_esfand,9,serial,1356,False,1356,True,1356,1356,0.9955319613218307,True,1356,false,,true,text,True
+fresh_latin,fresh_esfand,9,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_esfand,9,hours,8,False,8,True,8|,,0.715677335858345,False,,true,low-confidence numeric reading; verify raw image,true,text,False
+fresh_latin,fresh_esfand,9,km,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_esfand,10,serial,928,False,928,True,9228|,,0.788616132736206,False,,true,low-confidence numeric reading; verify raw image,true,text,False
+fresh_latin,fresh_esfand,10,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_esfand,10,hours,3,False,3,True,3,3,0.9219639301300049,True,3,false,,true,text,True
+fresh_latin,fresh_esfand,10,km,160,False,160,True,160|,,0.8215668424963951,False,,true,low-confidence numeric reading; verify raw image,true,text,False
+fresh_latin,fresh_bahman,1,serial,447,False,447,True,447,447,0.9965564409891764,True,447,false,,true,text,True
+fresh_latin,fresh_bahman,1,toll,0,False,,False,0,0,0.9915778636932373,True,0,false,,true,text,True
+fresh_latin,fresh_bahman,1,hours,8,False,8,True,8,8,0.8676828742027283,True,8,false,,true,text,True
+fresh_latin,fresh_bahman,1,km,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_bahman,2,serial,458,False,458,True,458|,,0.9185528606176376,False,,true,low-confidence numeric reading; verify raw image,true,text,False
+fresh_latin,fresh_bahman,2,toll,0,False,,False,0,0,0.9910065531730652,True,0,false,,true,text,True
+fresh_latin,fresh_bahman,2,hours,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_bahman,2,km,120,False,120,True,120,120,0.9689110517501831,True,120,false,,true,text,True
+fresh_latin,fresh_bahman,3,serial,826,False,826,True,826,826,0.9974088867505392,True,826,false,,true,text,True
+fresh_latin,fresh_bahman,3,toll,0,False,0,True,0,0,0.9880484938621521,True,0,false,,true,text,True
+fresh_latin,fresh_bahman,3,hours,2,False,2,True,2,2,0.9387203454971313,True,2,false,,true,text,True
+fresh_latin,fresh_bahman,3,km,60,False,60,True,60,60,0.9943448007106781,True,60,false,,true,text,True
+fresh_latin,fresh_bahman,4,serial,448,False,448,True,448,448,0.969018558661143,True,448,false,,true,text,True
+fresh_latin,fresh_bahman,4,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_bahman,4,hours,8,False,8,True,8,8,0.9854915142059326,True,8,false,,true,text,True
+fresh_latin,fresh_bahman,4,km,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_bahman,5,serial,459,False,459,True,459,459,0.9755535125732422,True,459,false,,true,text,True
+fresh_latin,fresh_bahman,5,toll,0,False,,False,0,0,0.44094184041023254,True,0,true,uncertain numeric reading; verify raw image,true,text,True
+fresh_latin,fresh_bahman,5,hours,2,False,2,True,2,2,0.9699601531028748,True,2,false,,true,text,True
+fresh_latin,fresh_bahman,5,km,240,False,240,True,240,240,0.9965388377507528,True,240,false,,true,text,True
+fresh_latin,fresh_bahman,6,serial,449,False,449,True,44y,,0.8391039967536926,False,,true,low-confidence numeric reading; verify raw image,true,text,False
+fresh_latin,fresh_bahman,6,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_bahman,6,hours,8,False,8,True,8,8,0.9869920015335083,True,8,false,,true,text,True
+fresh_latin,fresh_bahman,6,km,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_bahman,7,serial,460,False,460,True,40u,,0.6002591053644816,False,,true,low-confidence numeric reading; verify raw image,true,text,False
+fresh_latin,fresh_bahman,7,toll,0,False,,False,0,0,0.3951716125011444,True,0,true,uncertain numeric reading; verify raw image,true,text,True
+fresh_latin,fresh_bahman,7,hours,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_bahman,7,km,120,False,120,True,120,120,0.9992545247077942,True,120,false,,true,text,True
+fresh_latin,fresh_bahman,8,serial,827,False,02,False,01,1,0.30132563412189484,False,,true,low-confidence numeric reading; verify raw image,true,text,False
+fresh_latin,fresh_bahman,8,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_bahman,8,hours,3,False,3,True,I33,,0.6109231809775034,False,,true,low-confidence numeric reading; verify raw image,true,text,False
+fresh_latin,fresh_bahman,8,km,60,False,60,True,60,60,0.9992577135562897,True,60,false,,true,text,True
+fresh_latin,fresh_bahman,9,serial,450,False,450,True,450,450,0.9497483174006144,True,450,false,,true,text,True
+fresh_latin,fresh_bahman,9,toll,0,False,,False,0,0,0.4285682439804077,True,0,true,uncertain numeric reading; verify raw image,true,text,True
+fresh_latin,fresh_bahman,9,hours,8,False,8,True,8,8,0.9888492822647095,True,8,false,,true,text,True
+fresh_latin,fresh_bahman,9,km,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_bahman,10,serial,461,False,401,False,4U1,,0.4751441031694412,False,,true,low-confidence numeric reading; verify raw image,true,text,False
+fresh_latin,fresh_bahman,10,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_bahman,10,hours,0,False,,False,I,,0.4115057587623596,False,,true,low-confidence numeric reading; verify raw image,true,text,False
+fresh_latin,fresh_bahman,10,km,120,False,120,True,120,120,0.9760371446609497,True,120,false,,true,text,True
+fresh_latin,fresh_ordibehesht,1,serial,1509,False,1509,True,1509,1509,0.9976949840784073,True,1509,false,,true,text,True
+fresh_latin,fresh_ordibehesht,1,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_ordibehesht,1,hours,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_ordibehesht,1,km,100,False,100,True,100,100,0.9907863736152649,True,100,false,,true,text,True
+fresh_latin,fresh_ordibehesht,2,serial,2321,False,2321,True,2321,2321,0.9906101673841476,True,2321,false,,true,text,True
+fresh_latin,fresh_ordibehesht,2,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_ordibehesht,2,hours,9,False,9,True,9,9,0.9980401396751404,True,9,false,,true,text,True
+fresh_latin,fresh_ordibehesht,2,km,240,False,240,True,240,240,0.9967873493830363,True,240,false,,true,text,True
+fresh_latin,fresh_ordibehesht,3,serial,2322,False,2322,True,2322,2322,0.9925856590270996,True,2322,false,,true,text,True
+fresh_latin,fresh_ordibehesht,3,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_ordibehesht,3,hours,7,False,7,True,7,7,0.9221875667572021,True,7,false,,true,text,True
+fresh_latin,fresh_ordibehesht,3,km,400,False,400,True,400,400,0.9979817072550455,True,400,false,,true,text,True
+fresh_latin,fresh_ordibehesht,4,serial,117,False,117,True,117,117,0.9986238876978556,True,117,false,,true,text,True
+fresh_latin,fresh_ordibehesht,4,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_ordibehesht,4,hours,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_ordibehesht,4,km,40,False,40,True,4,4,0.9365639090538025,False,4,false,,true,text,False
+fresh_latin,fresh_ordibehesht,5,serial,2323,False,2323,True,2323,2323,0.9951518774032593,True,2323,false,,true,text,True
+fresh_latin,fresh_ordibehesht,5,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_ordibehesht,5,hours,9,False,9,True,9,9,0.9936251640319824,True,9,false,,true,text,True
+fresh_latin,fresh_ordibehesht,5,km,300,False,300,True,300,300,0.9064292311668396,True,300,false,,true,text,True
+fresh_latin,fresh_ordibehesht,6,serial,2324,False,2324,True,2324,2324,0.9879734814167023,True,2324,false,,true,text,True
+fresh_latin,fresh_ordibehesht,6,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_ordibehesht,6,hours,10,False,10,True,10,10,0.923403263092041,True,10,false,,true,text,True
+fresh_latin,fresh_ordibehesht,6,km,240,False,240,True,240,240,0.8873270551363627,True,240,false,,true,text,True
+fresh_latin,fresh_ordibehesht,7,serial,118,False,118,True,118,118,0.9997077186902364,True,118,false,,true,text,True
+fresh_latin,fresh_ordibehesht,7,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_ordibehesht,7,hours,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_ordibehesht,7,km,20,False,20,True,20,20,0.9254012107849121,True,20,false,,true,text,True
+fresh_latin,fresh_ordibehesht,8,serial,2325,False,2325,True,2325,2325,0.9929080754518509,True,2325,false,,true,text,True
+fresh_latin,fresh_ordibehesht,8,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_ordibehesht,8,hours,8,False,8,True,8,8,0.9927001595497131,True,8,false,,true,text,True
+fresh_latin,fresh_ordibehesht,8,km,380,False,380,True,380,380,0.988030473391215,True,380,false,,true,text,True
+fresh_latin,fresh_ordibehesht,9,serial,116,False,116,True,116,116,0.9877779881159464,True,116,false,,true,text,True
+fresh_latin,fresh_ordibehesht,9,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_ordibehesht,9,hours,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_ordibehesht,9,km,80,False,80,True,80,80,0.9727602601051331,True,80,false,,true,text,True
+fresh_latin,fresh_ordibehesht,10,serial,2326,False,2326,True,2326,2326,0.9818673431873322,True,2326,false,,true,text,True
+fresh_latin,fresh_ordibehesht,10,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,text,True
+fresh_latin,fresh_ordibehesht,10,hours,8,False,8,True,8,8,0.9923581480979919,True,8,false,,true,text,True
+fresh_latin,fresh_ordibehesht,10,km,320,False,320,True,320,320,0.9727556705474854,True,320,false,,true,text,True
+previous_persian,scan85,1,hours,9,False,٩,True,٩,9,0.6480589509010315,True,9,true,uncertain numeric reading; verify raw image,true,digits,False
+previous_persian,scan85,1,km,160,True,٤١,False,٠٤١,41,0.6448393960793813,False,41,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,2,hours,0,True,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,scan85,2,km,80,True,٨,False,٨,8,0.4251861572265625,False,8,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,3,hours,9,False,٩,True,٩,9,0.7858911156654358,True,9,false,,true,digits,False
+previous_persian,scan85,3,km,160,True,٠٤١,False,٠٤١,41,0.6048682630062103,False,41,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,4,hours,0,True,.,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,scan85,4,km,80,True,٠٨,False,٠٨,8,0.683911994099617,False,8,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,5,hours,0,True,.,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,scan85,5,km,80,True,٠٨,False,٠٨,8,0.6031845062971115,False,8,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,6,hours,9,False,٩,True,٩,9,0.6599065065383911,True,9,true,uncertain numeric reading; verify raw image,true,digits,False
+previous_persian,scan85,6,km,160,True,٠٤١,False,٠٤١,41,0.734265128771464,False,41,false,,true,digits,True
+previous_persian,scan85,7,hours,0,True,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,scan85,7,km,80,True,٨,False,٨,8,0.8575631380081177,False,8,false,,true,digits,True
+previous_persian,scan85,8,hours,9,False,٩,True,٩,9,0.6459006667137146,True,9,true,uncertain numeric reading; verify raw image,true,digits,False
+previous_persian,scan85,8,km,160,True,٠٤١,False,٤١,41,0.7718696594238281,False,41,false,,true,digits,True
+previous_persian,scan85,9,hours,0,True,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,scan85,9,km,80,True,٠٨,False,٨,8,0.827829122543335,False,8,false,,true,digits,True
+previous_persian,scan85,10,hours,0,True,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,scan85,10,km,80,False,٠٨,False,٨,8,0.8441128134727478,False,8,false,,true,digits,False
+previous_persian,scan85,11,hours,9,False,٩٩,False,٩,9,0.6136996746063232,True,9,true,uncertain numeric reading; verify raw image,true,digits,False
+previous_persian,scan85,11,km,160,True,٤١,False,٤١,41,0.694576233625412,False,41,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,12,hours,0,True,ـ,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,scan85,12,km,80,True,٠٨,False,٨,8,0.8112714290618896,False,8,false,,true,digits,True
+previous_persian,scan85,13,hours,0,True,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,scan85,13,km,80,True,٠٨,False,٠٨,8,0.7082497030496597,False,8,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,14,hours,9,True,٩٩,False,٩٩,99,0.567441999912262,False,99,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,14,km,160,True,١,False,٠٤١,41,0.6808248162269592,False,41,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,15,hours,0,True,,False,٠,0,0.7949655055999756,True,0,false,,true,digits,True
+previous_persian,scan85,15,km,80,True,٠,False,٠٨,8,0.7030972540378571,False,8,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,16,hours,9,True,٩٩,False,٩,9,0.8011006712913513,True,9,false,,true,digits,True
+previous_persian,scan85,16,km,160,True,٠٤١,False,٠٤١,41,0.758125106493632,False,41,false,,true,digits,True
+previous_persian,scan85,17,hours,0,True,٠,True,٠,0,0.5319640636444092,True,0,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,17,km,100,True,٠٠١,False,٠٠١,1,0.9151181181271871,False,1,false,,true,digits,True
+previous_persian,scan85,18,hours,9,True,٩٩,False,٩٩,99,0.5888128727674484,False,99,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,18,km,160,True,٠١,False,٠٤١,41,0.6933929522832235,False,41,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,19,hours,0,True,٠,True,٠,0,0.8216947913169861,True,0,false,,true,digits,True
+previous_persian,scan85,19,km,80,True,٠٨,False,٠٨,8,0.7904101014137268,False,8,false,,true,digits,True
+previous_persian,scan85,20,hours,9,False,٩,True,٩,9,0.8025733828544617,True,9,false,,true,digits,False
+previous_persian,scan85,20,km,160,True,٠٤١,False,٠٤١,41,0.7459407647450765,False,41,false,,true,digits,True
+previous_persian,scan85,21,hours,0,True,٠٠,True,٠,0,0.7629129886627197,True,0,false,,true,digits,True
+previous_persian,scan85,21,km,80,True,٠٨,False,٠٨,8,0.7790350317955017,False,8,false,,true,digits,True
+previous_persian,scan85,22,hours,9,True,٩٩,False,٩,9,0.8371121287345886,True,9,false,,true,digits,True
+previous_persian,scan85,22,km,160,True,٠٤١,False,٠٤١,41,0.7297907173633575,False,41,false,,true,digits,True
+previous_persian,scan85,23,hours,0,True,٠,True,٠,0,0.598739504814148,True,0,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,23,km,80,True,٠,False,٠٨,8,0.7873800694942474,False,8,false,,true,digits,True
+previous_persian,scan85,24,hours,0,True,٠,True,٠,0,0.7958494424819946,True,0,false,,true,digits,True
+previous_persian,scan85,24,km,80,True,٠٨,False,٠٨,8,0.7233352363109589,False,8,false,,true,digits,True
+previous_persian,scan85,25,hours,0,True,٠٠,True,٠٠,0,0.6916170418262482,True,0,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,25,km,80,True,٠,False,٠٨,8,0.7647027671337128,False,8,false,,true,digits,True
+previous_persian,scan85,26,hours,9,True,٩٩,False,٩,9,0.8993610143661499,True,9,false,,true,digits,True
+previous_persian,scan85,26,km,80,True,٠,False,٠٨,8,0.6892002671957016,False,8,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,27,hours,0,True,,False,٠,0,0.5070507526397705,True,0,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,27,km,80,True,٠,False,٠٨,8,0.7890755534172058,False,8,false,,true,digits,True
+previous_persian,scan85,28,hours,10,True,٠١,False,٠١,1,0.9012579023838043,False,1,false,,true,digits,True
+previous_persian,scan85,28,km,160,True,٠٤١,False,٠١,1,0.7671094238758087,False,1,false,,true,digits,True
+previous_persian,scan85,29,hours,10,True,٠١,False,٠١,1,0.8182357549667358,False,1,false,,true,digits,True
+previous_persian,scan85,29,km,160,True,٠١,False,٠۶١,61,0.6301064590613047,False,61,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,30,hours,10,True,٠٠١,False,٠١,1,0.8173455893993378,False,1,false,,true,digits,True
+previous_persian,scan85,30,km,160,True,٠١,False,٠١,1,0.8276031613349915,False,1,false,,true,digits,True
+previous_persian,scan85,31,hours,0,True,٠,True,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,scan85,31,km,80,True,٠٨,False,٨,8,0.8849203586578369,False,8,false,,true,digits,True
+previous_persian,scan85,32,hours,0,True,٠,True,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,scan85,32,km,80,True,٠٨,False,٠٨,8,0.7012683004140854,False,8,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,33,hours,10,True,٠١,False,٠١,1,0.7569140493869781,False,1,false,,true,digits,True
+previous_persian,scan85,33,km,160,True,٠١,False,٠١,1,0.7686712741851807,False,1,false,,true,digits,True
+previous_persian,scan85,34,hours,0,True,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,scan85,34,km,80,True,٠٨,False,٨,8,0.9401861429214478,False,8,false,,true,digits,True
+previous_persian,scan85,35,hours,10,True,٠١,False,٠١,1,0.9110852181911469,False,1,false,,true,digits,True
+previous_persian,scan85,35,km,160,True,٠١,False,٠٤١,41,0.6146220664183298,False,41,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,36,hours,0,True,٠,True,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,scan85,36,km,80,True,٠٨,False,٨,8,0.9511764645576477,False,8,false,,true,digits,True
+previous_persian,scan85,37,hours,10,True,٠٠١,False,٠١,1,0.9147078990936279,False,1,false,,true,digits,True
+previous_persian,scan85,37,km,160,True,٠١,False,٠٤١,41,0.6827531655629476,False,41,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,38,hours,8,True,,False,٨,8,0.35477057099342346,True,8,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,38,km,40,True,٠٤,False,٠٣,3,0.4056038409471512,False,3,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,scan85,39,hours,0,True,,False,.,,0.24749329686164856,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,scan85,39,km,80,True,٨,False,٨,8,0.9594777226448059,False,8,false,,true,digits,True
+previous_persian,scan85,40,hours,10,True,٠١,False,٠١,1,0.8118835985660553,False,1,false,,true,digits,True
+previous_persian,scan85,40,km,160,True,١,False,٠٤١,41,0.6372042198975881,False,41,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,trace,1,serial,1796,False,٩٧١,False,٩٧١,971,0.8890857895215353,False,971,false,,true,digits,False
+previous_persian,trace,1,toll,0,False,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,False
+previous_persian,trace,1,hours,9,True,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,trace,1,km,160,True,١,False,١,1,0.7364040613174438,False,1,false,,true,digits,True
+previous_persian,trace,2,serial,2558,True,٨٥٥٢,False,٨٥٥٢,8552,0.46761196851730347,False,8552,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,trace,2,toll,0,True,,False,:,,0.304996132850647,False,,true,low-confidence numeric reading; verify raw image,true,digits,True
+previous_persian,trace,2,hours,0,True,,False,.,,0.5948048830032349,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,trace,2,km,80,True,٠٨,False,٨,8,0.3998788893222809,False,8,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,trace,3,serial,1797,True,٧٩٧١,False,٩٧١,971,0.8280190229415894,False,971,false,,true,digits,True
+previous_persian,trace,3,toll,0,True,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,trace,3,hours,9,True,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,trace,3,km,160,True,١,False,٤١,41,0.682732105255127,False,41,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,trace,40,toll,0,True,,False,,,0.0,False,0,true,numeric zero inferred from OCR alias/empty low-confidence reading; verify raw image,true,digits,True
+previous_persian,trace,40,hours,10,True,٠١,False,١,1,0.5433019399642944,False,1,true,uncertain numeric reading; verify raw image,true,digits,True
+previous_persian,trace,40,km,160,True,١,False,١,1,0.6894233226776123,False,1,true,uncertain numeric reading; verify raw image,true,digits,True

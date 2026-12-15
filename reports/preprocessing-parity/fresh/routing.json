@@ -1,0 +1,65 @@
+{
+  "summary": {
+    "fresh_esfand": {
+      "route": "text",
+      "evidence_cells": 7,
+      "latin_characters": 19,
+      "persian_characters": 0,
+      "limits": "Digit fallback is not proof of Persian script; insufficient evidence stays on existing route",
+      "n": 40,
+      "digit_correct": 0,
+      "routed_correct": 22,
+      "improved": 22,
+      "regressed": 0
+    },
+    "fresh_bahman": {
+      "route": "text",
+      "evidence_cells": 8,
+      "latin_characters": 15,
+      "persian_characters": 0,
+      "limits": "Digit fallback is not proof of Persian script; insufficient evidence stays on existing route",
+      "n": 40,
+      "digit_correct": 0,
+      "routed_correct": 23,
+      "improved": 23,
+      "regressed": 0
+    },
+    "fresh_ordibehesht": {
+      "route": "text",
+      "evidence_cells": 8,
+      "latin_characters": 23,
+      "persian_characters": 0,
+      "limits": "Digit fallback is not proof of Persian script; insufficient evidence stays on existing route",
+      "n": 40,
+      "digit_correct": 0,
+      "routed_correct": 25,
+      "improved": 25,
+      "regressed": 0
+    },
+    "scan85": {
+      "route": "digits",
+      "evidence_cells": 0,
+      "latin_characters": 0,
+      "persian_characters": 0,
+      "limits": "Digit fallback is not proof of Persian script; insufficient evidence stays on existing route",
+      "n": 80,
+      "digit_correct": 73,
+      "routed_correct": 73,
+      "improved": 0,
+      "regressed": 0
+    },
+    "trace": {
+      "route": "digits",
+      "evidence_cells": 0,
+      "latin_characters": 0,
+      "persian_characters": 0,
+      "limits": "Digit fallback is not proof of Persian script; insufficient evidence stays on existing route",
+      "n": 15,
+      "digit_correct": 13,
+      "routed_correct": 13,
+      "improved": 0,
+      "regressed": 0
+    }
+  },
+  "limits": "Previously observed pages. Script is inferred from recognizer output, not a validated image-script classifier. No auto-correction or Android routing deployed. Raw text-model strings have no numeric confidence gate."
+}

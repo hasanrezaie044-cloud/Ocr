@@ -1,0 +1,60 @@
+{
+  "summary": {
+    "fresh_latin": {
+      "n": 120,
+      "baseline_correct": 0,
+      "routed_raw_correct": 70,
+      "routed_parser_correct": 107,
+      "regressed": 0,
+      "text_routed_review_count": 54,
+      "empty_to_zero": 37
+    },
+    "previous_persian": {
+      "n": 95,
+      "baseline_correct": 86,
+      "routed_raw_correct": 86,
+      "routed_parser_correct": 86,
+      "regressed": 0,
+      "text_routed_review_count": 0,
+      "empty_to_zero": 0
+    }
+  },
+  "decisions": {
+    "fresh_esfand": {
+      "route": "text",
+      "evidence_cells": 7,
+      "latin_characters": 19,
+      "persian_characters": 0,
+      "limits": "Digit fallback is not proof of Persian script; insufficient evidence stays on existing route"
+    },
+    "fresh_bahman": {
+      "route": "text",
+      "evidence_cells": 8,
+      "latin_characters": 15,
+      "persian_characters": 0,
+      "limits": "Digit fallback is not proof of Persian script; insufficient evidence stays on existing route"
+    },
+    "fresh_ordibehesht": {
+      "route": "text",
+      "evidence_cells": 8,
+      "latin_characters": 23,
+      "persian_characters": 0,
+      "limits": "Digit fallback is not proof of Persian script; insufficient evidence stays on existing route"
+    },
+    "scan85": {
+      "route": "digits",
+      "evidence_cells": 0,
+      "latin_characters": 0,
+      "persian_characters": 0,
+      "limits": "Digit fallback is not proof of Persian script; insufficient evidence stays on existing route"
+    },
+    "trace": {
+      "route": "digits",
+      "evidence_cells": 0,
+      "latin_characters": 0,
+      "persian_characters": 0,
+      "limits": "Digit fallback is not proof of Persian script; insufficient evidence stays on existing route"
+    }
+  },
+  "limits": "Experimental page selector on already-seen pages. Existing numeric blank/alias policies applied to Paddle outputs; empty low-confidence may become uncertain zero. No Android engine routing, tensor generation null handling, or confidence calibration validation."
+}
