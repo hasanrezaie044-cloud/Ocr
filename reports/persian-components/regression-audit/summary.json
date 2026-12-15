@@ -1,0 +1,26 @@
+{
+  "box_cv_compatible": {
+    "disagreements": 36,
+    "improvements": 20,
+    "regressions": 3,
+    "both_wrong": 13,
+    "higher_confidence_correct": 10,
+    "confidence_ties": 0,
+    "regressions_uncertain": 0,
+    "regressions_stable_all_offsets": 0,
+    "regressions_without_offset_controls": 1,
+    "counterfactual_max_confidence_correct_of_334": 284
+  },
+  "gaussian_cv_compatible": {
+    "disagreements": 40,
+    "improvements": 26,
+    "regressions": 4,
+    "both_wrong": 10,
+    "higher_confidence_correct": 19,
+    "confidence_ties": 0,
+    "regressions_uncertain": 1,
+    "regressions_stable_all_offsets": 0,
+    "regressions_without_offset_controls": 1,
+    "counterfactual_max_confidence_correct_of_334": 292
+  }
+}
