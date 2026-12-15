@@ -5,8 +5,6 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import ir.atieh.formocr.pipeline.OcrRunOwnership
-import ir.atieh.formocr.pipeline.GeometryFrame
-import ir.atieh.formocr.pipeline.GeometryRunSnapshot
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ir.atieh.formocr.FormOcrApp
@@ -243,7 +241,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (result == null) {
                 if (timedOut) {
                     ir.atieh.formocr.pipeline.AppLog.add(
-                        "اسکن: پردازش پس از ${SCAN_TIMEOUT_MS / 1000} ثانیه رها شد؛ قفل اسکن آزاد است"
+                        "اسکن: پردازش پس از ${SCAN_TIMEOUT_MS / 1000} ثانیه لغو شد"
                     )
                     reportError(
                         "پردازش این صفحه بیش از ${SCAN_TIMEOUT_MS / 1000} ثانیه طول کشید و رها شد. " +
@@ -267,7 +265,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 add("زمان" to "${result.elapsedMs} میلی‌ثانیه")
             }
             _pendingMode.value = ScanMode.SMART
-            renderPending()
+            renderPending(run)
             } finally {
                 runs.release(run)
             }
@@ -276,17 +274,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Releases the scan gate.
+     * Invalidates publication and cancels the owned job.
      *
      * Two different dead ends end here: a pipeline that outlived its welcome,
      * and a review screen the user wants out of.  Whatever was running is
-     * cancelled, the gate is opened and the spinner is cleared, so the next
-     * capture is accepted instead of being refused with «هنوز تمام نشده».
+     * cancelled and the spinner is cleared. The lease stays occupied until
+     * native work unwinds, so cancellation cannot admit overlapping OCR sessions.
      */
     fun abortScan() {
         val was = runs.invalidate()
         scanJob?.cancel()
         scanJob = null
+        _preview.value = null
         _scanning.value = null
         ir.atieh.formocr.pipeline.AppLog.add(
             if (was) "اسکن: لغو شد؛ پایان کار جاری در انتظار است" else "اسکن: لغو — چیزی در جریان نبود"
@@ -307,11 +306,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Rotate the pending page a quarter turn clockwise. */
     fun rotatePending() {
+        if (runs.isBusy()) abortScan()
         _pendingRotation.value = (_pendingRotation.value + 90) % 360
         viewModelScope.launch { renderPending() }
     }
 
     fun clearPendingScan() {
+        if (runs.isBusy()) abortScan()
         _pendingScan.value = null
         _pendingDisplay.value = null
         _pendingRotation.value = 0
@@ -323,7 +324,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * the main thread.  Cache-free by design: a page is shown once and then
      * confirmed, so caching would only hold two 4 MB images per mode.
      */
-    private suspend fun renderPending() {
+    private suspend fun renderPending(run: OcrRunOwnership.Run? = null) {
         val scan = _pendingScan.value ?: return
         val mode = _pendingMode.value
         val rotation = _pendingRotation.value
@@ -334,6 +335,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (rotation == 0) base else ImageOps.rotateRightAngle(base, rotation)
         }
+        currentCoroutineContext().ensureActive()
+        if (run != null) runs.requireCurrent(run)
+        if (_pendingScan.value !== scan || _pendingMode.value != mode || _pendingRotation.value != rotation) return
         _pendingDisplay.value = rendered
     }
 
@@ -349,46 +353,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val run = runs.acquire() ?: run { onDone(null); return }
         scanJob = viewModelScope.launch {
             try {
-            _progress.value = Progress(stage = "آماده‌سازی صفحه")
-            // Keep original evidence for storage; OcrEngine builds a separate
-            // native adaptive-threshold copy immediately before cell extraction.
-            val ocrPage = withContext(Dispatchers.Default) {
-                if (rotation == 0) scan.rectified else ImageOps.rotateRightAngle(scan.rectified, rotation)
-            }
-            // The page image kept for the session PDF: the corrected version,
-            // which is what the user approved on screen.
-            val file = withContext(Dispatchers.IO) {
-                runCatching { ImageLoader.saveJpeg(appCtx, corrected, "scan_${System.currentTimeMillis()}.jpg") }
-                    .getOrNull()
-            }
-            runs.requireCurrent(run)
-            currentCoroutineContext().ensureActive()
-            runs.release(run)
-            process(ocrPage, label, alreadyRectified = true) { id ->
-                // A failed reading keeps the page on screen: the corners can
-                // still be adjusted and the page retried, which is exactly what
-                // the old flow got wrong by dropping the user on the home
-                // screen with a banner.
-                if (id != null) {
-                    if (file != null) {
-                        _sessionPages.value = _sessionPages.value + SessionPage(
-                            index = _sessionPages.value.size + 1,
-                            file = file,
-                            recordId = id,
-                            label = label,
-                            note = scan.summary()
-                        )
-                    }
-                    _pendingScan.value = null
-                    _pendingDisplay.value = null
-                    _pendingRotation.value = 0
-                } else if (file != null) {
-                    // The page image was written before OCR ran; drop it so a
-                    // failed attempt does not leave orphans in filesDir.
-                    runCatching { file.delete() }
+                _progress.value = Progress(stage = "آماده‌سازی صفحه")
+                // Keep original evidence for storage; OcrEngine builds a separate
+                // native adaptive-threshold copy immediately before cell extraction.
+                val ocrPage = withContext(Dispatchers.Default) {
+                    if (rotation == 0) scan.rectified else ImageOps.rotateRightAngle(scan.rectified, rotation)
                 }
-                onDone(id)
-            }
+                // The page image kept for the session PDF: the corrected version,
+                // which is what the user approved on screen.
+                val file = withContext(Dispatchers.IO) {
+                    runCatching { ImageLoader.saveJpeg(appCtx, corrected, "scan_${System.currentTimeMillis()}.jpg") }
+                        .getOrNull()
+                }
+                runs.requireCurrent(run)
+                currentCoroutineContext().ensureActive()
+                if (_pendingScan.value !== scan || _pendingRotation.value != rotation) {
+                    throw CancellationException("Pending page changed during preparation")
+                }
+                runs.release(run)
+                process(ocrPage, label, alreadyRectified = true) { id ->
+                    // A failed reading keeps the page on screen: the corners can
+                    // still be adjusted and the page retried, which is exactly what
+                    // the old flow got wrong by dropping the user on the home
+                    // screen with a banner.
+                    if (id != null) {
+                        if (file != null) {
+                            _sessionPages.value = _sessionPages.value + SessionPage(
+                                index = _sessionPages.value.size + 1,
+                                file = file,
+                                recordId = id,
+                                label = label,
+                                note = scan.summary()
+                            )
+                        }
+                        _pendingScan.value = null
+                        _pendingDisplay.value = null
+                        _pendingRotation.value = 0
+                    } else if (file != null) {
+                        // The page image was written before OCR ran; drop it so a
+                        // failed attempt does not leave orphans in filesDir.
+                        runCatching { file.delete() }
+                    }
+                    onDone(id)
+                }
             } finally {
                 runs.release(run)
             }
@@ -626,19 +633,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _progress.value = Progress(stage = "آماده‌سازی موتور OCR")
         ir.atieh.formocr.pipeline.AppLog.add("شروع پردازش ($sourceLabel), فریم=${gray.w}x${gray.h}")
         try {
-            // A geometry the user confirmed in the Table Structure screen
-            // for this document is looked up by page fingerprint and handed
-            // to the engine verbatim.  Without this the two workflows each
-            // detected their own lattice -- the reported 40x13 preview against
-            // a 38x11 OCR -- and a value from row 1 was highlighted on row 2.
-            val frame = withContext(Dispatchers.Default) { GeometryFrame.of(gray) }
-            runs.requireCurrent(run)
-            val snapshot = withContext(Dispatchers.IO) {
-                TableGeometryStore.findExact(appCtx.filesDir, frame)?.let {
-                    GeometryRunSnapshot.capture(it.geometry, frame)
-                }
+            // Similarity locates candidates; only exact pixel/frame identity grants
+            // automatic confirmation. Legacy annotations remain usable candidates.
+            val match = withContext(Dispatchers.IO) {
+                TableGeometryStore.matchForRecognition(appCtx.filesDir, gray)
             }
             runs.requireCurrent(run)
+            val snapshot = (match as? TableGeometryStore.RecognitionMatch.Exact)?.snapshot
+            if (match is TableGeometryStore.RecognitionMatch.TemplateCandidate) {
+                ir.atieh.formocr.pipeline.AppLog.add("هندسه: نامزد قالب ${match.storedId}؛ تأیید دقیق این صفحه نیست")
+            }
             val outcome = withContext(Dispatchers.Default) {
                 appCtx.engine().process(
                     gray,
@@ -768,11 +772,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         label: String,
         onDone: (List<Long>) -> Unit
     ) {
-        val run = runs.acquire() ?: run { onDone(emptyList()); return }
+        var run = runs.acquire() ?: run { onDone(emptyList()); return }
         scanJob = viewModelScope.launch {
             val ids = mutableListOf<Long>()
             try {
                 for ((i, uri) in uris.withIndex()) {
+                    if (i > 0) run = runs.advance(run)
                     runs.requireCurrent(run)
                     currentCoroutineContext().ensureActive()
                     _progress.value = Progress(stage = "آماده‌سازی صفحه", index = i + 1, total = uris.size)

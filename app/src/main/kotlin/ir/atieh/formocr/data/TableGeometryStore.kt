@@ -115,6 +115,23 @@ object TableGeometryStore {
      * `confirmed` geometries are ever returned -- an automatic proposal must
      * never masquerade as a human decision.
      */
+    sealed interface RecognitionMatch {
+        data class Exact(val snapshot: ir.atieh.formocr.pipeline.GeometryRunSnapshot) : RecognitionMatch
+        data class TemplateCandidate(val storedId: String) : RecognitionMatch
+    }
+
+    fun matchForRecognition(root: File, page: ir.atieh.formocr.pipeline.Gray): RecognitionMatch? {
+        val frame = ir.atieh.formocr.pipeline.GeometryFrame.of(page)
+        findExact(root, frame)?.let { stored ->
+            ir.atieh.formocr.pipeline.GeometryRunSnapshot.capture(stored.geometry, frame)?.let {
+                return RecognitionMatch.Exact(it)
+            }
+        }
+        return findConfirmed(root, TableGeometry.signature(page))?.let {
+            RecognitionMatch.TemplateCandidate(it.id)
+        }
+    }
+
     /** Only exact image identity grants automatic confirmation. Legacy/similar entries
      * remain template candidates through findConfirmed, never execution authority. */
     fun findExact(root: File, frame: ir.atieh.formocr.pipeline.GeometryFrame): Stored? =

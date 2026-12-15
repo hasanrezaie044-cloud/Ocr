@@ -20,6 +20,19 @@ class OcrRunOwnershipTest {
         assertTrue(gate.isBusy())
     }
 
+    @Test fun eachBatchPageGetsIdentityWithoutReleasingLease() {
+        val gate = OcrRunOwnership(); val first = gate.acquire()!!
+        val second = gate.advance(first)
+        assertNotEquals(first.id, second.id)
+        assertFalse(gate.isCurrent(first))
+        gate.release(first)
+        assertTrue(gate.isCurrent(second))
+        assertNull(gate.acquire())
+        gate.invalidate()
+        try { gate.advance(second); fail("cancelled batch advanced") }
+        catch (_: CancellationException) { }
+    }
+
     @Test fun invalidationBlocksPublishingButRetainsNativeLease() {
         val gate = OcrRunOwnership(); val run = gate.acquire()!!
         assertTrue(gate.invalidate())

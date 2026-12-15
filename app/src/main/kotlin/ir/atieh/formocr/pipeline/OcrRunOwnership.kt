@@ -14,6 +14,11 @@ class OcrRunOwnership {
         if (owner != null) return null
         return Run(++sequence).also { owner = it; cancelled = false }
     }
+    /** Next page in an owned batch gets a new identity without opening the lease. */
+    @Synchronized fun advance(run: Run): Run {
+        requireCurrent(run)
+        return Run(++sequence).also { owner = it }
+    }
     @Synchronized fun isCurrent(run: Run): Boolean = owner == run && !cancelled
     @Synchronized fun requireCurrent(run: Run) {
         if (!isCurrent(run)) throw CancellationException("Obsolete OCR run ${run.id}")

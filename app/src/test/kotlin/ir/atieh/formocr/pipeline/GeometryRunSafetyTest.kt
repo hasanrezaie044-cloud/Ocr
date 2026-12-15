@@ -50,6 +50,22 @@ class GeometryRunSafetyTest {
         assertNull(GeometryRunSnapshot.capture(g, f.copy(height = 999)))
     }
 
+    @Test fun exactValidSnapshotPreservesElevenColumnsHeadersAndRowCoordinates() {
+        val rows = FloatArray(42) { 5f + it * 5f }
+        val columns = FloatArray(12) { 5f + it * 18f }
+        val original = TableGeometry(220, 240, rows, columns, headerRows = 3, confirmed = true)
+        val frame = GeometryFrame.of(page())
+        val restored = GeometryRunSnapshot.capture(original, frame)!!.geometryFor(frame)!!
+        assertEquals(original.toText(), restored.toText())
+        val a = original.toGrid(Column.LTR.map { TableColumn.of(it) })
+        val b = restored.toGrid(Column.LTR.map { TableColumn.of(it) })
+        assertArrayEquals(a.rowTops, b.rowTops)
+        assertArrayEquals(a.columnBounds, b.columnBounds)
+        assertEquals(a.columns, b.columns)
+        assertEquals(3, restored.headerRows)
+        assertEquals(38, restored.dataRows)
+    }
+
     @Test fun legacySerializationRemainsCompatibleButNotExactConfirmation() {
         val root = Files.createTempDirectory("geometry-safety").toFile()
         try {
@@ -59,6 +75,7 @@ class GeometryRunSafetyTest {
             TableGeometryStore.save(root, g, sig, id = "legacy")
             assertNotNull(TableGeometryStore.findConfirmed(root, sig)) // candidate only
             assertNull(TableGeometryStore.findExact(root, GeometryFrame.of(p)))
+            assertTrue(TableGeometryStore.matchForRecognition(root, p) is TableGeometryStore.RecognitionMatch.TemplateCandidate)
         } finally { root.deleteRecursively() }
     }
 
@@ -70,9 +87,11 @@ class GeometryRunSafetyTest {
             TableGeometryStore.save(root, geometry(), sig, exactFrame = f.key)
             assertEquals(1, TableGeometryStore.importText(target, TableGeometryStore.exportText(root)))
             assertNotNull(TableGeometryStore.findExact(target, f))
+            assertTrue(TableGeometryStore.matchForRecognition(target, p) is TableGeometryStore.RecognitionMatch.Exact)
             val changed = Gray(p.w, p.h, p.data.copyOf().also { it[100] = (it[100] + 1).toByte() })
             assertNotNull(TableGeometryStore.findConfirmed(target, TableGeometry.signature(changed)))
             assertNull(TableGeometryStore.findExact(target, GeometryFrame.of(changed)))
+            assertTrue(TableGeometryStore.matchForRecognition(target, changed) is TableGeometryStore.RecognitionMatch.TemplateCandidate)
         } finally { root.deleteRecursively(); target.deleteRecursively() }
     }
 }
