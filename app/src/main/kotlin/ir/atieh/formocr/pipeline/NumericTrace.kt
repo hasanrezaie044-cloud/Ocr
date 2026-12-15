@@ -33,7 +33,8 @@ object NumericTrace {
             png(File(dir, "reference.png"), page)
             png(File(dir, "prepared.png"), prepared)
             File(dir, "session.json").writeText(JSONObject().apply {
-                put("id", dir.name); put("width", page.w); put("height", page.h)
+                put("id", dir.name); put("created_at_ms", System.currentTimeMillis())
+                put("width", page.w); put("height", page.h)
                 put("frame_sha256", GeometryFrame.of(page).sha256)
                 put("scope", "numeric cells only; first 3 and last row; serial, hours, km, toll; at most 16 cells")
                 put("status", "diagnostic capture; not proof that the record was saved")
@@ -42,7 +43,7 @@ object NumericTrace {
                 put("model_sha256", if (model.isFile) java.security.MessageDigest.getInstance("SHA-256")
                     .digest(model.readBytes()).joinToString("") { "%02x".format(it) } else "unavailable")
             }.toString(2))
-            AppLog.add("تشخیص خانه‌ها: ثبت اختیاری آغاز شد؛ فقط همین اجرای دارای جدول")
+            AppLog.add("تشخیص خانه‌ها: ثبت اختیاری آغاز شد؛ session=${dir.name}، فقط همین اجرای دارای جدول")
             Session(dir, page)
         }
     }
