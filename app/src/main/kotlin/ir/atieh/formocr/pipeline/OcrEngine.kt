@@ -185,7 +185,10 @@ class OcrEngine(context: Context) {
      */
     data class Outcome(
         val document: FormDocument, val diagnostics: Diagnostics, val page: Gray,
-        val preparation: PreparationProvenance = PreparationProvenance.UNVERIFIED_INPUT
+        val preparation: PreparationProvenance = PreparationProvenance.UNVERIFIED_INPUT,
+        val geometrySnapshot: GeometryResultSnapshot = GeometryResultSnapshot.capture(
+            document.geometry, GeometryFrame.of(page), preparation
+        )
     )
 
     /**
@@ -240,7 +243,7 @@ class OcrEngine(context: Context) {
         geometrySnapshot: GeometryRunSnapshot? = null
     ): Outcome? {
         // A legacy geometry argument is a candidate only, never proof of frame identity.
-        val boundConfirmed = geometrySnapshot?.geometryFor(GeometryFrame.of(page))
+        val boundConfirmed = geometrySnapshot?.geometryFor(GeometryFrame.of(page))?.takeIf { it.confirmed }
         if (confirmed != null && boundConfirmed == null) AppLog.add("هندسه: نامزد بدون هویت دقیق فریم؛ تشخیص عادی")
         val t0 = System.currentTimeMillis()
         AppLog.add("دریافت صفحه: ${page.w}x${page.h}")
@@ -287,9 +290,11 @@ class OcrEngine(context: Context) {
                     "BL(${sheet.x[3].toInt()},${sheet.y[3].toInt()})"
             )
         }
+        var rectificationSucceeded = false
         val upright: Gray = if (sheet != null) {
             val rectified = Perspective.rectify(page, sheet)
             if (rectified != null && rectified.w >= 200 && rectified.h >= 200) {
+                rectificationSucceeded = true
                 AppLog.add(
                     "برگه: چهارگوشه پیدا شد، اصلاح پرسپکتیو ${page.w}x${page.h} -> " +
                         "${rectified.w}x${rectified.h}"
@@ -822,7 +827,8 @@ class OcrEngine(context: Context) {
             page = deskewed,
             preparation = when {
                 boundConfirmed != null -> PreparationProvenance.EXACT_CONFIRMED_FRAME
-                sheet != null -> PreparationProvenance.ENGINE_PREPARED
+                rectificationSucceeded -> PreparationProvenance.ENGINE_PREPARED
+                sheet != null -> PreparationProvenance.ENGINE_RECTIFICATION_FAILED
                 alreadyRectified -> PreparationProvenance.CALLER_PREPARED
                 else -> PreparationProvenance.UNVERIFIED_INPUT
             }

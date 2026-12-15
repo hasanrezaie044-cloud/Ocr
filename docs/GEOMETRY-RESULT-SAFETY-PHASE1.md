@@ -8,6 +8,8 @@ Earlier untracked design/audit deliverables are not part of this patch.
 - `GeometryRunSnapshot`: immutable serialized geometry, exact dimensions/pixel SHA-256,
   deterministic geometry revision and preparation provenance. Access returns a fresh
   validated geometry; transformed/different frames cannot acquire confirmation.
+  Every automatic result also captures an immutable output-geometry snapshot; its
+  frame/revision is checked before storage and recorded in existing engine notes.
 - `TableGeometry`: rejects non-finite line/quad/cell-confidence values, invalid source
   dimensions and malformed quad length. Existing v1 serialization remains unchanged.
 - `TableGeometryStore`: optional backwards-compatible `exactFrame` metadata, preserved
@@ -17,7 +19,8 @@ Earlier untracked design/audit deliverables are not part of this patch.
 - `OcrEngine`: exact confirmed geometry keeps the exact input frame: no redetection
   warp, deskew, expansion or orientation change before consumption. No width/height-only
   confirmed-geometry rescaling. Unbound geometry arguments are candidates, not authority.
-  Outcome exposes preparation provenance, including caller assertion versus engine work.
+  Outcome exposes preparation provenance, including caller assertion, successful
+  engine rectification and failed engine rectification.
 - `OcrRunOwnership`: unique run identities, batch-page advancement, invalidation,
   owner-only release and native-session lease retention until cancelled work unwinds.
 - `AppState`: tracks OCR/preparation/import jobs, rethrows coroutine cancellation,
@@ -53,6 +56,8 @@ file. This slice does not claim a crash-safe cross-resource storage transaction.
   pixels/rotation/dimensions, revision identity, exact valid lattice preservation with
   11 columns/3 headers/38 data rows, legacy serialization and exact backup metadata,
   candidate-versus-exact routing.
+- `GeometryResultSnapshotTest`: all-run output identity, post-result mutation,
+  deterministic map ordering and non-finite output rectangles.
 - `OcrRunOwnershipTest`: unique identities, old-owner release, page identities,
   invalidation, cancellation propagation and late non-cancellable work rejection.
 - `OcrRunTransactionTest` (instrumentation): unchanged Room v8 schema/DAO, cancellation
@@ -67,10 +72,11 @@ Local verification:
 - Agent suite: 25 passed, 1 failed: existing unrecorded `org.json:json:20240303`
   dependency decision. The same specific test fails on baseline source as well.
 - No local Java/Android SDK toolchain: Android tests and APK build use existing CI.
-- Initial CI `49506751804`: unit-test step passed, including debug/release suites and
-  instrumentation Kotlin compilation. Final-source verification is recorded below
-  after the follow-up CI completes. Artifact download from Azure failed with EOF;
-  do not infer exact test counts from inaccessible reports.
+- Initial CI `49506751804`: all five jobs passed; 1,062 tests, zero failures/errors,
+  and signed Release APK produced. Counts are in CI-generated RELEASE-VERIFICATION.md.
+  Instrumentation Kotlin compiled but did not execute. Final-source verification is
+  recorded after the follow-up CI completes. Direct Azure artifact download failed
+  with EOF; no claim is made of locally inspecting those HTML reports.
 
 No device validation was performed. Instrumentation compilation is not execution.
 

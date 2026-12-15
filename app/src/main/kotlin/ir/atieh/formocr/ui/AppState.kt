@@ -697,6 +697,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _progress.value = Progress(stage = "ذخیرهٔ نتیجه", finished = false)
 
             val doc = outcome.document
+            val resultFrame = withContext(Dispatchers.Default) {
+                ir.atieh.formocr.pipeline.GeometryFrame.of(outcome.page)
+            }
+            runs.requireCurrent(run)
+            check(outcome.geometrySnapshot.matches(resultFrame, doc.geometry)) { "OCR result frame/revision mismatch" }
             // Store the rectified page as the record photograph: the cell
             // rectangles in the database are in this frame, so the review
             // overlay and the PDF embed line up with what the detector saw.
@@ -716,13 +721,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 rowCount = doc.rows.size,
                 imagePath = imageFile.name,
                 gridConfidence = doc.meta.gridConfidence,
-                engineNotes = buildNotes(doc, outcome.diagnostics, uncertain),
+                engineNotes = buildNotes(doc, outcome.diagnostics, uncertain) +
+                    " | run=${run.id} geometry=${outcome.geometrySnapshot.revision} preparation=${outcome.preparation}",
                 modelTag = "${doc.meta.digitModel} / ${doc.meta.textModel}"
             )
             val id = withContext(Dispatchers.IO) {
                 appCtx.database.withTransaction {
                     runs.requireCurrent(run)
                     currentCoroutineContext().ensureActive()
+                    check(outcome.geometrySnapshot.matches(resultFrame, doc.geometry)) { "OCR geometry mutated before persistence" }
                     val saved = dao.save(record, cells)
                     runs.requireCurrent(run)
                     currentCoroutineContext().ensureActive()
