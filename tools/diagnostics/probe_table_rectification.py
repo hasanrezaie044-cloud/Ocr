@@ -2,6 +2,7 @@
 Uses existing diagnostic grid extraction and real Kotlin numeric decision bridge.
 """
 import csv
+import argparse
 import hashlib
 import json
 import os
@@ -13,6 +14,8 @@ import numpy as np
 import onnxruntime as ort
 from multipage_reader_probe import compile_bridge
 import multipage_reader_probe as bridge
+from exact_preparer_probe import remove_crop_rules
+from audit_numeric_trace import recanvas
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools/training'))
 import grid_geometry as grid
@@ -21,6 +24,9 @@ OUT=ROOT/'.cache/table-warp'
 
 
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--combined',action='store_true',help='Also evaluate crop line removal and tensor recanvas, separately and together')
+    args=parser.parse_args()
     source=Path('/tmp/arena-coding-uploads/scan_85.jpg')
     image=cv2.imread(str(source));h,w=image.shape[:2]
     # Manually chosen TABLE boundary including column-heading row, NOT paper hull.
@@ -38,7 +44,7 @@ def main():
     hours=[9,0,9,0,0,9,0,9,0,0,9,0,0,9,0,9,0,9,0,9,0,9,0,0,0,9,0,10,10,10,0,0,10,0,10,0,10,8,0,10]
     km=[160,80,160,80,80,160,80,160,80,80,160,80,80,160,80,160,100,160,80,160,80,160,80,80,80,80,80,160,160,160,80,80,160,80,160,80,160,40,80,160]
     assert len(hours)==len(km)==40
-    bridge.OUT=OUT/'reader';bridge.compile_bridge()
+    bridge.OUT=OUT/('combined-reader' if args.combined else 'reader');bridge.compile_bridge()
     fixtures=[];info={}
     for variant,path in [('original',source),('table_warp',OUT/'table-straight.jpg')]:
         res=grid.analyze(str(path))
@@ -54,9 +60,14 @@ def main():
                 ci=res['cols'].index(col);left,right=res['bounds'][ci:ci+2]
                 oh,ow=SIZE[col]
                 crop=warp_fixed(res['gray'],sl0,sl1,left,right,oh,ow)
-                stem=bridge.OUT/f'{variant}_{ri}_{col}'
-                cv2.imwrite(str(stem)+'.png',crop)
-                fixtures.append(dict(stem=str(stem),variant=variant,row=ri,column=col,expected=str(labels[ri-1])))
+                experiments=[(variant,crop)]
+                if args.combined and variant=='table_warp':
+                    cleaned,_=remove_crop_rules(crop)
+                    experiments += [('warp_clean',cleaned),('warp_recanvas',crop),('warp_clean_recanvas',cleaned)]
+                for name,pixels in experiments:
+                    stem=bridge.OUT/f'{name}_{ri}_{col}'
+                    cv2.imwrite(str(stem)+'.png',pixels)
+                    fixtures.append(dict(stem=str(stem),variant=name,row=ri,column=col,expected=str(labels[ri-1])))
     (bridge.OUT/'input.tsv').write_text(''.join(f"{r['stem']}\t{r['column']}\n" for r in fixtures))
     bridge.run('prepare')
     model=ROOT/'app/src/main/assets/models/digits_crnn.onnx'
@@ -65,6 +76,8 @@ def main():
         data=Path(r['stem']+'.f32').read_bytes()
         if not data:continue
         tensor=np.frombuffer(data,dtype='>f4').astype(np.float32).reshape(1,1,32,128)
+        if r['variant'].endswith('recanvas'):
+            tensor=recanvas(tensor[0,0])[None,None]
         logits=session.run(None,{session.get_inputs()[0].name:tensor})[0][0].astype('>f4')
         Path(r['stem']+'.logits').write_bytes(struct.pack('>ii',*logits.shape)+logits.tobytes())
     bridge.run('read')
@@ -77,15 +90,20 @@ def main():
         result=results[r['stem']]
         rows.append({k:v for k,v in r.items() if k!='stem'}|result|dict(correct=result['normalized']==r['expected']))
     summary={}
-    for col in ['hours','km']:
-        a=[r for r in rows if r['variant']=='original' and r['column']==col]
-        b=[r for r in rows if r['variant']=='table_warp' and r['column']==col]
-        summary[col]=dict(n=len(a),baseline_correct=sum(r['correct'] for r in a),warp_correct=sum(r['correct'] for r in b),improved=sum(not x['correct'] and y['correct'] for x,y in zip(a,b)),regressed=sum(x['correct'] and not y['correct'] for x,y in zip(a,b)))
+    variants=list(dict.fromkeys(r['variant'] for r in rows))
+    for variant in variants:
+        summary[variant]={}
+        for col in ['hours','km']:
+            a=[r for r in rows if r['variant']=='original' and r['column']==col]
+            b=[r for r in rows if r['variant']==variant and r['column']==col]
+            assert [(r['row'],r['expected']) for r in a]==[(r['row'],r['expected']) for r in b]
+            summary[variant][col]=dict(n=len(a),baseline_correct=sum(r['correct'] for r in a),correct=sum(r['correct'] for r in b),improved=sum(not x['correct'] and y['correct'] for x,y in zip(a,b)),regressed=sum(x['correct'] and not y['correct'] for x,y in zip(a,b)))
     report=ROOT/'reports/table-rectification';report.mkdir(exist_ok=True)
-    with (report/'scan85.csv').open('w') as f:
+    prefix='scan85-combined' if args.combined else 'scan85'
+    with (report/f'{prefix}.csv').open('w') as f:
         writer=csv.DictWriter(f,fieldnames=list(rows[0]));writer.writeheader();writer.writerows(rows)
-    payload=dict(source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),source_size=[w,h],table_quad=quad.tolist(),homography=matrix.tolist(),output_size=[width+60,height+60],detection=info,summary=summary,scope='Manual table-quad; independent Python re-extraction; exact Kotlin numeric decisions; no Android page replay or training')
-    (report/'scan85.json').write_text(json.dumps(payload,indent=2))
+    payload=dict(source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),source_size=[w,h],table_quad=quad.tolist(),homography=matrix.tolist(),output_size=[width+60,height+60],detection=info,summary=summary,experimental_recanvas='Existing recanvas: bbox at 0.28, 100x30 fit, INTER_AREA, centered on 32x128; external tensor transform before ONNX, not a production CellPreparer change. Kotlin NumericReader blank verdict uses the corresponding original/cleaned crop.',scope='Manual table-quad; independent Python re-extraction; exact Kotlin numeric decisions; no Android page replay or training')
+    (report/f'{prefix}.json').write_text(json.dumps(payload,indent=2))
     print(json.dumps(payload,indent=2))
 
 
