@@ -1,0 +1,403 @@
+{
+  "summary": {
+    "runtime": {
+      "A": {
+        "n": 102,
+        "correct": 74,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "C": {
+        "n": 46,
+        "correct": 45,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "D": {
+        "n": 79,
+        "correct": 64,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "scan85": {
+        "n": 80,
+        "correct": 73,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 21,
+        "correct_zeros": 21
+      },
+      "reference": {
+        "n": 12,
+        "correct": 8,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 5,
+        "correct_zeros": 3
+      },
+      "trace": {
+        "n": 15,
+        "correct": 13,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 5,
+        "correct_zeros": 4
+      },
+      "ALL": {
+        "n": 334,
+        "correct": 277,
+        "improved": 0,
+        "regressed": 0,
+        "explicit_zeros": 31,
+        "correct_zeros": 28
+      }
+    },
+    "gaussian_only": {
+      "A": {
+        "n": 102,
+        "correct": 76,
+        "improved": 6,
+        "regressed": 4,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "C": {
+        "n": 46,
+        "correct": 46,
+        "improved": 1,
+        "regressed": 0,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "D": {
+        "n": 79,
+        "correct": 70,
+        "improved": 8,
+        "regressed": 2,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "scan85": {
+        "n": 80,
+        "correct": 78,
+        "improved": 5,
+        "regressed": 0,
+        "explicit_zeros": 21,
+        "correct_zeros": 21
+      },
+      "reference": {
+        "n": 12,
+        "correct": 9,
+        "improved": 1,
+        "regressed": 0,
+        "explicit_zeros": 5,
+        "correct_zeros": 4
+      },
+      "trace": {
+        "n": 15,
+        "correct": 15,
+        "improved": 2,
+        "regressed": 0,
+        "explicit_zeros": 5,
+        "correct_zeros": 5
+      },
+      "ALL": {
+        "n": 334,
+        "correct": 294,
+        "improved": 23,
+        "regressed": 6,
+        "explicit_zeros": 31,
+        "correct_zeros": 30
+      }
+    },
+    "gaussian_all": {
+      "A": {
+        "n": 102,
+        "correct": 76,
+        "improved": 6,
+        "regressed": 4,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "C": {
+        "n": 46,
+        "correct": 46,
+        "improved": 1,
+        "regressed": 0,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "D": {
+        "n": 79,
+        "correct": 70,
+        "improved": 8,
+        "regressed": 2,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "scan85": {
+        "n": 80,
+        "correct": 78,
+        "improved": 5,
+        "regressed": 0,
+        "explicit_zeros": 21,
+        "correct_zeros": 21
+      },
+      "reference": {
+        "n": 12,
+        "correct": 9,
+        "improved": 1,
+        "regressed": 0,
+        "explicit_zeros": 5,
+        "correct_zeros": 4
+      },
+      "trace": {
+        "n": 15,
+        "correct": 15,
+        "improved": 2,
+        "regressed": 0,
+        "explicit_zeros": 5,
+        "correct_zeros": 5
+      },
+      "ALL": {
+        "n": 334,
+        "correct": 294,
+        "improved": 23,
+        "regressed": 6,
+        "explicit_zeros": 31,
+        "correct_zeros": 30
+      }
+    },
+    "no_rules_only": {
+      "A": {
+        "n": 102,
+        "correct": 78,
+        "improved": 13,
+        "regressed": 9,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "C": {
+        "n": 46,
+        "correct": 45,
+        "improved": 1,
+        "regressed": 1,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "D": {
+        "n": 79,
+        "correct": 71,
+        "improved": 9,
+        "regressed": 2,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "scan85": {
+        "n": 80,
+        "correct": 73,
+        "improved": 2,
+        "regressed": 2,
+        "explicit_zeros": 21,
+        "correct_zeros": 21
+      },
+      "reference": {
+        "n": 12,
+        "correct": 8,
+        "improved": 2,
+        "regressed": 2,
+        "explicit_zeros": 5,
+        "correct_zeros": 5
+      },
+      "trace": {
+        "n": 15,
+        "correct": 12,
+        "improved": 1,
+        "regressed": 2,
+        "explicit_zeros": 5,
+        "correct_zeros": 5
+      },
+      "ALL": {
+        "n": 334,
+        "correct": 287,
+        "improved": 28,
+        "regressed": 18,
+        "explicit_zeros": 31,
+        "correct_zeros": 31
+      }
+    },
+    "training_full": {
+      "A": {
+        "n": 102,
+        "correct": 84,
+        "improved": 15,
+        "regressed": 5,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "C": {
+        "n": 46,
+        "correct": 45,
+        "improved": 1,
+        "regressed": 1,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "D": {
+        "n": 79,
+        "correct": 71,
+        "improved": 10,
+        "regressed": 3,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "scan85": {
+        "n": 80,
+        "correct": 74,
+        "improved": 3,
+        "regressed": 2,
+        "explicit_zeros": 21,
+        "correct_zeros": 21
+      },
+      "reference": {
+        "n": 12,
+        "correct": 9,
+        "improved": 3,
+        "regressed": 2,
+        "explicit_zeros": 5,
+        "correct_zeros": 5
+      },
+      "trace": {
+        "n": 15,
+        "correct": 14,
+        "improved": 2,
+        "regressed": 1,
+        "explicit_zeros": 5,
+        "correct_zeros": 5
+      },
+      "ALL": {
+        "n": 334,
+        "correct": 297,
+        "improved": 34,
+        "regressed": 14,
+        "explicit_zeros": 31,
+        "correct_zeros": 31
+      }
+    },
+    "evaluator_full": {
+      "A": {
+        "n": 102,
+        "correct": 83,
+        "improved": 11,
+        "regressed": 2,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "C": {
+        "n": 46,
+        "correct": 46,
+        "improved": 1,
+        "regressed": 0,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "D": {
+        "n": 79,
+        "correct": 69,
+        "improved": 6,
+        "regressed": 1,
+        "explicit_zeros": 0,
+        "correct_zeros": 0
+      },
+      "scan85": {
+        "n": 80,
+        "correct": 78,
+        "improved": 5,
+        "regressed": 0,
+        "explicit_zeros": 21,
+        "correct_zeros": 21
+      },
+      "reference": {
+        "n": 12,
+        "correct": 9,
+        "improved": 1,
+        "regressed": 0,
+        "explicit_zeros": 5,
+        "correct_zeros": 4
+      },
+      "trace": {
+        "n": 15,
+        "correct": 14,
+        "improved": 2,
+        "regressed": 1,
+        "explicit_zeros": 5,
+        "correct_zeros": 5
+      },
+      "ALL": {
+        "n": 334,
+        "correct": 299,
+        "improved": 26,
+        "regressed": 4,
+        "explicit_zeros": 31,
+        "correct_zeros": 30
+      }
+    }
+  },
+  "robustness": {
+    "runtime": {
+      "nominal_n": 334,
+      "nominal_correct": 277,
+      "stress_cells": 307,
+      "correct_all_offsets": 256
+    },
+    "gaussian_only": {
+      "nominal_n": 334,
+      "nominal_correct": 294,
+      "stress_cells": 307,
+      "correct_all_offsets": 270
+    },
+    "gaussian_all": {
+      "nominal_n": 334,
+      "nominal_correct": 294,
+      "stress_cells": 307,
+      "correct_all_offsets": 270
+    },
+    "no_rules_only": {
+      "nominal_n": 334,
+      "nominal_correct": 287,
+      "stress_cells": 307,
+      "correct_all_offsets": 267
+    },
+    "training_full": {
+      "nominal_n": 334,
+      "nominal_correct": 297,
+      "stress_cells": 307,
+      "correct_all_offsets": 274
+    },
+    "evaluator_full": {
+      "nominal_n": 334,
+      "nominal_correct": 299,
+      "stress_cells": 307,
+      "correct_all_offsets": 276
+    }
+  },
+  "source_hashes": {
+    "app/src/main/kotlin/ir/atieh/formocr/pipeline/CellPreparer.kt": "a046597e58c20162a03e50b0bb35bd56b57dff1aacd39b6fed5817a889761175",
+    "tools/training/train_final.py": "b6a749a40e92b16e7d36682832603e9a1388cd3715064bfea8516c0f04f477d3",
+    "tools/training/evaluate.py": "4627786f2b7877eccf66b1dc58f6cdeb759cbf3ae846dd86694979c8dd349f28",
+    "app/src/main/assets/models/digits_crnn.onnx": "89fc433f7fb09bd1e15bf61e4d27375ee924ab968687a50763f10b7ac6a1661d"
+  },
+  "limits": "Previously seen diagnostics, not held-out Test. Parser and model unchanged. gaussian_all substitutes inkMap for blank checks too; other variants change recognizer input only. All instrumentation is cache-only. Training function is current source, not proof of bundled ONNX provenance.",
+  "tested_offsets": [
+    [
+      0,
+      0
+    ]
+  ]
+}
