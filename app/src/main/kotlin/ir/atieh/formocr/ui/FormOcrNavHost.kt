@@ -237,6 +237,7 @@ fun FormOcrNavHost(
                 rotation = pendingRotation,
                 scanning = scanning,
                 sessionCount = sessionPages.size,
+                onEngineFrame = { vm.applyEngineFrame(it) },
                 onMode = { vm.setPendingMode(it) },
                 onRotate = { vm.rotatePending() },
                 onCrop = { nav.navigate(Routes.CROP) { launchSingleTop = true } },

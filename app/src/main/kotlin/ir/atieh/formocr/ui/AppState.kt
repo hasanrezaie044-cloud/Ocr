@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.room.withTransaction
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import ir.atieh.formocr.pipeline.AppLog
 import ir.atieh.formocr.pipeline.OcrRunOwnership
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -306,6 +307,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         beginScan(source, pendingLabel, hint = quad, allowExtent = pendingAllowExtent, manualQuad = true)
+    }
+
+    /** Apply only to the exact pending source/rotation; obsolete work never updates UI. */
+    fun applyEngineFrame(plan: ir.atieh.formocr.pipeline.EngineInputFrame) {
+        val scan = _pendingScan.value ?: return
+        val rotation = _pendingRotation.value
+        val run = runs.acquire() ?: return
+        scanJob = viewModelScope.launch {
+            try {
+                _scanning.value = "در حال اعمال کادر ورودی موتور…"
+                val cropped = withContext(Dispatchers.Default) {
+                    val original = if (rotation == 0) scan.rectified else ImageOps.rotateRightAngle(scan.rectified,rotation)
+                    plan.render(original)
+                }
+                currentCoroutineContext().ensureActive()
+                runs.requireCurrent(run)
+                if (_pendingScan.value !== scan || _pendingRotation.value != rotation) return@launch
+                // No geometry from the pre-crop frame is scaled onto this new frame.
+                _pendingScan.value = scan.copy(rectified=cropped,corrected=cropped,ocr=cropped,
+                    ocrLabel="کادر تأییدشدهٔ ورودی موتور",displayRotation=0,
+                    notes=scan.notes + "کادر ورودی موتور با تأیید کاربر اعمال شد")
+                _pendingRotation.value=0
+                _pendingDisplay.value=cropped
+                _pendingMode.value=ScanMode.ORIGINAL
+                AppLog.add("کادر موتور: ${plan.sourceWidth}x${plan.sourceHeight} -> ${cropped.w}x${cropped.h}؛ بدون بزرگ‌نمایی مصنوعی")
+            } catch (e: CancellationException) { throw e
+            } catch (e: Exception) {
+                if (_pendingScan.value === scan) reportError("اعمال کادر ناموفق بود؛ تصویر قبلی حفظ شد.")
+                AppLog.add("کادر موتور ناموفق",e)
+            } finally {
+                if (runs.isCurrent(run)) _scanning.value=null
+                runs.release(run)
+            }
+        }
     }
 
     fun setPendingMode(mode: ScanMode) {

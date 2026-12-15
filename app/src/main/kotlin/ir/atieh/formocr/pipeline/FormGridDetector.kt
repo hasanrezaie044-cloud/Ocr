@@ -327,6 +327,20 @@ class FormGridDetector(
                 (candidate.templateMatched == best!!.templateMatched && candidate.rows > best!!.rows) ||
                 (candidate.templateMatched && !best!!.templateMatched))) best = candidate
         } }.onFailure { AppLog.add("جدول: بازگشت به تشخیص JVM پس از خطای پاس بومی", it) }
+        val selected = best
+        if (selected != null && !selected.templateMatched && selected.rows >= 20) {
+            val measured = PrintedRuleEvidence.fullFormWindow(selected.columnBounds,gray.w)
+            if (measured != null) {
+                AppLog.add("جدول: مرزهای تکراری با شواهد اندازه‌گیری‌شده ادغام شد؛ ۱۱ ستون با نسبت مستقل از ارتفاع ردیف")
+                return selected.copy(columnBounds=measured,columns=FormTemplate.COLUMNS.map { TableColumn.of(it) },
+                    templateMatched=true,firstVisibleColumn=0,ruleHits=12,confidence=.8f,
+                    tableLeft=measured.first(),tableRight=measured.last())
+            }
+            if (PrintedRuleEvidence.hasDuplicateSlivers(selected.columnBounds,gray.w)) {
+                AppLog.add("جدول رد شد: مرزهای نزدیک تکراری و تطبیق نامطمئن؛ تنظیم دستی کادر لازم است")
+                return null
+            }
+        }
         return best
     }
 

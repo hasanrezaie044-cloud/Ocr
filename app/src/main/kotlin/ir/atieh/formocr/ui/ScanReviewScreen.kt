@@ -43,6 +43,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,8 +105,16 @@ fun ScanReviewScreen(
      * previewed without a view model; when present the "still working" state
      * always has a way out and never needs the app to be closed.
      */
+    onEngineFrame: (ir.atieh.formocr.pipeline.EngineInputFrame) -> Unit = {},
     onCancelScan: (() -> Unit)? = null
 ) {
+    var showEngineFrame by remember(scan,rotation) { mutableStateOf(false) }
+    if (showEngineFrame && scan != null && !confirming && scanning == null) {
+        EngineInputFrameDialog(scan.rectified,rotation,{showEngineFrame=false}) { plan ->
+            showEngineFrame=false
+            onEngineFrame(plan)
+        }
+    }
     Box(Modifier.fillMaxSize().background(OverlayColors.base)) {
         when {
             scanning != null -> {
@@ -188,10 +199,10 @@ fun ScanReviewScreen(
                         // Page outline, drawn from the actual quad so a corner
                         // the pipeline got wrong is visible before it is read.
                         DetailChip(
-                            text = scan.quadSource.labelFa +
+                            text = "کادر موتور • " + scan.quadSource.labelFa +
                                 " • ${PersianText.toPersianDigits(scan.rectified.w.toString())}×" +
                                 PersianText.toPersianDigits(scan.rectified.h.toString()),
-                            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).clickable(enabled = !confirming) { showEngineFrame=true }
                         )
                         if (rotation != 0) {
                             DetailChip(
@@ -201,6 +212,10 @@ fun ScanReviewScreen(
                         }
                     }
 
+                    TextButton(onClick={showEngineFrame=true},enabled=!confirming,
+                        modifier=Modifier.fillMaxWidth()) {
+                        Text("تنظیم کادر و اندازهٔ ورودی موتور • خودکار / دستی",color=OverlayColors.detecting)
+                    }
                     // ---------------- failure banner -------------
                     if (error != null) {
                         Column(
