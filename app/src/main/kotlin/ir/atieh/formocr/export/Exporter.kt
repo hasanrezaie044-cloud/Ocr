@@ -259,7 +259,7 @@ object Exporter {
                 val label = paintFor(bodyPaint, columns[i].labelFa, colW[i] - 6f)
                 c.drawText(columns[i].labelFa, x + colW[i] - 4f, top + 15f, label)
             }
-            c.drawLine(margin, top + headerH - 6f, pageWidth - margin, top + headerH - 6f, linePaint)
+            c.drawLine(margin, top + headerH, pageWidth - margin, top + headerH, linePaint)
             // Vertical rules.
             //
             // The exported PDF contained 34 horizontal lines and *zero*
@@ -314,10 +314,17 @@ object Exporter {
                 // Latin digits in the PDF so a consuming system (or Ctrl-F) can
                 // read the numbers; Persian rendering is for the XLSX/review UI.
                 val shown = PersianText.digitsToLatin(raw)
-                val drawPaint = paintFor(paint, shown, colW[i] - 6f)
-                canvas.drawText(shown, x + colW[i] - 4f, y + 15f, drawPaint)
+                var drawPaint = paintFor(paint, shown, colW[i] - 6f)
+                val metrics = drawPaint.fontMetrics
+                val placement = PdfRowLayout.place(y, rowH, metrics.top, metrics.bottom)
+                if (placement.textScale < 1f) {
+                    // paintFor may return a shared paint: do not shrink later cells.
+                    drawPaint = TextPaint(drawPaint).apply { textSize *= placement.textScale }
+                }
+                // Fit the full font box between rules, including Persian marks.
+                canvas.drawText(shown, x + colW[i] - 4f, placement.baseline, drawPaint)
             }
-            canvas.drawLine(margin, y + rowH - 5f, pageWidth - margin, y + rowH - 5f, linePaint)
+            canvas.drawLine(margin, y + rowH, pageWidth - margin, y + rowH, linePaint)
             var vxRow = pageWidth - margin
             for (i in 0..columns.size) {
                 canvas.drawLine(vxRow, y, vxRow, y + rowH, linePaint)
