@@ -1,0 +1,29 @@
+fixture,removed_pixels,original,crop_rules_removed,android_bitwise_match
+trace_1,419,1756,1796,yes
+trace_2,324,50,50,yes
+trace_3,398,09,09,yes
+trace_4,321,160,160,yes
+trace_5,275,2558,2558,yes
+trace_6,334,0,0,yes
+trace_7,270,0,0,yes
+trace_8,342,80,80,yes
+trace_9,333,1797,1797,yes
+trace_10,336,0,0,yes
+trace_11,321,9,9,yes
+trace_12,349,160,160,yes
+trace_13,0,4139,4139,yes
+trace_14,0,0,0,yes
+trace_15,79,10,10,yes
+trace_16,79,160,160,yes
+r1_hours_crop,0,0,0,no Android tensor available
+r1_km_crop,0,80,80,no Android tensor available
+r1_serial_crop,240,292,292,no Android tensor available
+r1_toll_crop,354,0,0,no Android tensor available
+r2_hours_crop,0,0,0,no Android tensor available
+r2_km_crop,0,80,80,no Android tensor available
+r2_serial_crop,134,492,292,no Android tensor available
+r2_toll_crop,150,7,0,no Android tensor available
+r3_hours_crop,0,10,10,no Android tensor available
+r3_km_crop,0,168,168,no Android tensor available
+r3_serial_crop,148,1956,19856,no Android tensor available
+r3_toll_crop,203,7,0,no Android tensor available
