@@ -1,0 +1,138 @@
+[
+  {
+    "file": "CamScanner ۲۰۲۶-۱۲-۱۴ ۱۹.۴۸.jpg",
+    "width": 2056,
+    "height": 2952,
+    "sha256": "82569e792e978e0865c667beba0966e0a4a55e6aca26ac59abef52b734da3f24",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  },
+  {
+    "file": "FormOCR_1797265487508.jpg",
+    "width": 1429,
+    "height": 2002,
+    "sha256": "b15ba7cc4b3eaa6b01e0dc26b92a8dedb63d2743866d0e4dd6328a9883ba3964",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  },
+  {
+    "file": "CamScanner ۲۰۲۶-۱۲-۱۴ ۲۲.۱۴.jpg",
+    "width": 1424,
+    "height": 2032,
+    "sha256": "ad8f3f6bf6b596433d4e1a72ab47b47a2c681b8d0704eef99fb3fadc2524936b",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  },
+  {
+    "file": "CamScanner ۲۰۲۶-۱۲-۱۴ ۲۲.۱۵.jpg",
+    "width": 1932,
+    "height": 2776,
+    "sha256": "4aac0cd14615f4ffa16b0c15f68ee8d567392dd043ae36e1930d549139884fb4",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  },
+  {
+    "file": "CamScanner ۲۰۲۶-۱۲-۱۴ ۲۲.۱۶.jpg",
+    "width": 1680,
+    "height": 2396,
+    "sha256": "75a951f3a397c85954aef9a5c591cf9e0b039d7a3ba84a3c507259facebda22d",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  },
+  {
+    "file": "CamScanner ۲۰۲۶-۱۲-۱۴ ۲۲.۱۷.jpg",
+    "width": 1704,
+    "height": 2404,
+    "sha256": "9ac5eaa03ff75bc9599ec7a080b9f10c5ada055b948bbd4b0ee79af8ea4edb83",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  },
+  {
+    "file": "CamScanner ۲۰۲۶-۱۲-۱۴ ۲۲.۱۸.jpg",
+    "width": 1616,
+    "height": 2304,
+    "sha256": "1d42cfca6a9218f2b35f4e6b52416d7a32d8c1d06001338c3824426b2b776435",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  },
+  {
+    "file": "CamScanner ۲۰۲۶-۱۲-۱۴ ۲۲.۱۹.jpg",
+    "width": 1680,
+    "height": 2364,
+    "sha256": "69c6daffc7ba2baadaf05e4fe2ff1c876d0a5873a5b5dccfd17b51fb1c1e7baa",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  },
+  {
+    "file": "CamScanner ۲۰۲۶-۱۲-۱۴ ۲۲.۲۱.jpg",
+    "width": 1848,
+    "height": 2612,
+    "sha256": "6cadac7c7816f806c181b4d7698ecc1f283dee12072c32abb77e77e447b2ba10",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  },
+  {
+    "file": "CamScanner ۲۰۲۶-۱۲-۱۴ ۲۲.۲۲.jpg",
+    "width": 1764,
+    "height": 2532,
+    "sha256": "e73cb84d6ab424d2f96ac77f9f584975a0f5e0e7ce7235afc729dd8c6dbdcbc5",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  },
+  {
+    "file": "CamScanner ۲۰۲۶-۱۲-۱۴ ۲۲.۲۲ (1).jpg",
+    "width": 1804,
+    "height": 2500,
+    "sha256": "9f453f9c85d5a07ffa8d09d0b332b52cbcb8a57b7bea2a082f893edab10a811e",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  },
+  {
+    "file": "scan_2026-12-14_22-35-11_56_bw.jpg",
+    "width": 1600,
+    "height": 2280,
+    "sha256": "171dfb28a9112cfc0679bf7aa8d5bc1856e5fe8d130bde63e0fe6e2aecea61fd",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  },
+  {
+    "file": "scan_2026-12-14_22-35-11_56_original.jpg",
+    "width": 1640,
+    "height": 2337,
+    "sha256": "9e4bd4991faedfd59515d0ad19cfbea0375b7efd6edb84ba445840234d6963a1",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  },
+  {
+    "file": "scan_2026-12-14_22-36-44_57_bw.jpg",
+    "width": 2600,
+    "height": 1864,
+    "sha256": "4870339e7835625ec7a95c87b3bc09708384584978576ec2d927211205c19d16",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  },
+  {
+    "file": "scan_2026-12-14_22-36-44_57_original.jpg",
+    "width": 2692,
+    "height": 1930,
+    "sha256": "3850aa07cb3a0dfd3152ca80eb1232d81b2538edc65d2757a78ef1c86f2354e2",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  },
+  {
+    "file": "scan_2026-12-14_22-39-20_58_bw.jpg",
+    "width": 2600,
+    "height": 1864,
+    "sha256": "fbbbc797b45bcde53c07274034be378abdc17b3ff0489dd9d49f681bcee56b99",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  },
+  {
+    "file": "scan_2026-12-14_22-39-20_58_original.jpg",
+    "width": 2692,
+    "height": 1930,
+    "sha256": "b99b44dbde8f192f16b02632119ac0b60cd9f6fae2049f45f742913b1facd96d",
+    "usage": "evaluation_only",
+    "independent_page": "unverified; variants must not be split across train/test"
+  }
+]
