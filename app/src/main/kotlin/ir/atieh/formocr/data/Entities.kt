@@ -118,9 +118,17 @@ data class Cell(
     val rowLeft: Int? = null,
     val rowTop: Int? = null,
     val rowRight: Int? = null,
-    val rowBottom: Int? = null
+    val rowBottom: Int? = null,
+    val rawYear: Int? = null,
+    val correctedYear: Int? = null,
+    val suggestedDate: String? = null,
+    val ocrConfidence: Float? = null,
+    /** Original measured grid data-row identity, independent of UI sorting. */
+    val gridRowIndex: Int? = null
 ) {
     /** The value that should be displayed and exported. */
-    val effectiveText: String get() = correctedText ?: normalizedText
+    val effectiveText: String get() = correctedText ?: if(columnKey == "date" &&
+        rawText.isNotBlank() && (ocrConfidence ?: confidence) < .7f) rawText else normalizedText
+    val needsReview: Boolean get() = uncertain && !wasCorrected
     val wasCorrected: Boolean get() = correctedText != null
 }

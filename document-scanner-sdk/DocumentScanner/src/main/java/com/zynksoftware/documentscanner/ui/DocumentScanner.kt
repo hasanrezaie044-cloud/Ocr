@@ -27,6 +27,9 @@ import com.zynksoftware.documentscanner.manager.SessionManager
 import org.opencv.android.OpenCVLoader
 
 object DocumentScanner {
+    /** Host-selected still resolution only; CameraX negotiates nearest supported output. */
+    var captureResolution: android.util.Size = android.util.Size(3840, 2160)
+
 
     fun init(context: Context, configuration: Configuration = Configuration()) {
         // Use the packaged OpenCV runtime's loader before any Mat is created.

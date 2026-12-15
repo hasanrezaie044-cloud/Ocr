@@ -45,10 +45,16 @@ internal object DateReconciler {
                         else -> date
                     }
                     if(normalized == date) value else {
-                        changed++
-                        value.copy(normalized = normalized, uncertain = true,
-                            confidence = minOf(value.confidence, Confidence.LOW.threshold),
-                            note = listOfNotNull(value.note, "page date context ${key(context)}: $date -> $normalized; day unchanged; verify raw OCR").joinToString("; "))
+                        val sourceConfidence = value.ocrConfidence ?: value.confidence
+                        val apply = sourceConfidence >= .7f
+                        if(apply) changed++
+                        value.copy(normalized = if(apply) normalized else date, uncertain = true,
+                            rawYear = actualYear, correctedYear = normalized.take(4).toInt(),
+                            suggestedDate = normalized, ocrConfidence = sourceConfidence,
+                            note = listOfNotNull(value.note,
+                                "page date suggestion ${key(context)}: $date -> $normalized; " +
+                                (if(apply) "applied (OCR confidence >= 0.7)" else "NOT applied (OCR confidence < 0.7); needsReview") +
+                                "; day unchanged; verify raw OCR").joinToString("; "))
                     }
                 }
             }

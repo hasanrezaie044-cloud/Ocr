@@ -156,7 +156,11 @@ data class FieldValue(
     /** Set when a human corrected the value; [raw] keeps the OCR original. */
     val corrected: Boolean = false,
     /** Optional per-character note for the reviewer UI. */
-    val note: String? = null
+    val note: String? = null,
+    val rawYear: Int? = null,
+    val correctedYear: Int? = null,
+    val suggestedDate: String? = null,
+    val ocrConfidence: Float? = null
 ) {
     val band: Confidence get() = Confidence.of(confidence)
 

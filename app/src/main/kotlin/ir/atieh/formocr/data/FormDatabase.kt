@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [Record::class, Cell::class, TrainingSampleEntity::class],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 abstract class FormDatabase : RoomDatabase() {
@@ -120,6 +120,15 @@ abstract class FormDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                for(name in listOf("rawYear", "correctedYear", "gridRowIndex"))
+                    db.execSQL("ALTER TABLE cells ADD COLUMN $name INTEGER")
+                db.execSQL("ALTER TABLE cells ADD COLUMN suggestedDate TEXT")
+                db.execSQL("ALTER TABLE cells ADD COLUMN ocrConfidence REAL")
+            }
+        }
+
         @Volatile
         private var INSTANCE: FormDatabase? = null
 
@@ -132,7 +141,7 @@ abstract class FormDatabase : RoomDatabase() {
                 )
                     .addMigrations(
                         MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
-                        MIGRATION_5_6, MIGRATION_6_7
+                        MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8
                     )
                     // No destructive fallback: silently dropping a user's
                     // scanned forms because of a schema change is unacceptable.

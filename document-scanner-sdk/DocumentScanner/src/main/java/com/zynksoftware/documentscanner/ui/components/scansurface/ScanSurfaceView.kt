@@ -132,6 +132,16 @@ internal class ScanSurfaceView : FrameLayout {
         }
     }
 
+    private var lastPitchSampleMs = 0L
+    @Volatile private var estimatedCapturePitch: Double? = null
+    private val qualityHint by lazy { android.widget.TextView(context).apply {
+        text = "برای کیفیت بهتر، برگه را پرتر در کادر بگیرید"
+        setTextColor(android.graphics.Color.WHITE)
+        setBackgroundColor(0x99000000.toInt())
+        gravity = android.view.Gravity.CENTER
+        setPadding(12, 8, 12, 8)
+    } }
+
     private var imageAnalysis: ImageAnalysis? = null
     private var camera: Camera? = null
     private var imageCapture: ImageCapture? = null
@@ -146,6 +156,17 @@ internal class ScanSurfaceView : FrameLayout {
     init {
         LayoutInflater.from(context).inflate(R.layout.scan_surface_view, this, true)
         viewFinder.scaleType = androidx.camera.view.PreviewView.ScaleType.FILL_CENTER
+        addView(qualityHint, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
+            android.view.Gravity.BOTTOM))
+        val zoom = android.view.ScaleGestureDetector(context, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
+                val state = camera?.cameraInfo?.zoomState?.value ?: return false
+                camera?.cameraControl?.setZoomRatio((state.zoomRatio * detector.scaleFactor)
+                    .coerceIn(state.minZoomRatio, state.maxZoomRatio))
+                return true
+            }
+        })
+        viewFinder.setOnTouchListener { _, event -> zoom.onTouchEvent(event); true }
     }
 
     fun start() {
@@ -224,6 +245,7 @@ internal class ScanSurfaceView : FrameLayout {
 
         imageCapture = null
         imageCapture = ImageCapture.Builder()
+            .setTargetResolution(com.zynksoftware.documentscanner.ui.DocumentScanner.captureResolution)
             .setFlashMode(flashMode)
             .build()
     }
@@ -359,6 +381,14 @@ internal class ScanSurfaceView : FrameLayout {
         val mat = image.yuvToRgba()
         try {
             val stdSize = mat.size()
+            val now = SystemClock.elapsedRealtime()
+            if(now-lastPitchSampleMs >= 1000) {
+                lastPitchSampleMs = now
+                val measured = PreviewRowPitch.measure(mat)
+                val output = imageCapture?.resolutionInfo?.resolution
+                val scale = output?.let { maxOf(it.width,it.height).toDouble()/max(mat.cols(),mat.rows()) }
+                estimatedCapturePitch = if(measured != null && scale != null) measured*scale else null
+            }
             val quad = nativeClass.detectLargestQuadrilateral(mat) ?: return null
             try {
                 val points = quad.points
@@ -375,6 +405,10 @@ internal class ScanSurfaceView : FrameLayout {
     }
 
     private fun publishDetection(result: Detection) {
+        val pitch = estimatedCapturePitch
+        qualityHint.text = if(pitch != null && pitch < 45.0)
+            "کیفیت پایین است. نزدیک‌تر بگیرید."
+        else "برای کیفیت بهتر، برگه را پرتر در کادر بگیرید"
         if(!result.valid) {
             scanCanvasView.clearShape()
             cancelAutoCapture()
@@ -415,6 +449,10 @@ internal class ScanSurfaceView : FrameLayout {
         // taps and auto-capture cannot overwrite the same CameraX output file.
         if (isCapturing || imageCapture == null || !isAttachedToWindow) return
         if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        estimatedCapturePitch?.let { pitch ->
+            diagnostic("CameraQuality: estimated captured row pitch=%.1fpx (preview-rule estimate)".format(pitch))
+            if(pitch < 45) Toast.makeText(context, "کیفیت پایین است. نزدیک‌تر بگیرید.", Toast.LENGTH_LONG).show()
+        }
         isCapturing = true
         cancelAutoCapture()
         listener.scanSurfaceShowProgress()
@@ -437,6 +475,11 @@ internal class ScanSurfaceView : FrameLayout {
                                 if (continuation.isActive) continuation.resume(Unit)
                             }
                         })
+                }
+                withContext(Dispatchers.IO) {
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeFile(photo.absolutePath, bounds)
+                    diagnostic("CameraQuality: actual captured resolution=${bounds.outWidth}x${bounds.outHeight}")
                 }
                 val brightness = withContext(Dispatchers.IO) { CaptureBrightness.read(photo) }
                 if (!isAttachedToWindow ||

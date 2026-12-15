@@ -187,7 +187,15 @@ fun ReviewScreen(
     ) { uri -> uri?.let { scope.launch { busy = true; onExportHocr(it); busy = false } } }
 
     val columns = remember(cells) { TableColumn.order(cells.map { it.columnKey }) }
-    val byRow = remember(cells) { cells.groupBy { it.rowIndex }.toSortedMap() }
+    val templatePrefs = remember { ctx.getSharedPreferences("learned_row_templates", android.content.Context.MODE_PRIVATE) }
+    val templateKey = "columns:" + cells.map { it.columnKey }.distinct().sorted().joinToString(",")
+    val expectedRows = templatePrefs.getInt(templateKey, if(cells.any { it.columnKey == "rownum" }) 40 else -1).takeIf { it >= 20 }
+    val mappedRows = remember(cells, expectedRows) { ReviewRowMapping.build(cells, expectedRows) }
+    LaunchedEffect(cells) {
+        val storedFirst = cells.groupBy { it.rowIndex }.toSortedMap().values.firstOrNull()
+        ir.atieh.formocr.pipeline.AppLog.add("RowMapping: first stored row Y=${storedFirst?.let { CellOverlayMath.rowBand(it)?.top }}; image height=${image?.h}; UI sorted by physical Y (RTL affects columns only)")
+        mappedRows.firstOrNull()?.let { ir.atieh.formocr.pipeline.AppLog.add(ReviewRowMapping.logLine(it)) }
+    }
     val uncertainCount = cells.count { it.uncertain && !it.wasCorrected }
     val correctedCount = cells.count { it.wasCorrected }
 
@@ -356,7 +364,7 @@ fun ReviewScreen(
             when (tab) {
                 0 -> DataTable(
                     columns = columns,
-                    byRow = byRow,
+                    mappedRows = mappedRows,
                     filterUncertain = filterUncertain,
                     onToggleFilter = { filterUncertain = !filterUncertain },
                     onEdit = { editing = it },
@@ -402,7 +410,7 @@ fun ReviewScreen(
 @Composable
 private fun DataTable(
     columns: List<TableColumn>,
-    byRow: Map<Int, List<Cell>>,
+    mappedRows: List<ReviewRowMapping.Row>,
     filterUncertain: Boolean,
     onToggleFilter: () -> Unit,
     onEdit: (Cell) -> Unit,
@@ -473,10 +481,12 @@ private fun DataTable(
         Divider()
 
         LazyColumn(Modifier.fillMaxSize()) {
-            val rows = byRow.entries.filter { (_, rowCells) ->
-                !filterUncertain || rowCells.any { it.uncertain && !it.wasCorrected }
+            val rows = mappedRows.filter { row ->
+                !filterUncertain || row.sourceKey == null || row.cells.any { it.uncertain && !it.wasCorrected }
             }
-            items(rows, key = { it.key }) { (rowIdx, rowCells) ->
+            items(rows, key = { it.uiIndex }) { mapped ->
+                val rowIdx = mapped.uiIndex
+                val rowCells = mapped.cells
                 val byCol = rowCells.associateBy { it.columnKey }
                 Row(Modifier.fillMaxWidth().height(48.dp)) {
                     // design/review.png: eye at the row's right edge opens the
@@ -488,7 +498,11 @@ private fun DataTable(
                         // 48dp, not 32: the row is dense but the eye is a real
                         // control and a 32dp target is under the Android floor.
                         IconButton(
-                            onClick = { onView(rowIdx) },
+                            enabled = mapped.sourceKey != null && mapped.band != null,
+                            onClick = {
+                                ir.atieh.formocr.pipeline.AppLog.add(ReviewRowMapping.logLine(mapped))
+                                mapped.sourceKey?.let(onView)
+                            },
                             modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
@@ -504,8 +518,8 @@ private fun DataTable(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            PersianText.toPersianDigits(rowIdx.toString()),
-                            style = MaterialTheme.typography.bodyMedium
+                            PersianText.toPersianDigits("$rowIdx (grid ${mapped.gridIndex ?: "—"})"),
+                            style = MaterialTheme.typography.labelSmall
                         )
                     }
                     Row(Modifier.fillMaxHeight().horizontalScroll(hScroll)) {
@@ -854,6 +868,12 @@ private fun ImageCompare(
     // page (`align(BottomCenter)`), which covered the last printed rows — the
     // 1.13.0 screenshot shows the caption sitting on top of row 30.
     Column(Modifier.fillMaxSize().background(OverlayColors.base)) {
+      if(highlightRow != null && chipCell == null) {
+          val band = CellOverlayMath.rowBand(marked)
+          Text(if(band == null) "مرز فیزیکی این ردیف ثبت نشده؛ برجسته‌سازی انجام نمی‌شود" else
+              "grid ${marked.firstOrNull()?.gridRowIndex ?: highlightRow} • Y=${band.top.toInt()}..${band.bottom.toInt()}",
+              color = Color.White, style = MaterialTheme.typography.labelSmall)
+      }
       Box(Modifier.fillMaxWidth().weight(1f)) {
         Canvas(Modifier.fillMaxSize()) {
             // The page fills the pane (contain).  One image, edge to edge of
@@ -1185,6 +1205,10 @@ private fun EditDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(8.dp))
+                }
+                if(cell.columnKey == "date") {
+                    Text("سال خام: ${cell.rawYear ?: "—"} • سال پیشنهادی: ${cell.correctedYear ?: "—"}")
+                    cell.suggestedDate?.let { Text("پیشنهاد: $it • اعتماد OCR: ${cell.ocrConfidence ?: cell.confidence}") }
                 }
                 OutlinedTextField(
                     value = text,

@@ -17,6 +17,10 @@ class DocumentScanActivity : ScanActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Initialization is required before the SDK reads its configuration.
         try {
+            val quality = ir.atieh.formocr.ui.CameraQuality.from(
+                (application as FormOcrApp).prefs.getString(ir.atieh.formocr.ui.CameraQuality.KEY, null))
+            DocumentScanner.captureResolution = android.util.Size(quality.width, quality.height)
+            ir.atieh.formocr.pipeline.AppLog.add("CameraQuality: ${quality.name}, requested ${quality.width}x${quality.height}")
             DocumentScanner.init(this, DocumentScanner.Configuration(imageQuality = 100))
         } catch (error: LinkageError) {
             super.onCreate(null)

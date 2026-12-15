@@ -115,6 +115,7 @@ fun SettingsV5(
         mutableStateOf(app.prefs.getBoolean(FormOcrApp.PREF_AUTO_PROCESS, true))
     }
 
+    var cameraQuality by remember { mutableStateOf(CameraQuality.from(app.prefs.getString(CameraQuality.KEY, null))) }
     var previewEnabled by remember { mutableStateOf(app.prefs.getBoolean("scan_preview_enabled", true)) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         LazyColumn(
@@ -137,6 +138,22 @@ fun SettingsV5(
                             "پردازش، موتور، گزارش‌ها",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            item {
+                SettingsCard(icon = Icons.Default.Info, title = "کیفیت عکس") {
+                    Text("کیفیت بالاتر برای خواندن ارقام؛ وضوح واقعی به دوربین گوشی بستگی دارد.")
+                    CameraQuality.entries.forEach { quality ->
+                        androidx.compose.material3.FilterChip(
+                            selected = cameraQuality == quality,
+                            onClick = {
+                                cameraQuality = quality
+                                app.prefs.edit().putString(CameraQuality.KEY, quality.name).apply()
+                            },
+                            label = { Text(quality.label) }
                         )
                     }
                 }
