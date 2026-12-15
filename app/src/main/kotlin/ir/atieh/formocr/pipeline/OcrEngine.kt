@@ -275,6 +275,10 @@ class OcrEngine(context: Context) {
             DocumentDetector.Result(null, "صفحه از پیش آماده شده است؛ این مرحله دنبال برگه نمی‌گردد")
         else DocumentDetector.locate(page)
         val sheet = sheetResult.quad
+        if (sheet != null && (sheet.x.any { !it.isFinite() } || sheet.y.any { !it.isFinite() })) {
+            AppLog.add("هندسه: چهارگوشه دارای مختصات نامتناهی/نامعتبر است")
+            return null
+        }
         // The *reason* is logged, not just the outcome.  "No quad" has three
         // very different causes -- no paper in view, a paper that fills the
         // frame, and a paper whose outline failed the geometric tests -- and
@@ -493,6 +497,11 @@ class OcrEngine(context: Context) {
             AppLog.add(
                 "جدول رد شد (${deskewed.w}x${deskewed.h}): $why — " + TABLE_NOT_FOUND_FA
             )
+            return null
+        }
+        if (grid.rowSlopes.any { !it.isFinite() } || !grid.centreX.isFinite() ||
+            !grid.scale.isFinite() || !grid.pitch.isFinite() || !grid.confidence.isFinite()) {
+            AppLog.add("هندسه: شبکه دارای مختصات نامتناهی/نامعتبر است")
             return null
         }
         grid = FormGridDetector.strictColumns(grid, deskewed.w) ?: run {
