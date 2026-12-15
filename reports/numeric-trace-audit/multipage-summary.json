@@ -1,0 +1,80 @@
+{
+  "pages": [
+    {
+      "page": "A",
+      "file": "SnapScanner 13-11-2026 18_51_5.jpg",
+      "sha256": "ca32986b49f034b501b22282316d0be02a2ee1012e1a0b91e636fc151a22c702",
+      "role": "diagnostic evaluation only; previously used reference; not held-out Test"
+    },
+    {
+      "page": "C",
+      "file": "۲۰۲۶۱۱۱۲_۲۳۳۵۴۷.jpg",
+      "sha256": "cb43c2c1adc9263d83d14fa8ac696d7f3fe6d949143450c9ea39949327c5cafd",
+      "role": "diagnostic evaluation only; previously used reference; not held-out Test"
+    },
+    {
+      "page": "D",
+      "file": "CamScanner ۲۰۲۶-۱۱-۱۲ ۲۳.۳۰.jpg",
+      "sha256": "9e0a8bebdb001f64dd278859bd6fdf3c3382144530a80917411c838eb8f96f26",
+      "role": "diagnostic evaluation only; previously used reference; not held-out Test"
+    }
+  ],
+  "summary": {
+    "A": {
+      "cells": 102,
+      "baseline_correct": 74,
+      "candidate_correct": 76,
+      "improved": 8,
+      "regressed": 6,
+      "zero_cells": 0,
+      "zero_baseline_correct": 0,
+      "zero_candidate_correct": 0,
+      "zero_regressed": 0
+    },
+    "C": {
+      "cells": 46,
+      "baseline_correct": 45,
+      "candidate_correct": 45,
+      "improved": 0,
+      "regressed": 0,
+      "zero_cells": 0,
+      "zero_baseline_correct": 0,
+      "zero_candidate_correct": 0,
+      "zero_regressed": 0
+    },
+    "D": {
+      "cells": 79,
+      "baseline_correct": 64,
+      "candidate_correct": 64,
+      "improved": 3,
+      "regressed": 3,
+      "zero_cells": 0,
+      "zero_baseline_correct": 0,
+      "zero_candidate_correct": 0,
+      "zero_regressed": 0
+    },
+    "reference": {
+      "cells": 12,
+      "baseline_correct": 8,
+      "candidate_correct": 10,
+      "improved": 3,
+      "regressed": 1,
+      "zero_cells": 5,
+      "zero_baseline_correct": 3,
+      "zero_candidate_correct": 5,
+      "zero_regressed": 0
+    },
+    "trace": {
+      "cells": 15,
+      "baseline_correct": 13,
+      "candidate_correct": 14,
+      "improved": 1,
+      "regressed": 0,
+      "zero_cells": 5,
+      "zero_baseline_correct": 4,
+      "zero_candidate_correct": 4,
+      "zero_regressed": 0
+    }
+  },
+  "limits": "Independent Python crops; actual Kotlin NumericReader, CellPreparer, parser and CTC; native ONNX executed externally on CPU. No page engine, persistence or Android execution."
+}
