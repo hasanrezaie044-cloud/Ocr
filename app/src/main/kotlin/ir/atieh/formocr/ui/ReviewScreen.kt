@@ -162,7 +162,7 @@ fun ReviewScreen(
     var busy by remember { mutableStateOf(false) }
     // design/review.png: the eye on each row opens the image with that row
     // highlighted, so «مشاهده» compares the OCR values against the paper.
-    var imageRow by remember { mutableStateOf<Int?>(null) }
+    var imageRow by remember(record?.id) { mutableStateOf<Int?>(null) }
 
     val csvPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv")
@@ -191,9 +191,12 @@ fun ReviewScreen(
     val templateKey = "columns:" + cells.map { it.columnKey }.distinct().sorted().joinToString(",")
     val expectedRows = templatePrefs.getInt(templateKey, if(cells.any { it.columnKey == "rownum" }) 40 else -1).takeIf { it >= 20 }
     val mappedRows = remember(cells, expectedRows) { ReviewRowMapping.build(cells, expectedRows) }
-    LaunchedEffect(cells) {
+    LaunchedEffect(cells, image, pageScale) {
         val storedFirst = cells.groupBy { it.rowIndex }.toSortedMap().values.firstOrNull()
         ir.atieh.formocr.pipeline.AppLog.add("RowMapping: first stored row Y=${storedFirst?.let { CellOverlayMath.rowBand(it)?.top }}; image height=${image?.h}; UI sorted by physical Y (RTL affects columns only)")
+        val firstY = storedFirst?.let { CellOverlayMath.rowBand(it)?.top }
+        if(firstY != null && image != null && firstY * pageScale > image.h * .5f)
+            ir.atieh.formocr.pipeline.AppLog.add("RowMapping: first stored row is near image bottom; suspect reversed identity or missing upper grid. UI uses measured Y order, never RTL reversal.")
         mappedRows.firstOrNull()?.let { ir.atieh.formocr.pipeline.AppLog.add(ReviewRowMapping.logLine(it)) }
     }
     val uncertainCount = cells.count { it.uncertain && !it.wasCorrected }

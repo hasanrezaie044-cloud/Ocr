@@ -157,7 +157,9 @@ internal class ScanSurfaceView : FrameLayout {
         LayoutInflater.from(context).inflate(R.layout.scan_surface_view, this, true)
         viewFinder.scaleType = androidx.camera.view.PreviewView.ScaleType.FILL_CENTER
         addView(qualityHint, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT,
-            android.view.Gravity.BOTTOM))
+            android.view.Gravity.BOTTOM).apply {
+                bottomMargin = (140 * resources.displayMetrics.density).roundToInt()
+            })
         val zoom = android.view.ScaleGestureDetector(context, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
                 val state = camera?.cameraInfo?.zoomState?.value ?: return false
