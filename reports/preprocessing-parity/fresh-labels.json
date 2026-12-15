@@ -1,0 +1,40 @@
+{
+  "purpose": "Frozen diagnostic verification before new inference; not an official training Test split or model promotion set",
+  "selection": "First ten physical data rows, serial/toll/hours/km; three previously unprobed supplied pages. All candidates and parameters unchanged from prior experiment. Single-agent visual transcription, not independent double annotation.",
+  "preview_width": 1500,
+  "pages": [
+    {
+      "id": "fresh_esfand",
+      "file": "CamScanner ۲۰۲۶-۱۲-۱۴ ۲۲.۱۴.jpg",
+      "source_group": "Tooka1402_12",
+      "row_seeds_at_x650": [282,326,369,413,456,500,543,586,630,673,716],
+      "columns": {"serial":[82,153],"toll":[153,282],"hours":[567,640],"km":[640,710]},
+      "serial": [929,1346,1354,926,1347,1355,927,1348,1356,928],
+      "toll": [0,0,0,0,0,0,0,0,0,0],
+      "hours": [2,0,8,2,0,8,2,0,8,3],
+      "km": [120,120,0,100,120,0,100,120,0,160]
+    },
+    {
+      "id": "fresh_bahman",
+      "file": "CamScanner ۲۰۲۶-۱۲-۱۴ ۲۲.۱۵.jpg",
+      "source_group": "Tooka1402_11",
+      "row_seeds_at_x650": [279,323,367,410,454,498,542,586,630,674,718],
+      "columns": {"serial":[56,127],"toll":[127,255],"hours":[543,616],"km":[616,688]},
+      "serial": [447,458,826,448,459,449,460,827,450,461],
+      "toll": [0,0,0,0,0,0,0,0,0,0],
+      "hours": [8,0,2,8,2,8,0,3,8,0],
+      "km": [0,120,60,0,240,0,120,60,0,120]
+    },
+    {
+      "id": "fresh_ordibehesht",
+      "file": "CamScanner ۲۰۲۶-۱۲-۱۴ ۲۲.۱۸.jpg",
+      "source_group": "Tooka1402_02",
+      "row_seeds_at_x650": [300,344,388,432,476,520,563,607,651,695,739],
+      "columns": {"serial":[63,134],"toll":[134,262],"hours":[544,615],"km":[615,685]},
+      "serial": [1509,2321,2322,117,2323,2324,118,2325,116,2326],
+      "toll": [0,0,0,0,0,0,0,0,0,0],
+      "hours": [0,9,7,0,9,10,0,8,0,8],
+      "km": [100,240,400,40,300,240,20,380,80,320]
+    }
+  ]
+}
