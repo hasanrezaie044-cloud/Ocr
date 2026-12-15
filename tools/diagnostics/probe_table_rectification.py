@@ -23,10 +23,23 @@ from extract_cells import warp_fixed, SIZE
 OUT=ROOT/'.cache/table-warp'
 
 
+def enhance_ink(gray):
+    """Fixed diagnostic page transforms. No learned or OCR-based selection."""
+    if gray.ndim != 2 or gray.dtype != np.uint8:
+        raise ValueError('Expected 2D uint8 grayscale')
+    contrast=np.clip((gray.astype(np.float32)-48)*(255/172),0,255).astype(np.uint8)
+    blur=cv2.GaussianBlur(contrast,(0,0),1.0)
+    sharpened=np.clip(contrast.astype(np.float32)+.6*(contrast.astype(np.float32)-blur),0,255).astype(np.uint8)
+    thickened=cv2.erode(contrast,np.ones((3,3),np.uint8))
+    return dict(warp_contrast=contrast,warp_contrast_unsharp=sharpened,warp_contrast_thicken=thickened)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--combined',action='store_true',help='Also evaluate crop line removal and tensor recanvas, separately and together')
+    parser.add_argument('--enhance',action='store_true',help='Compare fixed page-space ink/line enhancement after table warp')
     args=parser.parse_args()
+    if args.enhance and args.combined: parser.error('Use one experiment family at a time')
     source=Path('/tmp/arena-coding-uploads/scan_85.jpg')
     image=cv2.imread(str(source));h,w=image.shape[:2]
     # Manually chosen TABLE boundary including column-heading row, NOT paper hull.
@@ -44,9 +57,15 @@ def main():
     hours=[9,0,9,0,0,9,0,9,0,0,9,0,0,9,0,9,0,9,0,9,0,9,0,0,0,9,0,10,10,10,0,0,10,0,10,0,10,8,0,10]
     km=[160,80,160,80,80,160,80,160,80,80,160,80,80,160,80,160,100,160,80,160,80,160,80,80,80,80,80,160,160,160,80,80,160,80,160,80,160,40,80,160]
     assert len(hours)==len(km)==40
-    bridge.OUT=OUT/('combined-reader' if args.combined else 'reader');bridge.compile_bridge()
+    bridge.OUT=OUT/('enhanced-reader' if args.enhance else 'combined-reader' if args.combined else 'reader');bridge.compile_bridge()
     fixtures=[];info={}
-    for variant,path in [('original',source),('table_warp',OUT/'table-straight.jpg')]:
+    inputs=[('original',source),('table_warp',OUT/'table-straight.jpg')]
+    if args.enhance:
+        gray=cv2.cvtColor(straight,cv2.COLOR_BGR2GRAY)
+        # Fixed, label-independent settings; no prediction-based selection.
+        for name,pixels in enhance_ink(gray).items():
+            path=OUT/f'{name}.png';cv2.imwrite(str(path),pixels);inputs.append((name,path))
+    for variant,path in inputs:
         res=grid.analyze(str(path))
         assert res is not None and res['info']['first_col']==0
         bands=grid.row_bands(res)
@@ -99,10 +118,14 @@ def main():
             assert [(r['row'],r['expected']) for r in a]==[(r['row'],r['expected']) for r in b]
             summary[variant][col]=dict(n=len(a),baseline_correct=sum(r['correct'] for r in a),correct=sum(r['correct'] for r in b),improved=sum(not x['correct'] and y['correct'] for x,y in zip(a,b)),regressed=sum(x['correct'] and not y['correct'] for x,y in zip(a,b)))
     report=ROOT/'reports/table-rectification';report.mkdir(exist_ok=True)
-    prefix='scan85-combined' if args.combined else 'scan85'
+    prefix='scan85-enhance' if args.enhance else 'scan85-combined' if args.combined else 'scan85'
     with (report/f'{prefix}.csv').open('w') as f:
         writer=csv.DictWriter(f,fieldnames=list(rows[0]));writer.writeheader();writer.writerows(rows)
     payload=dict(source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),source_size=[w,h],table_quad=quad.tolist(),homography=matrix.tolist(),output_size=[width+60,height+60],detection=info,summary=summary,experimental_recanvas='Existing recanvas: bbox at 0.28, 100x30 fit, INTER_AREA, centered on 32x128; external tensor transform before ONNX, not a production CellPreparer change. Kotlin NumericReader blank verdict uses the corresponding original/cleaned crop.',scope='Manual table-quad; independent Python re-extraction; exact Kotlin numeric decisions; no Android page replay or training')
+    if not args.combined:
+        payload['experimental_recanvas']=None
+    if args.enhance:
+        payload['enhancement_parameters']=dict(contrast_black=48,contrast_white=220,unsharp_sigma=1.0,unsharp_amount=.6,grayscale_erosion_kernel=[3,3],placement='After table warp, before diagnostic grid detection/normalization/crops')
     (report/f'{prefix}.json').write_text(json.dumps(payload,indent=2))
     print(json.dumps(payload,indent=2))
 
