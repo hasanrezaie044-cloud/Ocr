@@ -1,0 +1,51 @@
+{
+  "summary": {
+    "mapped": {
+      "n": 80,
+      "nominal_correct": 68,
+      "hours_correct": 30,
+      "km_correct": 38,
+      "correct_by_dx": {
+        "-2": 61,
+        "0": 68,
+        "2": 65
+      },
+      "same_normalized_all_three": 52,
+      "correct_all_three": 51,
+      "improved_vs_redetected": 2,
+      "regressed_vs_redetected": 7
+    },
+    "redetected": {
+      "n": 80,
+      "nominal_correct": 73,
+      "hours_correct": 34,
+      "km_correct": 39,
+      "correct_by_dx": {
+        "-2": 71,
+        "0": 73,
+        "2": 69
+      },
+      "same_normalized_all_three": 68,
+      "correct_all_three": 66,
+      "improved_vs_redetected": 0,
+      "regressed_vs_redetected": 0
+    },
+    "consensus": {
+      "n": 80,
+      "nominal_correct": 73,
+      "hours_correct": 35,
+      "km_correct": 38,
+      "correct_by_dx": {
+        "-2": 73,
+        "0": 73,
+        "2": 70
+      },
+      "same_normalized_all_three": 64,
+      "correct_all_three": 63,
+      "improved_vs_redetected": 4,
+      "regressed_vs_redetected": 4
+    }
+  },
+  "method": "Fixed 50/50 corner mean of mapped and redetected quads, same warped frame. No OCR based crop selection. Horizontal jitter -2,0,+2 px. No new tensor scaling or production changes.",
+  "source_sha256": "64045e4265bdca5fd1b632c06ccba7786f4f8424a03598e5520aa05df4d61861"
+}
