@@ -183,7 +183,10 @@ class OcrEngine(context: Context) {
      *   coordinates and the PDF's embedded image are in the same frame as the
      *   cell rectangles — no mapping back to the raw capture needed.
      */
-    data class Outcome(val document: FormDocument, val diagnostics: Diagnostics, val page: Gray)
+    data class Outcome(
+        val document: FormDocument, val diagnostics: Diagnostics, val page: Gray,
+        val preparation: PreparationProvenance = PreparationProvenance.UNVERIFIED_INPUT
+    )
 
     /**
      * Decide whether the page's text reads as given (0°) or upside down
@@ -233,8 +236,12 @@ class OcrEngine(context: Context) {
     fun process(
         page: Gray,
         alreadyRectified: Boolean = false,
-        confirmed: TableGeometry? = null
+        confirmed: TableGeometry? = null,
+        geometrySnapshot: GeometryRunSnapshot? = null
     ): Outcome? {
+        // A legacy geometry argument is a candidate only, never proof of frame identity.
+        val boundConfirmed = geometrySnapshot?.geometryFor(GeometryFrame.of(page))
+        if (confirmed != null && boundConfirmed == null) AppLog.add("هندسه: نامزد بدون هویت دقیق فریم؛ تشخیص عادی")
         val t0 = System.currentTimeMillis()
         AppLog.add("دریافت صفحه: ${page.w}x${page.h}")
 
@@ -254,7 +261,7 @@ class OcrEngine(context: Context) {
         // for an already-cropped scan: the page fills the frame and there is no
         // background to find an edge against.  In that case the whole image is
         // the document and nothing is warped.
-        val sheetResult = if (alreadyRectified)
+        val sheetResult = if (alreadyRectified || boundConfirmed != null)
             // Truthful wording matters here: this branch runs on the review
             // path, on whatever the earlier scan decided was the page.  It used
             // to say "صفحه قبلاً با گوشه‌های تأییدشده برش خورده است", which read
@@ -353,11 +360,11 @@ class OcrEngine(context: Context) {
          */
         val layout = runCatching { LayoutScorer.open(appContext) }.getOrElse { null }
         fun attempt(rotated: Gray): Attempt {
-            val straight = OpenCvDeskew.apply(rotated)
+            val straight = if (boundConfirmed != null) rotated else OpenCvDeskew.apply(rotated)
             // Detector gets a real 20px search margin; store and crop this same
             // padded frame so no inverse-offset guesses enter the review UI.
             // A confirmed lattice bypasses detection and keeps its own frame.
-            val des = if (confirmed?.confirmed == true) straight else GridSearchFrame.expand(straight)
+            val des = if (boundConfirmed != null) straight else GridSearchFrame.expand(straight)
             val proposal = layout?.let { scorer ->
                 runCatching { scorer.propose(des) }
                     .onFailure { AppLog.add("پیشنهاد ساختار جدول ناموفق", it) }
@@ -380,7 +387,7 @@ class OcrEngine(context: Context) {
         var best = zero
         var bestDeg = 0
         var bestScore = zeroScore
-        if (bestScore < OrientationRules.PLAUSIBLE_BONUS) {
+        if (boundConfirmed == null && bestScore < OrientationRules.PLAUSIBLE_BONUS) {
             var flipped180: Attempt? = null
             for (deg in intArrayOf(90, 180, 270)) {
                 val cand = attempt(ImageOps.rotateRightAngle(upright, deg))
@@ -453,9 +460,7 @@ class OcrEngine(context: Context) {
         // row assembly, the overlay rectangles and the export all run on exactly
         // the lattice that was confirmed -- which is what makes the two workflows
         // agree instead of producing 40x13 in one screen and 38x11 in the other.
-        val confirmedHere = confirmed
-            ?.takeIf { it.confirmed && it.problems().isEmpty() }
-            ?.rescaledTo(deskewed.w, deskewed.h)
+        val confirmedHere = boundConfirmed
         if (confirmedHere != null) {
             val cols = if (grid != null && grid.columns.size == confirmedHere.cols) {
                 grid.columns
@@ -814,7 +819,13 @@ class OcrEngine(context: Context) {
                 sheetFound = alreadyRectified || sheet != null,
                 templateMatched = grid.templateMatched
             ),
-            page = deskewed
+            page = deskewed,
+            preparation = when {
+                boundConfirmed != null -> PreparationProvenance.EXACT_CONFIRMED_FRAME
+                sheet != null -> PreparationProvenance.ENGINE_PREPARED
+                alreadyRectified -> PreparationProvenance.CALLER_PREPARED
+                else -> PreparationProvenance.UNVERIFIED_INPUT
+            }
         )
     }
 

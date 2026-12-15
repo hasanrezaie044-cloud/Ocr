@@ -1,6 +1,12 @@
 package ir.atieh.formocr.ui
 
 import android.app.Application
+import androidx.room.withTransaction
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import ir.atieh.formocr.pipeline.OcrRunOwnership
+import ir.atieh.formocr.pipeline.GeometryFrame
+import ir.atieh.formocr.pipeline.GeometryRunSnapshot
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import ir.atieh.formocr.FormOcrApp
@@ -158,7 +164,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * between every row, and the app looks frozen until it is killed.  A second
      * request is now refused with a log line rather than queued.
      */
-    private val scanBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val runs = OcrRunOwnership()
 
     /** How long a page may spend in the pipeline before the gate is released. */
     private val SCAN_TIMEOUT_MS = 60_000L
@@ -194,7 +200,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun beginScan(gray: Gray, label: String, hint: DocumentDetector.Quad? = null, allowExtent: Boolean = true): Boolean {
-        if (!scanBusy.compareAndSet(false, true)) {
+        val run = runs.acquire()
+        if (run == null) {
             // Refusing silently is what made this look like a dead button: the
             // caller used to navigate to the review screen anyway and the user
             // saw an empty page with no explanation.  The caller is told so it
@@ -224,11 +231,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                         .getOrElse { t ->
+                            if (t is CancellationException) throw t
                             ir.atieh.formocr.pipeline.CrashLog.record("خط لولهٔ اسکن شکست خورد", t)
                             null
                         }
                 }
             } ?: run { timedOut = true; null }
+            currentCoroutineContext().ensureActive()
+            runs.requireCurrent(run)
             _scanning.value = null
             if (result == null) {
                 if (timedOut) {
@@ -259,7 +269,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _pendingMode.value = ScanMode.SMART
             renderPending()
             } finally {
-                scanBusy.set(false)
+                runs.release(run)
             }
         }
         return true
@@ -274,12 +284,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * capture is accepted instead of being refused with «هنوز تمام نشده».
      */
     fun abortScan() {
-        val was = scanBusy.getAndSet(false)
+        val was = runs.invalidate()
         scanJob?.cancel()
         scanJob = null
         _scanning.value = null
         ir.atieh.formocr.pipeline.AppLog.add(
-            if (was) "اسکن: لغو شد؛ قفل اسکن آزاد شد" else "اسکن: لغو — چیزی در جریان نبود"
+            if (was) "اسکن: لغو شد؛ پایان کار جاری در انتظار است" else "اسکن: لغو — چیزی در جریان نبود"
         )
     }
 
@@ -336,7 +346,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val label = pendingLabel
         val rotation = _pendingRotation.value
         val corrected = _pendingDisplay.value ?: scan.corrected
-        viewModelScope.launch {
+        val run = runs.acquire() ?: run { onDone(null); return }
+        scanJob = viewModelScope.launch {
+            try {
             _progress.value = Progress(stage = "آماده‌سازی صفحه")
             // Keep original evidence for storage; OcrEngine builds a separate
             // native adaptive-threshold copy immediately before cell extraction.
@@ -349,6 +361,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { ImageLoader.saveJpeg(appCtx, corrected, "scan_${System.currentTimeMillis()}.jpg") }
                     .getOrNull()
             }
+            runs.requireCurrent(run)
+            currentCoroutineContext().ensureActive()
+            runs.release(run)
             process(ocrPage, label, alreadyRectified = true) { id ->
                 // A failed reading keeps the page on screen: the corners can
                 // still be adjusted and the page retried, which is exactly what
@@ -373,6 +388,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching { file.delete() }
                 }
                 onDone(id)
+            }
+            } finally {
+                runs.release(run)
             }
         }
     }
@@ -556,7 +574,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun process(gray: Gray, sourceLabel: String, alreadyRectified: Boolean = false, onDone: (Long?) -> Unit) {
         if (appCtx.prefs.getBoolean("scan_preview_enabled", true)) {
-            if (_preview.value != null || scanBusy.get()) { onDone(null); return }
+            if (_preview.value != null || runs.isBusy()) { onDone(null); return }
             _progress.value = null
             _preview.value = PreviewRequest(gray, sourceLabel, alreadyRectified, onDone)
         } else processNow(gray, sourceLabel, alreadyRectified, onDone)
@@ -567,24 +585,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // deskewed pages, two sets of grid masks and two engine passes alive in
         // the same heap.  Refusing the second is what keeps a pressed-twice
         // button from looking like a frozen app.
-        if (!scanBusy.compareAndSet(false, true)) {
+        val run = runs.acquire()
+        if (run == null) {
             ir.atieh.formocr.pipeline.AppLog.add("پردازش: یک پردازش در جریان است؛ درخواست تکراری نادیده گرفته شد")
             // The caller always gets an answer: a chained multi-page import that
             // silently stopped waiting would look like a frozen screen.
             onDone(null)
             return
         }
-        viewModelScope.launch {
+        scanJob = viewModelScope.launch {
             var id: Long? = null
             try {
-                id = recognizeAndStore(gray, sourceLabel, alreadyRectified)
+                id = recognizeAndStore(gray, sourceLabel, alreadyRectified, run)
             } finally {
                 // The gate is released *before* the callback runs, so a caller
                 // that chains another page from inside `onDone` (the document SDK
                 // multi-page import does exactly that) is not refused as a
                 // "duplicate request".
-                scanBusy.set(false)
+                runs.release(run)
             }
+            currentCoroutineContext().ensureActive()
             onDone(id)
         }
     }
@@ -598,8 +618,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun recognizeAndStore(
         gray: Gray,
         sourceLabel: String,
-        alreadyRectified: Boolean
+        alreadyRectified: Boolean,
+        run: OcrRunOwnership.Run
     ): Long? {
+        runs.requireCurrent(run)
+        currentCoroutineContext().ensureActive()
         _progress.value = Progress(stage = "آماده‌سازی موتور OCR")
         ir.atieh.formocr.pipeline.AppLog.add("شروع پردازش ($sourceLabel), فریم=${gray.w}x${gray.h}")
         try {
@@ -608,24 +631,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // to the engine verbatim.  Without this the two workflows each
             // detected their own lattice -- the reported 40x13 preview against
             // a 38x11 OCR -- and a value from row 1 was highlighted on row 2.
-            val confirmed = withContext(Dispatchers.IO) {
-                runCatching {
-                    val sig = ir.atieh.formocr.pipeline.TableGeometry.signature(gray)
-                    TableGeometryStore.findConfirmed(appCtx.filesDir, sig)?.let { st ->
-                        ir.atieh.formocr.pipeline.AppLog.add(
-                            "هندسهٔ تأییدشده برای این برگه پیدا شد: " + st.geometry.summaryFa()
-                        )
-                        st.geometry
-                    }
-                }.getOrNull()
+            val frame = withContext(Dispatchers.Default) { GeometryFrame.of(gray) }
+            runs.requireCurrent(run)
+            val snapshot = withContext(Dispatchers.IO) {
+                TableGeometryStore.findExact(appCtx.filesDir, frame)?.let {
+                    GeometryRunSnapshot.capture(it.geometry, frame)
+                }
             }
+            runs.requireCurrent(run)
             val outcome = withContext(Dispatchers.Default) {
                 appCtx.engine().process(
                     gray,
                     alreadyRectified = alreadyRectified,
-                    confirmed = confirmed
+                    geometrySnapshot = snapshot
                 )
             }
+            runs.requireCurrent(run)
+            currentCoroutineContext().ensureActive()
             if (outcome == null) {
                 // Before telling the user what to do about their photo,
                 // check that the *engines* work at all.  "Grid not found" and
@@ -637,11 +659,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching {
                         ir.atieh.formocr.pipeline.SelfTest.run(appCtx.engine())
                     }.getOrElse { t ->
+                        if (t is CancellationException) throw t
                         ir.atieh.formocr.pipeline.AppLog.add("آزمون خودکار موتور ناموفق", t)
                         ir.atieh.formocr.pipeline.CrashLog.record("آزمون خودکار موتور ناموفق", t)
                         emptyList()
                     }
                 }
+                runs.requireCurrent(run)
+                currentCoroutineContext().ensureActive()
                 val broken = engineOk.filter { !it.ok }
                 val engineBlock = if (broken.isEmpty()) "" else
                     "\n\n⚠ موتور OCR روی این گوشی کار نمی‌کند:\n" +
@@ -675,6 +700,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 ImageLoader.saveJpeg(appCtx, outcome.page, "page_${System.currentTimeMillis()}.jpg")
             }
             ir.atieh.formocr.pipeline.AppLog.add("Scan: saved page image to ${imageFile.absolutePath}")
+            runs.requireCurrent(run)
+            currentCoroutineContext().ensureActive()
             val cells = doc.toCells()
             val uncertain = cells.count { it.uncertain }
             val record = Record(
@@ -688,10 +715,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 engineNotes = buildNotes(doc, outcome.diagnostics, uncertain),
                 modelTag = "${doc.meta.digitModel} / ${doc.meta.textModel}"
             )
-            val id = withContext(Dispatchers.IO) { dao.save(record, cells) }
+            val id = withContext(Dispatchers.IO) {
+                appCtx.database.withTransaction {
+                    runs.requireCurrent(run)
+                    currentCoroutineContext().ensureActive()
+                    val saved = dao.save(record, cells)
+                    runs.requireCurrent(run)
+                    currentCoroutineContext().ensureActive()
+                    saved
+                }
+            }
+            runs.requireCurrent(run)
+            currentCoroutineContext().ensureActive()
             _progress.value = _progress.value?.copy(finished = true)
             return id
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (t: Throwable) {
+            runs.requireCurrent(run)
+            currentCoroutineContext().ensureActive()
             // Any failure lands here instead of killing the process, and the
             // full stack lands in crash-log.txt so the report names the frame.
             ir.atieh.formocr.pipeline.CrashLog.record("پردازش ناموفق ($sourceLabel)", t)
@@ -726,57 +768,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         label: String,
         onDone: (List<Long>) -> Unit
     ) {
-        val ids = mutableListOf<Long>()
-        var failures = 0
-
-        fun finish() {
-            ir.atieh.formocr.pipeline.AppLog.add(
-                "اسکنر document SDK: " + (if (failures == 0) {
-                    "هر ${uris.size} صفحه ذخیره شد"
-                } else {
-                    "${ids.size} از ${uris.size} صفحه ذخیره شد؛ $failures صفحه خوانده نشد"
-                })
-            )
-            onDone(ids.toList())
-        }
-
-        fun step(i: Int) {
-            if (i >= uris.size) { finish(); return }
-            viewModelScope.launch {
-                _progress.value = Progress(
-                    stage = "صفحهٔ ${i + 1} از ${uris.size} — آماده‌سازی",
-                    index = i + 1,
-                    total = uris.size
-                )
-                val loaded = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val bitmap = loadScannerBitmap(appCtx, uris[i])
+        val run = runs.acquire() ?: run { onDone(emptyList()); return }
+        scanJob = viewModelScope.launch {
+            val ids = mutableListOf<Long>()
+            try {
+                for ((i, uri) in uris.withIndex()) {
+                    runs.requireCurrent(run)
+                    currentCoroutineContext().ensureActive()
+                    _progress.value = Progress(stage = "آماده‌سازی صفحه", index = i + 1, total = uris.size)
+                    val gray = withContext(Dispatchers.IO) {
                         try {
-                            // Raw capture: run the same page locator/warp used by imports.
-                            withContext(Dispatchers.Default) { ScanPipeline.run(bitmap) }
-                        } finally {
-                            bitmap.recycle()
+                            val bitmap = loadScannerBitmap(appCtx, uri)
+                            try {
+                                withContext(Dispatchers.Default) { ScanPipeline.run(bitmap).rectified }
+                            } finally { bitmap.recycle() }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (t: Throwable) {
+                            ir.atieh.formocr.pipeline.AppLog.add("خواندن صفحه ناموفق", t)
+                            null
                         }
                     }
-                }
-                val gray = loaded.getOrNull()?.rectified
-                if (gray == null) {
-                    failures += 1
-                    loaded.onFailure { t ->
-                        ir.atieh.formocr.pipeline.AppLog.add(
-                            "اسکنر document SDK: صفحهٔ ${i + 1} خوانده نشد", t
-                        )
+                    runs.requireCurrent(run)
+                    if (gray != null) {
+                        recognizeAndStore(gray, "$label ${i + 1}/${uris.size}", true, run)?.let { ids += it }
                     }
-                    step(i + 1)
-                    return@launch
                 }
-                process(gray, "$label ${i + 1}/${uris.size}", alreadyRectified = true) { id ->
-                    if (id != null) ids += id else failures += 1
-                    step(i + 1)
-                }
-            }
+                runs.requireCurrent(run)
+                currentCoroutineContext().ensureActive()
+            } finally { runs.release(run) }
+            onDone(ids.toList())
         }
-        step(0)
     }
 
     private fun buildNotes(

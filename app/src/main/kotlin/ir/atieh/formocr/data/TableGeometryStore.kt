@@ -28,13 +28,15 @@ object TableGeometryStore {
         val savedAt: Long,
         val signature: String,
         val geometry: TableGeometry,
-        val note: String?
+        val note: String?,
+        val exactFrame: String? = null
     ) {
         /** Header + body, the same shape [TableGeometryStore.exportText] writes. */
         fun toText(): String = buildString {
             append("id=").append(id).append('\n')
             append("savedAt=").append(savedAt).append('\n')
             append("signature=").append(signature).append('\n')
+            exactFrame?.let { append("exactFrame=").append(it).append('\n') }
             if (note != null) append("note=").append(note.replace('\n', ' ')).append('\n')
             append("geometry{\n")
             append(geometry.toText())
@@ -61,7 +63,8 @@ object TableGeometryStore {
                     savedAt = map["savedAt"]?.toLongOrNull() ?: 0L,
                     signature = map["signature"] ?: "",
                     geometry = geo,
-                    note = map["note"]
+                    note = map["note"],
+                    exactFrame = map["exactFrame"]
                 )
             }
         }
@@ -74,14 +77,16 @@ object TableGeometryStore {
         geometry: TableGeometry,
         signature: String,
         note: String? = null,
-        id: String = "geo-" + System.currentTimeMillis()
+        id: String = "geo-" + System.currentTimeMillis(),
+        exactFrame: String? = null
     ): File {
         val stored = Stored(
             id = id,
             savedAt = System.currentTimeMillis(),
             signature = signature,
             geometry = geometry,
-            note = note
+            note = note,
+            exactFrame = exactFrame
         )
         val f = File(dir(root), id + EXT)
         f.writeText(stored.toText(), Charsets.UTF_8)
@@ -110,6 +115,14 @@ object TableGeometryStore {
      * `confirmed` geometries are ever returned -- an automatic proposal must
      * never masquerade as a human decision.
      */
+    /** Only exact image identity grants automatic confirmation. Legacy/similar entries
+     * remain template candidates through findConfirmed, never execution authority. */
+    fun findExact(root: File, frame: ir.atieh.formocr.pipeline.GeometryFrame): Stored? =
+        all(root).firstOrNull {
+            it.exactFrame == frame.key && it.geometry.confirmed && it.geometry.isValid() &&
+                it.geometry.pageWidth == frame.width && it.geometry.pageHeight == frame.height
+        }
+
     fun findConfirmed(root: File, signature: String, maxDistance: Double = 0.12): Stored? {
         var best: Stored? = null
         var bestD = Double.MAX_VALUE
@@ -143,7 +156,8 @@ object TableGeometryStore {
                 geometry = s.geometry,
                 signature = s.signature,
                 note = s.note,
-                id = s.id
+                id = s.id,
+                exactFrame = s.exactFrame
             )
             n++
         }

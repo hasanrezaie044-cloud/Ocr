@@ -93,6 +93,11 @@ data class TableGeometry(
      */
     fun problems(): List<String> {
         val out = ArrayList<String>()
+        if (rowLines.any { !it.isFinite() } || colLines.any { !it.isFinite() } ||
+            documentQuad?.any { !it.isFinite() } == true || !confidence.isFinite() ||
+            cells.any { !it.confidence.isFinite() }) out.add("مختصات یا اعتماد نامتناهی/نامعتبر است")
+        if (sourceWidth <= 0 || sourceHeight <= 0) out.add("ابعاد منبع نامعتبر است")
+        if (documentQuad != null && documentQuad.size != 8) out.add("چهارگوشه نامعتبر است")
         if (pageWidth < 200 || pageHeight < 200) out.add("ابعاد صفحه نامعتبر است")
         if (rows < 1 || cols < 1) out.add("ردیف یا ستون ندارد")
         if (rowLines.size != rows + 1) out.add("تعداد خطوط افقی با ردیف‌ها نمی‌خواند")

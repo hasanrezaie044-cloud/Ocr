@@ -276,6 +276,7 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
                         root = root,
                         geometry = geometry,
                         signature = signature,
+                        exactFrame = ir.atieh.formocr.pipeline.GeometryFrame.of(page).key,
                         note = "ساختار تأییدشدهٔ کاربر ($seededFrom)",
                         id = "geo-$id"
                     )
