@@ -1,0 +1,23 @@
+{
+  "n": 5344,
+  "bands": [
+    [
+      0,
+      32
+    ],
+    [
+      32,
+      64
+    ],
+    [
+      64,
+      96
+    ],
+    [
+      96,
+      128
+    ]
+  ],
+  "input_results_sha256": "72c1326c5b7d1a1de7d79da9c70862691145647ba310b40ead1faa5ac4b62c6b",
+  "scope": "Previously seen Persian cells. Reciprocal tensor patches, no renormalization; raw exact, no parser. Synthetic seams and model receptive field preclude pixel-level causal conclusions. Not a deployment candidate."
+}

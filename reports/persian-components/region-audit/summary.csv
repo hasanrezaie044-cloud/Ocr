@@ -1,0 +1,17 @@
+variant,start,end,direction,n,raw_exact,changed,raw_improvements,raw_regressions
+box_cv_compatible,0,32,candidate_band_in_baseline,334,278,3,2,0
+box_cv_compatible,0,32,baseline_band_in_candidate,334,292,3,0,2
+box_cv_compatible,32,64,candidate_band_in_baseline,334,277,21,6,5
+box_cv_compatible,32,64,baseline_band_in_candidate,334,291,18,4,7
+box_cv_compatible,64,96,candidate_band_in_baseline,334,289,27,16,3
+box_cv_compatible,64,96,baseline_band_in_candidate,334,280,26,2,16
+box_cv_compatible,96,128,candidate_band_in_baseline,334,277,3,1,0
+box_cv_compatible,96,128,baseline_band_in_candidate,334,293,3,0,1
+gaussian_cv_compatible,0,32,candidate_band_in_baseline,334,277,8,3,2
+gaussian_cv_compatible,0,32,baseline_band_in_candidate,334,291,9,0,8
+gaussian_cv_compatible,32,64,candidate_band_in_baseline,334,266,35,7,17
+gaussian_cv_compatible,32,64,baseline_band_in_candidate,334,282,32,5,22
+gaussian_cv_compatible,64,96,candidate_band_in_baseline,334,261,59,14,29
+gaussian_cv_compatible,64,96,baseline_band_in_candidate,334,264,57,6,41
+gaussian_cv_compatible,96,128,candidate_band_in_baseline,334,266,23,4,14
+gaussian_cv_compatible,96,128,baseline_band_in_candidate,334,275,26,1,25
