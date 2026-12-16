@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -64,13 +65,24 @@ fun EngineInputFrameDialog(source: Gray, rotation: Int, onDismiss: () -> Unit,
     val activeFrame by rememberUpdatedState(frame)
     val bitmap = remember(current) { current?.previewBitmap(1600) }
     Dialog(onDismissRequest=onDismiss,properties=DialogProperties(usePlatformDefaultWidth=false, decorFitsSystemWindows=false)) {
-        Column(Modifier.fillMaxSize().background(Color(0xff101b19)).windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(horizontal=12.dp,vertical=8.dp).testTag("engine-frame-safe-content")) {
+        val density=LocalDensity.current
+        val systemBottomPx=WindowInsets.safeDrawing.getBottom(density)
+        val systemBottomDp=with(density) { systemBottomPx.toDp().value }
+        val extraBottom=EngineFrameFooterPolicy.extraBottomDp(systemBottomDp).dp
+        BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xff101b19))
+            .windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
+            .padding(start=12.dp,end=12.dp,top=8.dp,bottom=8.dp+extraBottom)
+            .testTag("engine-frame-safe-content")) {
+        // On small screens / with the keyboard visible, scroll the controls,
+        // not the action bar. The canvas receives only the remaining height.
+        val controlsMaxHeight=(maxHeight*.30f).coerceIn(64.dp,210.dp)
+        Column(Modifier.fillMaxSize()) {
             Text("کادر ورودی موتور",color=Color.White,style=MaterialTheme.typography.titleLarge)
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected=automatic,onClick={automatic=true},label={Text("خودکار")})
                 FilterChip(selected=!automatic,onClick={automatic=false},label={Text("دستی")})
             }
-            Column(Modifier.heightIn(max=210.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.heightIn(max=controlsMaxHeight).verticalScroll(rememberScrollState())) {
                 Text(if (automatic) message else "عکس را داخل قاب جابه‌جا کنید؛ با دو انگشت بزرگ‌نمایی کنید.",color=Color.White)
                 if (!automatic) {
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -128,12 +140,13 @@ fun EngineInputFrameDialog(source: Gray, rotation: Int, onDismiss: () -> Unit,
                 }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Row(modifier=Modifier.fillMaxWidth().background(Color(0xff101b19)).padding(top=12.dp,bottom=8.dp),
+            Row(modifier=Modifier.fillMaxWidth().background(Color(0xff101b19)).padding(top=12.dp,bottom=8.dp).testTag("engine-frame-actions"),
                 horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick=onDismiss,modifier=Modifier.weight(1f).heightIn(min=56.dp)) { Text("لغو") }
                 Button(onClick={frame?.let(onApply)},enabled=!busy && frame != null,modifier=Modifier.weight(1f).heightIn(min=56.dp)) { Text("اعمال کادر") }
             }
             Text("پس از اعمال، صفحه را بازبینی و دکمهٔ خواندن را بزنید.",color=Color.White,style=MaterialTheme.typography.labelSmall)
+        }
         }
     }
 }
