@@ -39,7 +39,12 @@ class DigitRecognizer(context: Context) {
     val available: Boolean get() = session != null
     val error: String? get() = loadError
 
-    init {
+    init { reload(context) }
+
+    /** Serialized with inference: never close a session used by a scan. */
+    @Synchronized
+    fun reload(context: Context) {
+        val old = session
         try {
             val modelFile = File(context.filesDir, "digits_crnn.onnx")
             if (!modelFile.exists() || modelFile.length() == 0L) {
@@ -50,10 +55,19 @@ class DigitRecognizer(context: Context) {
                 setIntraOpNumThreads(2)
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
             }
-            session = env!!.createSession(modelFile.absolutePath, opts)
+            val root = File(context.filesDir, ir.atieh.formocr.pipeline.training.ModelStore.DIR)
+            val card = ir.atieh.formocr.pipeline.training.ModelStore.load(root)
+                .production(ir.atieh.formocr.pipeline.training.ModelCategory.DIGITS)
+            val selected = if (card != null &&
+                ir.atieh.formocr.pipeline.training.PrivateDigitsExperiment.verified(card, root)) {
+                File(root, card.file)
+            } else modelFile
+            session = try { env!!.createSession(selected.absolutePath, opts) } finally { opts.close() }
+            loadError = null
+            old?.close()
         } catch (t: Throwable) {
             loadError = t.message ?: t.javaClass.simpleName
-            session = null
+            session = old
         }
     }
 
@@ -77,6 +91,7 @@ class DigitRecognizer(context: Context) {
      *            where higher means more ink. This is produced by
      *            [CellPreparer.toModelInput].
      */
+    @Synchronized
     fun recognize(ink: FloatArray): Reading? {
         val s = session ?: return null
         require(ink.size == INPUT_H * INPUT_W) { "expected ${INPUT_H * INPUT_W} floats" }
@@ -120,6 +135,7 @@ class DigitRecognizer(context: Context) {
         return (exp((logits[index] - max).toDouble()) / sum).toFloat()
     }
 
+    @Synchronized
     fun close() {
         try {
             session?.close()

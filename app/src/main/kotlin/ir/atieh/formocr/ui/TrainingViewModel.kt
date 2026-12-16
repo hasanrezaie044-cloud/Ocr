@@ -1180,6 +1180,52 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun activatePrivateDigits(id: String) {
+        viewModelScope.launch {
+            val next = withContext(Dispatchers.IO) {
+                ir.atieh.formocr.pipeline.training.PrivateDigitsExperiment.activate(
+                    _registry.value, id, modelsDir, confirmed = true)
+            }
+            if (next == null) {
+                _message.value = "فعال‌سازی رد شد؛ فایل یا نویسه‌ها با مدل عددی تأییدشده مطابقت ندارد."
+                return@launch
+            }
+            val before = _registry.value
+            try {
+                withContext(Dispatchers.IO) {
+                    ModelStore.update(modelsDir, next)
+                    appCtx.engine().reloadDigitReader()
+                }
+                _registry.value = next
+                _message.value = "مدل عددی آزمایشی فعال شد؛ آزمون فقط ۱۰ نمونه است. امکان پایان آزمایش و بازگشت وجود دارد."
+            } catch (e: Exception) {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { ModelStore.update(modelsDir, before) }
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _message.value = "فعال‌سازی ناموفق بود؛ مدل قبلی حفظ شد."
+            }
+        }
+    }
+
+    fun stopPrivateDigits() {
+        viewModelScope.launch {
+            val before = _registry.value
+            val next = ir.atieh.formocr.pipeline.training.PrivateDigitsExperiment.stop(before)
+                ?: return@launch
+            try {
+                withContext(Dispatchers.IO) {
+                    ModelStore.update(modelsDir, next)
+                    appCtx.engine().reloadDigitReader()
+                }
+                _registry.value = next
+                _message.value = "آزمایش عددی پایان یافت؛ خوانندهٔ قبلی بازگردانده شد."
+            } catch (e: Exception) {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { ModelStore.update(modelsDir, before) }
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _message.value = "بازگشت ناموفق بود؛ دوباره تلاش کنید."
+            }
+        }
+    }
+
     fun promoteModel(id: String) {
         val state = _registry.value
         when (val outcome = RegistryOps.promote(state, id)) {
@@ -1191,7 +1237,10 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
                     // A promotion that only takes effect after a restart is a
                     // promotion the user cannot see working.
                     val active = withContext(Dispatchers.IO) {
-                        runCatching { appCtx.engine().reloadTextReader() }
+                        runCatching {
+                                if (outcome.card.category == ModelCategory.DIGITS) appCtx.engine().reloadDigitReader()
+                                else appCtx.engine().reloadTextReader()
+                            }
                             .getOrElse { "?" }
                     }
                     _message.value = "مدل «${outcome.card.name}» فعال شد. خواننده: $active"
@@ -1204,6 +1253,12 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun rollbackModel(category: ModelCategory) {
+        if (category == ModelCategory.DIGITS && _registry.value.production(category)?.let {
+                ir.atieh.formocr.pipeline.training.PrivateDigitsExperiment.matches(it)
+            } == true) {
+            stopPrivateDigits()
+            return
+        }
         when (val outcome = RegistryOps.rollback(_registry.value, category)) {
             is RollbackOutcome.RolledBack -> {
                 viewModelScope.launch {
@@ -1211,7 +1266,10 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
                     _registry.value = outcome.state
                     AppLog.add("مدل: بازگشت به ${outcome.card.id} (${category.key})")
                     val active = withContext(Dispatchers.IO) {
-                        runCatching { appCtx.engine().reloadTextReader() }
+                        runCatching {
+                                if (category == ModelCategory.DIGITS) appCtx.engine().reloadDigitReader()
+                                else appCtx.engine().reloadTextReader()
+                            }
                             .getOrElse { "?" }
                     }
                     _message.value = "به نسخهٔ قبلی «${outcome.card.name}» برگشتیم. خواننده: $active"

@@ -971,6 +971,12 @@ class OcrEngine(context: Context) {
         return if (r?.available == true) r.label else null
     }
 
+    fun reloadDigitReader(): String {
+        recognizer.reload(appContext)
+        check(recognizer.error == null) { recognizer.error ?: "digit reload failed" }
+        return "مدل ارقام بازخوانی شد"
+    }
+
     fun reloadTextReader(): String {
         val fresh = runCatching { TrialTextReader.open(appContext) }.getOrNull()
         // Reverting to the bundled recogniser has to load it back if a user

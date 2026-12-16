@@ -1317,6 +1317,8 @@ fun ModelManagerScreen(vm: TrainingViewModel, onBack: () -> Unit) {
                         card = card,
                         gate = gate,
                         onPromote = { vm.promoteModel(card.id) },
+                        onExperiment = { vm.activatePrivateDigits(card.id) },
+                        onStopExperiment = { vm.stopPrivateDigits() },
                         onDelete = { confirmDelete = card }
                     )
                 }
@@ -1372,8 +1374,21 @@ private fun ModelCardView(
     card: ir.atieh.formocr.pipeline.training.ModelCard,
     gate: ir.atieh.formocr.pipeline.training.PromotionGate.Decision?,
     onPromote: () -> Unit,
+    onExperiment: () -> Unit,
+    onStopExperiment: () -> Unit,
     onDelete: () -> Unit = {}
 ) {
+    var confirmExperiment by remember(card.id) { mutableStateOf(false) }
+    val privateDigits = ir.atieh.formocr.pipeline.training.PrivateDigitsExperiment.matches(card)
+    if (confirmExperiment) {
+        AlertDialog(
+            onDismissRequest = { confirmExperiment = false },
+            title = { Text("فعال‌سازی آزمایشی ارقام") },
+            text = { Text("این مدل فقط روی ۱۰ نمونهٔ واقعی آزموده شده؛ ۸ مورد کاملاً صحیح بوده است. بهتر بودن نسبت به مدل فعلی برنامه اثبات نشده و خطای عددی ممکن است رخ دهد. مدل متن تغییر نمی‌کند. با «پایان آزمایش» می‌توانید به خوانندهٔ قبلی برگردید. ادامه می‌دهید؟") },
+            confirmButton = { TextButton(onClick = { confirmExperiment = false; onExperiment() }) { Text("می‌پذیرم؛ فعال کن") } },
+            dismissButton = { TextButton(onClick = { confirmExperiment = false }) { Text("انصراف") } }
+        )
+    }
     val statusColor = when (card.status) {
         ModelStatus.PRODUCTION -> ReviewColors.confident
         ModelStatus.TRIAL -> ReviewColors.uncertain
@@ -1415,6 +1430,13 @@ private fun ModelCardView(
                     style = MaterialTheme.typography.labelSmall,
                     color = if (d.promote) ReviewColors.confident else ReviewColors.uncertain
                 )
+            }
+            if (privateDigits && card.status == ModelStatus.TRIAL) {
+                OutlinedButton(onClick = { confirmExperiment = true }) { Text("فعال‌سازی آزمایشی با ۱۰ نمونه") }
+            }
+            if (privateDigits && card.status == ModelStatus.PRODUCTION) {
+                Text("آزمایش عددی فعال است؛ کیفیت روی مدل فعلی تضمین نشده است.", color = ReviewColors.uncertain)
+                OutlinedButton(onClick = onStopExperiment) { Text("پایان آزمایش و بازگشت") }
             }
             if (card.status == ModelStatus.TRIAL) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
