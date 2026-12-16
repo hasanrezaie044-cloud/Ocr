@@ -1,0 +1,106 @@
+name: OCR Persian digits 200k training
+
+on:
+  push:
+    branches:
+      - train/ocr-digits-200k
+    paths:
+      - .github/workflows/ocr-digits-200k.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ocr-digits-200k
+  cancel-in-progress: false
+
+jobs:
+  train:
+    name: Generate 200k samples, train and verify ONNX
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install training dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy pillow onnx onnxruntime
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Generate 200,000 labeled Persian digit samples
+        run: |
+          set -euo pipefail
+          python tools/training/synth_lines.py \
+            --out "$RUNNER_TEMP/ocr-digits-200k" \
+            --docs 4000 \
+            --lines-per-doc 50 \
+            --text-share 0 \
+            --val-share 0.15 \
+            --test-share 0.15 \
+            --seed 20261216
+          python tools/training/dataset.py "$RUNNER_TEMP/ocr-digits-200k" \
+            --target digits --json "$RUNNER_TEMP/dataset-report.json" \
+            | tee "$RUNNER_TEMP/dataset-report.txt"
+
+      - name: Train digits CRNN on up to 200,000 samples
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/run/digits"
+          python tools/training/train_text.py \
+            --dataset "$RUNNER_TEMP/ocr-digits-200k" \
+            --target digits \
+            --out "$RUNNER_TEMP/run/digits" \
+            --epochs 2 \
+            --batch 64 \
+            --max-train 200000 \
+            --threads 4 \
+            --seed 20261216 \
+            | tee "$RUNNER_TEMP/train.log"
+          test -s "$RUNNER_TEMP/run/digits/model.onnx"
+          test -s "$RUNNER_TEMP/run/digits/charset.txt"
+          test -s "$RUNNER_TEMP/run/digits/model_card.json"
+
+      - name: Verify ONNX exactly against app input/output contract
+        run: |
+          set -euo pipefail
+          python tools/training/verify_onnx.py \
+            --model "$RUNNER_TEMP/run/digits/model.onnx" \
+            --charset "$RUNNER_TEMP/run/digits/charset.txt" \
+            --report "$RUNNER_TEMP/run/digits/verify.json"
+
+      - name: Build importable model ZIP
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/run/digits"
+          cat > README.txt <<'EOF'
+          OCR Persian digits model — 200k synthetic-sample training run
+
+          Import this ZIP in the app: Model Management > Install ONNX model.
+          Keep the model in trial/testing until real form-image evaluation confirms
+          improvement. The training corpus is synthetic printed Persian digits,
+          not 200,000 real handwritten samples or real vehicle forms.
+          EOF
+          zip -j "$RUNNER_TEMP/OCR_Persian_Digits_200k_ONNX.zip" \
+            model.onnx charset.txt model_card.json evaluation.json verify.json README.txt
+
+      - name: Upload complete training outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: OCR-Persian-Digits-200k
+          path: |
+            ${{ runner.temp }}/OCR_Persian_Digits_200k_ONNX.zip
+            ${{ runner.temp }}/run/digits/
+            ${{ runner.temp }}/dataset-report.*
+            ${{ runner.temp }}/train.log
+          if-no-files-found: warn
+          retention-days: 30
