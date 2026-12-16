@@ -1180,48 +1180,44 @@ class TrainingViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun activatePrivateDigits(id: String) {
-        viewModelScope.launch {
-            val next = withContext(Dispatchers.IO) {
-                ir.atieh.formocr.pipeline.training.PrivateDigitsExperiment.activate(
-                    _registry.value, id, modelsDir, confirmed = true)
-            }
-            if (next == null) {
-                _message.value = "فعال‌سازی رد شد؛ فایل یا نویسه‌ها با مدل عددی تأییدشده مطابقت ندارد."
-                return@launch
-            }
-            val before = _registry.value
-            try {
-                withContext(Dispatchers.IO) {
-                    ModelStore.update(modelsDir, next)
-                    appCtx.engine().reloadDigitReader()
-                }
-                _registry.value = next
-                _message.value = "مدل عددی آزمایشی فعال شد؛ آزمون فقط ۱۰ نمونه است. امکان پایان آزمایش و بازگشت وجود دارد."
-            } catch (e: Exception) {
-                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { ModelStore.update(modelsDir, before) }
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                _message.value = "فعال‌سازی ناموفق بود؛ مدل قبلی حفظ شد."
-            }
-        }
-    }
+    private var privateDigitsBusy = false
 
-    fun stopPrivateDigits() {
+    fun activatePrivateDigits(id: String) = changePrivateDigits(id)
+    fun stopPrivateDigits() = changePrivateDigits(null)
+
+    private fun changePrivateDigits(id: String?) {
+        if (privateDigitsBusy) return
+        privateDigitsBusy = true
         viewModelScope.launch {
             val before = _registry.value
-            val next = ir.atieh.formocr.pipeline.training.PrivateDigitsExperiment.stop(before)
-                ?: return@launch
+            var persisted = false
             try {
-                withContext(Dispatchers.IO) {
+                val next = withContext(Dispatchers.IO) {
+                    if (id == null) ir.atieh.formocr.pipeline.training.PrivateDigitsExperiment.stop(before)
+                    else ir.atieh.formocr.pipeline.training.PrivateDigitsExperiment.activate(
+                        before, id, modelsDir, confirmed = true)
+                }
+                if (next == null) {
+                    _message.value = "عملیات رد شد؛ مدل یا نویسه‌ها با بستهٔ عددی تأییدشده مطابقت ندارد."
+                    return@launch
+                }
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
                     ModelStore.update(modelsDir, next)
+                    persisted = true
                     appCtx.engine().reloadDigitReader()
                 }
                 _registry.value = next
-                _message.value = "آزمایش عددی پایان یافت؛ خوانندهٔ قبلی بازگردانده شد."
+                _message.value = if (id == null) "آزمایش عددی پایان یافت؛ خوانندهٔ قبلی بازگردانده شد."
+                    else "مدل عددی آزمایشی فعال شد؛ آزمون فقط ۱۰ نمونه است. امکان پایان آزمایش و بازگشت وجود دارد."
             } catch (e: Exception) {
-                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { ModelStore.update(modelsDir, before) }
+                if (persisted) withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                    ModelStore.update(modelsDir, before)
+                    runCatching { appCtx.engine().reloadDigitReader() }
+                }
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                _message.value = "بازگشت ناموفق بود؛ دوباره تلاش کنید."
+                _message.value = "تغییر مدل ناموفق بود؛ وضعیت قبلی بازگردانده شد."
+            } finally {
+                privateDigitsBusy = false
             }
         }
     }
