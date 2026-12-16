@@ -5,13 +5,15 @@ import java.security.MessageDigest
 
 /** Explicit opt-in for ONE evaluated private model, never an automatic promotion rule. */
 object PrivateDigitsExperiment {
+    // Retired: trained with left-aligned full-cell input, not CellPreparer.
+    const val INPUT_CONTRACT_SUPPORTED = false
     const val ID = "digits-1797409307-private-digits-trial"
     const val MODEL_SHA = "fe7db5f8610306c31df29a279e09d786f53a63fc97a5bf57c8628dc2d0baaf95"
     const val CHARSET_SHA = "fa624b3fdeb672c181f65d9bc6fd0c2fba30595c5240064f53d767b8379afdf4"
 
     fun matches(card: ModelCard): Boolean = card.id == ID && card.category == ModelCategory.DIGITS
 
-    fun verified(card: ModelCard, root: File): Boolean = matches(card) &&
+    fun verified(card: ModelCard, root: File): Boolean = INPUT_CONTRACT_SUPPORTED && matches(card) &&
         hash(root, card.file) == MODEL_SHA && hash(root, card.charsetFile) == CHARSET_SHA
 
     private fun hash(root: File, name: String?): String? = runCatching {

@@ -36,6 +36,13 @@ class DigitRecognizer(context: Context) {
     private var session: OrtSession? = null
     private var loadError: String? = null
 
+    @Volatile
+    var modelIdentity: String = "unavailable"
+        private set
+    @Volatile
+    var modelLabel: String = "unavailable"
+        private set
+
     val available: Boolean get() = session != null
     val error: String? get() = loadError
 
@@ -63,6 +70,20 @@ class DigitRecognizer(context: Context) {
                 File(root, card.file)
             } else modelFile
             session = try { env!!.createSession(selected.absolutePath, opts) } finally { opts.close() }
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            selected.inputStream().use { input ->
+                val buffer = ByteArray(65536)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    digest.update(buffer, 0, n)
+                }
+            }
+            val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+            val source = if (selected == modelFile) "bundled" else "registry"
+            modelIdentity = "$source SHA-256=$sha path=${selected.absolutePath}"
+            modelLabel = "crnn-ctc/onnx:$source:${sha.take(12)}"
+            AppLog.add("خوانندهٔ عددی واقعی: $modelIdentity")
             loadError = null
             old?.close()
         } catch (t: Throwable) {

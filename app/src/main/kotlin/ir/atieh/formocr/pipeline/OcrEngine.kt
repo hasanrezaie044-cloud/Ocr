@@ -630,11 +630,13 @@ class OcrEngine(context: Context) {
         // receive the separate OpenCV Gaussian adaptive-threshold version.
         val ocrChoice = OcrPrep.choose(deskewed, OpenCvMagicColor::apply)
         AppLog.add(ocrChoice.describe())
+        AppLog.add("ورودی OCR: عدد و تاریخ از پیکسل اصلی؛ متن از نسخهٔ گوسی؛ هندسه یکسان است")
         val cells = CellExtractor.extract(
-            grid, ocrChoice.image, structure,
+            grid, deskewed, structure,
             headerRows = headerRows,
             dropEmptyBands = false,
-            strictCells = strictForm
+            strictCells = strictForm,
+            textPage = ocrChoice.image
         )
         if (CellExtractor.lastEmptyBands > 0) {
             // The band indices are printed because "one row is missing" is
@@ -802,7 +804,7 @@ class OcrEngine(context: Context) {
             ),
             meta = OcrMeta(
                 engine = "atieh-formocr/1.0",
-                digitModel = if (recognizer.available) "crnn-ctc/onnx" else "unavailable",
+                digitModel = if (recognizer.available) recognizer.modelLabel else "unavailable",
                 textModel = run {
                     val user = userText
                     when {
@@ -884,6 +886,7 @@ class OcrEngine(context: Context) {
     fun diagnostics(): List<Pair<String, String>> = listOf(
         "مدل ارقام" to if (recognizer.available) "آماده" else "بارگذاری نشد",
         "خطای مدل ارقام" to (recognizer.error ?: "—"),
+        "هویت مدل عددی فعال" to recognizer.modelIdentity,
         "موتور متن فارسی" to run {
             val user = userText
             when {

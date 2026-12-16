@@ -301,6 +301,31 @@ object CellPreparer {
         return false
     }
 
+    /** Conservative dot-zero evidence. Blank/rules, multiple marks and tall digits fail.
+     * This is evidence for a REVIEWED zero, never an increase in OCR confidence.
+     */
+    fun isolatedNumericZero(cell: Gray): Boolean {
+        if (cell.w < 20 || cell.h < 16) return false
+        val d = stripForVerdict(inkMap(cell), cell.w, cell.h)
+        val peak = d.maxOrNull() ?: return false
+        if (peak <= 1f) return false
+        val mask = Gray.of(cell.w, cell.h, 0)
+        val tx = (0.04f * cell.w).toInt()
+        val ty = (0.06f * cell.h).toInt()
+        for (y in ty until cell.h - ty) for (x in tx until cell.w - tx) {
+            if (d[y * cell.w + x] >= max(10f, 0.28f * peak)) mask[x, y] = 255
+        }
+        val regions = Components.labelled(mask, minArea = 3)
+        if (regions.size != 1) return false
+        val r = regions.single()
+        val w = r.maxX - r.minX + 1
+        val h = r.maxY - r.minY + 1
+        val aspect = w.toFloat() / h
+        return w <= minOf(12f, cell.w * 0.10f) && h <= minOf(12f, cell.h * 0.22f) &&
+            aspect in 0.5f..2f && r.area.toFloat() / (w * h) >= 0.45f &&
+            r.area.toFloat() / (cell.w * cell.h) <= 0.012f
+    }
+
     /**
      * Ink mass sitting on the left and right crop edges, as fractions of the
      * cell's total stripped ink.  [Pair.first] is the left edge, [Pair.second]

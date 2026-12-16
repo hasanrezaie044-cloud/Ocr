@@ -1400,7 +1400,7 @@ private fun ModelCardView(
                 Text(card.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 Surface(color = statusColor.copy(alpha = 0.18f), shape = RoundedCornerShape(8.dp)) {
                     Text(
-                        card.status.labelFa,
+                        if (privateDigits && !ir.atieh.formocr.pipeline.training.PrivateDigitsExperiment.INPUT_CONTRACT_SUPPORTED) "ناسازگار" else card.status.labelFa,
                         style = MaterialTheme.typography.labelSmall,
                         color = statusColor,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -1431,11 +1431,14 @@ private fun ModelCardView(
                     color = if (d.promote) ReviewColors.confident else ReviewColors.uncertain
                 )
             }
-            if (privateDigits && card.status == ModelStatus.TRIAL) {
+            if (privateDigits && !ir.atieh.formocr.pipeline.training.PrivateDigitsExperiment.INPUT_CONTRACT_SUPPORTED) {
+                Text("این بستهٔ آزمایشی با ورودی برنامه ناسازگار است؛ استفاده از آن متوقف شده و خوانندهٔ داخلی استفاده می‌شود.", color = ReviewColors.uncertain)
+            }
+            if (privateDigits && ir.atieh.formocr.pipeline.training.PrivateDigitsExperiment.INPUT_CONTRACT_SUPPORTED && card.status == ModelStatus.TRIAL) {
                 OutlinedButton(onClick = { confirmExperiment = true }) { Text("فعال‌سازی آزمایشی با ۱۰ نمونه") }
             }
             if (privateDigits && card.status == ModelStatus.PRODUCTION) {
-                Text("آزمایش عددی فعال است؛ کیفیت روی مدل فعلی تضمین نشده است.", color = ReviewColors.uncertain)
+                Text("برای پاک‌کردن انتخاب آزمایشی و بازگشت از دکمهٔ زیر استفاده کنید.", color = ReviewColors.uncertain)
                 OutlinedButton(onClick = onStopExperiment) { Text("پایان آزمایش و بازگشت") }
             }
             if (card.status == ModelStatus.TRIAL) {

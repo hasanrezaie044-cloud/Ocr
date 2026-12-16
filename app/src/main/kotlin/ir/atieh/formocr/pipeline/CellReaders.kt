@@ -54,6 +54,14 @@ class NumericReader(private val recognizer: DigitRecognizer) {
         }
         val input = CellPreparer.toModelInput(cell)
         val reading = input?.let { recognizer.recognize(it) }
+        if (CellPreparer.isolatedNumericZero(cell)) {
+            val zero = NumericCellParser.parse("0", minOf(reading?.confidence ?: 0f, 0.60f),
+                column, row, hasInk = true)?.copy(
+                raw = reading?.text.orEmpty(), uncertain = true,
+                note = "isolated compact Persian zero mark; raw network reading retained; verify image"
+            )
+            return Result(zero, blank = false, note = zero?.note)
+        }
         val value = NumericCellParser.parse(
             raw = reading?.text.orEmpty(), confidence = reading?.confidence ?: 0f,
             column = column, row = row, hasInk = true

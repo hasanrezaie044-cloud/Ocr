@@ -40,8 +40,12 @@ object CellExtractor {
         structure: TableStructure? = null,
         headerRows: Int = 0,
         dropEmptyBands: Boolean = true,
-        strictCells: Boolean = false
+        strictCells: Boolean = false,
+        textPage: Gray? = null
     ): List<Cell> {
+        require(textPage == null || (textPage.w == page.w && textPage.h == page.h)) {
+            "Recognition alternatives must share the exact geometry frame"
+        }
         val out = ArrayList<Cell>(grid.rowTops.size * grid.columns.size)
         // A merged cell is read *once*, over the union of the slots it covers.
         // Extracting every slot of a merge hands half of one value to the
@@ -133,8 +137,12 @@ object CellExtractor {
                 // rulings the border-rule stripper removes).  Cells whose edge
                 // is clean paper or rule residue -- the common case -- are left
                 // exactly as they were.
+                // Thresholding dot-shaped Persian zeros expands noise and destroys
+                // digit scale. Text retains its existing Gaussian-C input; numbers
+                // and dates use the original pixels in the SAME geometric frame.
+                val recognitionPage = if (grid.columns[ci].kind == ColumnKind.TEXT) textPage ?: page else page
                 fun cut(left: Float, right: Float): Gray {
-                    if (strictCells) return ImageOps.crop(page, x0, top.roundToInt(), x1, bot.roundToInt())
+                    if (strictCells) return ImageOps.crop(recognitionPage, x0, top.roundToInt(), x1, bot.roundToInt())
                     val ya0 = lerpAt(top, sTop, left, grid.centreX) - (bot - top) * INSET_Y.toFloat() * 0.5f
                     val ya1 = lerpAt(bot, sBot, left, grid.centreX) + (bot - top) * INSET_Y.toFloat() * 0.5f
                     val yb0 = lerpAt(top, sTop, right, grid.centreX) - (bot - top) * INSET_Y.toFloat() * 0.5f
@@ -146,7 +154,7 @@ object CellExtractor {
                     val outW = minOf(600, w)
                     val outH = minOf(220, h)
                     return ImageOps.warpQuad(
-                        page,
+                        recognitionPage,
                         floatArrayOf(left, ya0, right, yb0, right, yb1, left, ya1),
                         outW, outH
                     )
