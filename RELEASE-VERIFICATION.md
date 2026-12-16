@@ -1,6 +1,6 @@
 # Release APK verification
 
-Run 49470186494 on `main`, commit dab6551bbda5ca6a53647ead8e752c7c409e839e.
+Run 49772771458 on `train/ocr-digits-200k`, commit 035e05741b9852cb8951f5a0515e0f2dcf49e0d8.
 
 | property | value |
 |---|---|
