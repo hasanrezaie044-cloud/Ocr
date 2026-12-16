@@ -11,6 +11,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -61,8 +63,8 @@ fun EngineInputFrameDialog(source: Gray, rotation: Int, onDismiss: () -> Unit,
     }
     val activeFrame by rememberUpdatedState(frame)
     val bitmap = remember(current) { current?.previewBitmap(1600) }
-    Dialog(onDismissRequest=onDismiss,properties=DialogProperties(usePlatformDefaultWidth=false)) {
-        Column(Modifier.fillMaxSize().background(Color(0xff101b19)).statusBarsPadding().navigationBarsPadding().padding(12.dp)) {
+    Dialog(onDismissRequest=onDismiss,properties=DialogProperties(usePlatformDefaultWidth=false, decorFitsSystemWindows=false)) {
+        Column(Modifier.fillMaxSize().background(Color(0xff101b19)).windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(horizontal=12.dp,vertical=8.dp).testTag("engine-frame-safe-content")) {
             Text("کادر ورودی موتور",color=Color.White,style=MaterialTheme.typography.titleLarge)
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected=automatic,onClick={automatic=true},label={Text("خودکار")})
@@ -100,7 +102,7 @@ fun EngineInputFrameDialog(source: Gray, rotation: Int, onDismiss: () -> Unit,
                 if (frame != null) Text("خروجی واقعی: "+PersianText.toPersianDigits("${frame.outputWidth} × ${frame.outputHeight}"),color=Color.White)
                 else if (!busy && !automatic) Text("عرض و ارتفاع: ۶۴۰ تا ۳۲۰۰؛ حداکثر هشت میلیون پیکسل",color=Color(0xffffd989))
             }
-            Canvas(Modifier.weight(1f).fillMaxWidth().pointerInput(current,automatic) {
+            Canvas(Modifier.weight(1f).fillMaxWidth().clipToBounds().pointerInput(current,automatic) {
                 if (!automatic && current != null) detectTransformGestures { _,pan,factor,_ ->
                     val frame = activeFrame ?: return@detectTransformGestures
                     val fit = min(size.width*.90f/(frame.right-frame.left),size.height*.90f/(frame.bottom-frame.top))
@@ -126,9 +128,10 @@ fun EngineInputFrameDialog(source: Gray, rotation: Int, onDismiss: () -> Unit,
                 }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick=onDismiss,modifier=Modifier.weight(1f)) { Text("لغو") }
-                Button(onClick={frame?.let(onApply)},enabled=!busy && frame != null,modifier=Modifier.weight(1f)) { Text("اعمال کادر") }
+            Row(modifier=Modifier.fillMaxWidth().background(Color(0xff101b19)).padding(top=12.dp,bottom=8.dp),
+                horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick=onDismiss,modifier=Modifier.weight(1f).heightIn(min=56.dp)) { Text("لغو") }
+                Button(onClick={frame?.let(onApply)},enabled=!busy && frame != null,modifier=Modifier.weight(1f).heightIn(min=56.dp)) { Text("اعمال کادر") }
             }
             Text("پس از اعمال، صفحه را بازبینی و دکمهٔ خواندن را بزنید.",color=Color.White,style=MaterialTheme.typography.labelSmall)
         }
