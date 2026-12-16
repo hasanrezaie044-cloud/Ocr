@@ -375,7 +375,7 @@ class FormGridDetector(
                 if (candidate != null) candidates.add(candidate)
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e
-        } catch (e: Exception) { AppLog.add("جدول: بازگشت به تشخیص JVM پس از خطای پاس بومی",e) }
+        } catch (e: Throwable) { AppLog.add("جدول: بازگشت به تشخیص JVM پس از خطای پاس بومی",e) }
         val best = selectRecognitionGrid(candidates)
         if (best != null) AppLog.add("جدول: انتخاب پاس با حفظ گستره و شواهد مرز؛ ${best.rows} ردیف، مرز=${best.ruleHits}/${best.columnBounds.size}")
         val selected = best
