@@ -15,9 +15,9 @@ object PrivateDigitsExperiment {
         hash(root, card.file) == MODEL_SHA && hash(root, card.charsetFile) == CHARSET_SHA
 
     private fun hash(root: File, name: String?): String? = runCatching {
-        if (name == null) return null
+        if (name == null) return@runCatching null
         val file = File(root, name)
-        if (file.canonicalFile.parentFile != root.canonicalFile || !file.isFile) return null
+        if (file.canonicalFile.parentFile != root.canonicalFile || !file.isFile) return@runCatching null
         val md = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
             val buffer = ByteArray(65536)
