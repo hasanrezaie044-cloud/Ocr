@@ -181,7 +181,7 @@ class FormGridDetector(
          * Never append a fictitious row outside the measured table borders.
          */
         internal fun recoverLastDataRow(grid: Grid, headerRows: Int, page: Gray? = null): Grid {
-            if (!grid.templateMatched || page == null) return grid
+            if (!grid.templateMatched || page == null || grid.rows-headerRows >= 40) return grid
             val heights = (headerRows until grid.rows - 1)
                 .map { grid.rowTops[it + 1] - grid.rowTops[it] }.filter { it >= 6 }.sorted()
             if (heights.isEmpty()) return grid

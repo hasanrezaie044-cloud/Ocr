@@ -53,6 +53,15 @@ class WorkFormRowIdentityTest {
         assertSame(generic, FormGridDetector.recoverLastDataRow(generic, 0))
     }
 
+    @Test fun fortyOrMoreDataRowsNeverGainAnotherBand() {
+        for (count in listOf(40,41,42,50)) {
+            val lines=(0 until count).map { 20+it*15 } + (20+(count+1)*15)
+            val original=grid(lines.toIntArray())
+            val lastMiddle=(lines[lines.lastIndex-1]+lines.last())/2
+            assertSame(original,FormGridDetector.recoverLastDataRow(original,0,evidence(lastMiddle)))
+        }
+    }
+
     @Test fun doubleHeightWhitespaceDoesNotInventARow() {
         val lines=(0..41).map { 20+it*20 }.filterIndexed { i,_ -> i!=40 }.toIntArray()
         val original=grid(lines)
