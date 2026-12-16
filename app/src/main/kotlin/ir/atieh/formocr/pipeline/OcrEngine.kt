@@ -527,7 +527,7 @@ class OcrEngine(context: Context) {
         val headerRows = if (HeaderKeywords.isHeader(firstBandWords)) 1 else 0
         if (headerRows > 0) AppLog.add("سرردیف: واژهٔ صریح سرستون تشخیص داده شد")
         if (confirmedHere == null && grid.templateMatched) {
-            grid = FormGridDetector.recoverLastDataRow(grid, headerRows)
+            grid = FormGridDetector.recoverLastDataRow(grid, headerRows, deskewed)
 
         }
         if (!RowRecovery.accepted(grid.rows - headerRows)) {

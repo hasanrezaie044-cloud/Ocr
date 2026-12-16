@@ -45,6 +45,13 @@ internal object RowRecovery {
         return occupied >= 2 && pixels >= 6 && pixels >= area * .002
     }
 
+    fun preservesMeasuredBand(boundaries: List<Int>, top: Int, bottom: Int, pitch: Double): Boolean {
+        if (!pitch.isFinite() || pitch <= 0 || bottom <= top) return false
+        val tolerance = maxOf(2.0,pitch*.08)
+        return (bottom-top).toDouble() in (pitch*.65)..(pitch*1.35) &&
+            boundaries.any { abs(it-top) <= tolerance } && boundaries.any { abs(it-bottom) <= tolerance }
+    }
+
     fun trimTrailingWhitespace(lines: List<Int>, hasContent: (Int, Int) -> Boolean): List<Int> {
         val last = lines.zipWithNext().indexOfLast { (a,b) -> hasContent(a,b) }
         val empty = lines.size - 2 - last

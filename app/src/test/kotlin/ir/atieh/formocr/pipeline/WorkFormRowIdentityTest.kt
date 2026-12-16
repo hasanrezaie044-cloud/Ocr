@@ -13,6 +13,13 @@ class WorkFormRowIdentityTest {
         templateMatched = template
     )
 
+    private fun evidence(separator: Int? = null): Gray {
+        val page = Gray.of(340, 900)
+        java.util.Arrays.fill(page.data,255.toByte())
+        if (separator != null) for (x in 10..310) page[x,separator]=0
+        return page
+    }
+
     @Test fun onlyExplicitHeaderWordsCanSkipFirstBand() {
         for (word in listOf("ردیف تاریخ مبداء", "رديف تاريخ مبدأ")) {
             assertTrue(word, HeaderKeywords.isHeader(word))
@@ -25,18 +32,18 @@ class WorkFormRowIdentityTest {
     @Test fun splitDoubleHeightFinalBandIntoRows39And40() {
         val lines = (0..40).map { 20 + it * 20 }.filterIndexed { i, _ -> i != 39 }.toIntArray()
         val original = grid(lines)
-        val repaired = FormGridDetector.recoverLastDataRow(original, 0)
+        val repaired = FormGridDetector.recoverLastDataRow(original, 0, evidence(800))
         assertEquals(40, repaired.rows)
         assertEquals(800, repaired.rowTops[39])
         assertEquals(820, repaired.rowTops[40])
         assertArrayEquals(original.rowTops.copyOfRange(0, 39), repaired.rowTops.copyOfRange(0, 39))
         assertEquals(repaired.rowTops.size, repaired.rowSlopes.size)
-        assertSame(repaired, FormGridDetector.recoverLastDataRow(repaired, 0))
+        assertSame(repaired, FormGridDetector.recoverLastDataRow(repaired, 0, evidence(800)))
     }
 
     @Test fun splitWithAnExplicitHeaderStillGives40DataRows() {
         val lines = (0..41).map { 20 + it * 20 }.filterIndexed { i, _ -> i != 40 }.toIntArray()
-        assertEquals(40, FormGridDetector.recoverLastDataRow(grid(lines), 1).rows - 1)
+        assertEquals(40, FormGridDetector.recoverLastDataRow(grid(lines), 1, evidence(820)).rows - 1)
     }
 
     @Test fun neverInventRowsOutsideBordersOrInGenericTables() {
@@ -44,6 +51,16 @@ class WorkFormRowIdentityTest {
         assertSame(regular39, FormGridDetector.recoverLastDataRow(regular39, 0))
         val generic = grid((0..40).map { it * 20 }.filterIndexed { i, _ -> i != 39 }.toIntArray(), false)
         assertSame(generic, FormGridDetector.recoverLastDataRow(generic, 0))
+    }
+
+    @Test fun doubleHeightWhitespaceDoesNotInventARow() {
+        val lines=(0..41).map { 20+it*20 }.filterIndexed { i,_ -> i!=40 }.toIntArray()
+        val original=grid(lines)
+        assertSame(original,FormGridDetector.recoverLastDataRow(original,0,evidence()))
+        assertSame(original,FormGridDetector.recoverLastDataRow(original,0))
+        val shortStroke=evidence()
+        for (x in 10..100) shortStroke[x,820]=0
+        assertSame(original,FormGridDetector.recoverLastDataRow(original,0,shortStroke))
     }
 
     @Test fun blankDatesAndBlankFinalRowsKeepTheirPhysicalGridIndices() {

@@ -148,11 +148,40 @@ class FormGridDetector(
             return output
         }
 
+        /** Compare retries on the SAME image. Extra rows are not stronger evidence.
+         * A high-hit crop must not win by throwing away a substantial measured
+         * table span (the 24-vs-41 retry in scan97).
+         */
+        internal fun selectRecognitionGrid(candidates: List<Grid>): Grid? {
+            val valid = candidates.filter { g ->
+                g.rowTops.size >= 2 && g.columnBounds.size >= 2 &&
+                    g.rowTops.toList().zipWithNext().all { (a,b) -> b > a } &&
+                    g.columnBounds.toList().zipWithNext().all { (a,b) -> b > a } &&
+                    g.confidence.isFinite() && g.pitch.isFinite() && g.scale.isFinite()
+            }
+            val plausible = valid.filter { it.rows >= 20 }
+            val pool = plausible.ifEmpty { valid }
+            val maxSpan = pool.maxOfOrNull { it.rowTops.last()-it.rowTops.first() } ?: return null
+            fun complete(g: Grid) = g.rowTops.last()-g.rowTops.first() >= maxSpan*.85
+            fun regularity(g: Grid): Double {
+                val gaps = g.rowTops.toList().zipWithNext { a,b -> b-a }.sorted()
+                val median = gaps[gaps.size/2].toDouble()
+                return gaps.count { abs(it-median) <= median*.25 }.toDouble()/gaps.size
+            }
+            return pool.maxWithOrNull(compareBy<Grid>(
+                { if (complete(it)) 1 else 0 },
+                { if (it.templateMatched) 1 else 0 },
+                { it.ruleHits.toDouble()/it.columnBounds.size },
+                { regularity(it) },
+                { it.confidence }
+            ))
+        }
+
         /** Repair only a measured double-height final band of the 40-row work form.
          * Never append a fictitious row outside the measured table borders.
          */
-        internal fun recoverLastDataRow(grid: Grid, headerRows: Int): Grid {
-            if (!grid.templateMatched) return grid
+        internal fun recoverLastDataRow(grid: Grid, headerRows: Int, page: Gray? = null): Grid {
+            if (!grid.templateMatched || page == null) return grid
             val heights = (headerRows until grid.rows - 1)
                 .map { grid.rowTops[it + 1] - grid.rowTops[it] }.filter { it >= 6 }.sorted()
             if (heights.isEmpty()) return grid
@@ -160,13 +189,31 @@ class FormGridDetector(
             val last = grid.rowTops.lastIndex
             val height = grid.rowTops[last] - grid.rowTops[last - 1]
             if (height < typical * 1.6 || height > typical * 2.5 || height < 12) return grid
-            val middle = (grid.rowTops[last - 1] + grid.rowTops[last]) / 2
+            val expectedMiddle = (grid.rowTops[last - 1] + grid.rowTops[last]) / 2
+            val left = grid.columnBounds.first().coerceAtLeast(0)
+            val right = grid.columnBounds.last().coerceAtMost(page.w-1)
+            if (right-left < 40) return grid
+            val radius = max(2,(typical*.10).roundToInt())
+            // Require an actual printed separator in several independent spans.
+            // A tall blank margin or a text baseline must not become a new row.
+            val supported = (expectedMiddle-radius..expectedMiddle+radius).filter { y ->
+                y in 1 until page.h-1 && (0 until 4).all { part ->
+                    val a = left+(right-left)*part/4
+                    val b = left+(right-left)*(part+1)/4
+                    (a until b).count { x -> (y-1..y+1).any { yy -> page[x,yy] < 180 } } >= (b-a)*.65
+                }
+            }
+            if (supported.isEmpty()) {
+                AppLog.add("جدول: باند انتهایی بلند است ولی خط چاپی میانی پشتیبانی نشد؛ ردیف اضافه نشد")
+                return grid
+            }
+            val middle = supported.minByOrNull { abs(it-expectedMiddle) }!!
             val lines = grid.rowTops.toMutableList().apply { add(last, middle) }.toIntArray()
             val slopes = grid.rowSlopes.toMutableList().apply {
                 add(last, (grid.rowSlopes.getOrElse(last - 1) { 0f } +
                     grid.rowSlopes.getOrElse(last) { 0f }) / 2f)
             }.toFloatArray()
-            AppLog.add("جدول: باند آخر دوبرابر بود؛ خط میانی بر اساس میانهٔ ارتفاع بازیابی شد")
+            AppLog.add("جدول: باند آخر دوبرابر بود؛ خط میانی با شاهد چاپی در چهار بخش تصویر بازیابی شد")
             return grid.copy(rowTops = lines, rowSlopes = slopes, layoutAssisted = true)
         }
 
@@ -319,14 +366,18 @@ class FormGridDetector(
 
     /** Only recognition uses native multi-pass retries; page/camera probing stays unchanged. */
     fun detectForRecognition(gray: Gray, assist: LayoutProposal? = null): Grid? {
-        var best = detect(gray, assist)
-        runCatching { OpenCvGridThresholds.each(gray) { label, mask ->
-            val candidate = detectMask(gray, assist, mask)
-            AppLog.add("جدول: پاس $label → ${candidate?.rows ?: 0} ردیف")
-            if(candidate != null && (best == null ||
-                (candidate.templateMatched == best!!.templateMatched && candidate.rows > best!!.rows) ||
-                (candidate.templateMatched && !best!!.templateMatched))) best = candidate
-        } }.onFailure { AppLog.add("جدول: بازگشت به تشخیص JVM پس از خطای پاس بومی", it) }
+        val candidates = mutableListOf<Grid>()
+        detect(gray, assist)?.let { candidates.add(it) }
+        try {
+            OpenCvGridThresholds.each(gray) { label, mask ->
+                val candidate = detectMask(gray, assist, mask)
+                AppLog.add("جدول: پاس $label → ${candidate?.rows ?: 0} ردیف، مرز=${candidate?.ruleHits ?: 0}")
+                if (candidate != null) candidates.add(candidate)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (e: Exception) { AppLog.add("جدول: بازگشت به تشخیص JVM پس از خطای پاس بومی",e) }
+        val best = selectRecognitionGrid(candidates)
+        if (best != null) AppLog.add("جدول: انتخاب پاس با حفظ گستره و شواهد مرز؛ ${best.rows} ردیف، مرز=${best.ruleHits}/${best.columnBounds.size}")
         val selected = best
         if (selected != null && !selected.templateMatched && selected.rows >= 20) {
             val measured = PrintedRuleEvidence.fullFormWindow(selected.columnBounds,gray.w)
@@ -586,8 +637,14 @@ class FormGridDetector(
         }
 
         if(robust) {
+            val measuredBoundaries = bodyTops.map { it.first }
+            val physicalGaps = measuredBoundaries.zipWithNext { a,b -> b-a }.sorted()
+            val physicalPitch = physicalGaps[physicalGaps.size/2].toDouble()
             val trimmed = RowRecovery.trimTrailingWhitespace(mergedTops) { a,b ->
-                RowRecovery.hasCellContent(ink, vRules, a,b)
+                // A threshold mask can erase faint text without erasing the
+                // printed row. Blank OCR/content is not permission to drop it.
+                RowRecovery.preservesMeasuredBand(measuredBoundaries,a,b,physicalPitch) ||
+                    RowRecovery.hasCellContent(ink, vRules, a,b)
             }
             if(trimmed.size < mergedTops.size) {
                 AppLog.add("جدول: ${mergedTops.size - trimmed.size} ردیف سفید انتهایی حذف شد")

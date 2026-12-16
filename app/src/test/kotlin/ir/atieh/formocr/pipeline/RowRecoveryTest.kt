@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RowRecoveryTest {
+    @Test fun measuredBlankBandsSurviveFaintTextThresholding() {
+        val lines=(0..40).map { 20+it*48 }
+        val kept=RowRecovery.trimTrailingWhitespace(lines) { a,b ->
+            RowRecovery.preservesMeasuredBand(lines,a,b,48.0)
+        }
+        assertEquals(lines,kept)
+        assertFalse(RowRecovery.preservesMeasuredBand(lines,lines.last(),lines.last()+96,48.0))
+        assertFalse(RowRecovery.preservesMeasuredBand(lines,25,67,Double.NaN))
+    }
+
     @Test fun variableCountsAreAcceptedWithoutBeingPaddedToForty() {
         for(count in listOf(20, 25, 31, 35, 36, 38, 40, 42, 50, 80)) {
             assertTrue(RowRecovery.accepted(count))
