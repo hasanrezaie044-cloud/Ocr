@@ -354,11 +354,20 @@ object DateSkeleton {
                 is Slot.Slash -> { digits[pos++] = '/'; trace.append('/') }
                 is Slot.Glyph -> {
                     val crnn = readCrnn(s.component, ink, cell.w, recognizer)
-                    val tess = readTess(s.component, cell, ink, singleChar)
-                    val decision = decide(crnn, tess) ?: return null
+                    val observedTess = readTess(s.component, cell, ink, singleChar, allowThree = true)
+                    // Preserve the original trust table unless a second CRNN
+                    // preparation corroborates Tesseract on this SAME glyph.
+                    val tess = observedTess?.takeUnless { it == '3' }
+                    val alternate = if (needsGlyphConfirmation(crnn.digit, observedTess))
+                        readBoxCrnn(s.component, ink, cell.w, recognizer) else Crnn(null, 0f)
+                    val confirmed = confirmedGlyph(crnn.digit, observedTess,
+                        alternate.digit, alternate.confidence)
+                    val decision = confirmed?.let { Decision(it, flagged = true) }
+                        ?: decide(crnn, tess) ?: return null
                     if (decision.flagged) uncertainSlots.add(digitSlot(pos))
                     digits[pos++] = decision.digit
                     trace.append(decision.digit)
+                    if (confirmed != null) trace.append('v')
                     if (crnn.digit == tess && crnn.digit != null) {
                         trace.append('+').append("%.2f".format(crnn.confidence))
                     } else {
@@ -657,6 +666,32 @@ object DateSkeleton {
         return Crnn(ascii[0], reading.confidence)
     }
 
+    /** Only glyph-level evidence; no row, year, month or neighbouring values. */
+    internal fun needsGlyphConfirmation(primary: Char?, tess: Char?): Boolean =
+        tess != null && tess in '1'..'9' &&
+            (if (tess == '3') primary == '3' else primary != tess)
+
+    internal fun confirmedGlyph(primary: Char?, tess: Char?, alternate: Char?, confidence: Float): Char? =
+        tess?.takeIf { needsGlyphConfirmation(primary, it) && alternate == it &&
+            confidence.isFinite() && confidence >= CONF_BAR && confidence <= 1f }
+
+    /**
+     * Alternate resampling of the same tight glyph via the existing
+     * CellPreparer box-average path. Never accepted alone; it can only
+     * corroborate the single-char engine. The primary Lanczos tensor is kept.
+     */
+    private fun readBoxCrnn(c: Component, ink: FloatArray, w: Int, rec: DigitRecognizer?): Crnn {
+        val recognizer = rec ?: return Crnn(null, 0f)
+        val glyph = Gray.of(c.width, c.height, 255)
+        for (y in 0 until glyph.h) for (x in 0 until glyph.w) {
+            glyph[x,y] = (255f - ink[(c.minY+y)*w+c.minX+x]).roundToInt().coerceIn(0,255)
+        }
+        val tensor = CellPreparer.toModelInput(glyph) ?: return Crnn(null, 0f)
+        val reading = recognizer.recognize(tensor) ?: return Crnn(null, 0f)
+        val digit = PersianText.toAsciiDigits(reading.text).trim().singleOrNull()
+        return Crnn(digit?.takeIf { it in '0'..'9' }, reading.confidence)
+    }
+
     /**
      * Ask Tesseract about one isolated glyph and reduce its answer to one
      * ASCII digit or nothing.
@@ -666,10 +701,11 @@ object DateSkeleton {
      * measured biases are removed here rather than downstream:
      *  * a spurious leading «۳» on ۲/۴/۶ shapes (`۳۲` for a hook), dropped;
      *  * «۳» on its own, which is the engine's answer for the F-shape «۴», the
-     *    hook «۲» and the spiral «۶» — never a real ۳ on this form's dates.
+     *    hook «۲» and the spiral «۶». It is normally suppressed; allowThree
+     *    exposes it only to the three-way confirmation gate for a real «۳».
      * Anything else ambiguous is an abstention, not a guess.
      */
-    private fun readTess(c: Component, cell: Gray, ink: FloatArray, engine: TextEngine?): Char? {
+    private fun readTess(c: Component, cell: Gray, ink: FloatArray, engine: TextEngine?, allowThree: Boolean = false): Char? {
         val eng = engine ?: return null
         val pad = 8
         val gw = c.width + 2 * pad
@@ -691,7 +727,7 @@ object DateSkeleton {
         if (seen.size > 1 && seen[0] == '3') seen.removeAt(0)
         if (seen.size != 1) return null
         val a = seen[0]
-        if (a == '3') return null
+        if (a == '3' && !allowThree) return null
         return a
     }
 
