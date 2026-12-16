@@ -456,7 +456,7 @@ private fun DataTable(
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     LegendDot("مطمئن", ReviewColors.confident)
-                    LegendDot("احتمالی", ReviewColors.uncertain)
+                    LegendDot("احتمالی", ReviewColors.probable)
                     LegendDot("نامطمئن", ReviewColors.uncertain)
                     LegendDot("اصلاح", ReviewColors.corrected)
                 }
@@ -567,7 +567,7 @@ private fun CellBox(cell: Cell?, width: androidx.compose.ui.unit.Dp, onClick: ()
         cell.uncertain -> ReviewColors.uncertain to ReviewColors.uncertainBg
         cell.effectiveText.isBlank() -> ReviewColors.blank to ReviewColors.blankBg
         cell.confidence >= Confidence.HIGH.threshold -> ReviewColors.confident to ReviewColors.confidentBg
-        cell.confidence >= Confidence.MEDIUM.threshold -> ReviewColors.uncertain to ReviewColors.uncertainBg
+        cell.confidence >= Confidence.MEDIUM.threshold -> ReviewColors.probable to ReviewColors.probableBg
         else -> ReviewColors.uncertain to ReviewColors.uncertainBg
     }
     Box(
@@ -1123,7 +1123,7 @@ private fun ConfidenceReport(cells: List<Cell>, record: Record?) {
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StatPill("مطمئن", high, ReviewColors.confident, Modifier.weight(1f))
-            StatPill("احتمالی", medium, ReviewColors.uncertain, Modifier.weight(1f))
+            StatPill("احتمالی", medium, ReviewColors.probable, Modifier.weight(1f))
             StatPill("نامطمئن", low, ReviewColors.uncertain, Modifier.weight(1f))
         }
 

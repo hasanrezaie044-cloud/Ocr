@@ -1,0 +1,30 @@
+{
+  "105-bundled": {
+    "n": 221,
+    "raw_correct": 189,
+    "reviewable_zero_correct": 219,
+    "false_zero": 0,
+    "sha256": "89fc433f7fb09bd1e15bf61e4d27375ee924ab968687a50763f10b7ac6a1661d"
+  },
+  "105-candidate": {
+    "n": 221,
+    "raw_correct": 127,
+    "reviewable_zero_correct": 206,
+    "false_zero": 0,
+    "sha256": "d53db3168f39a49605ea4cce8a8cd87bd5bfaa2d41141c7fb643ac1f4a027c09"
+  },
+  "111-bundled": {
+    "n": 221,
+    "raw_correct": 183,
+    "reviewable_zero_correct": 216,
+    "false_zero": 0,
+    "sha256": "89fc433f7fb09bd1e15bf61e4d27375ee924ab968687a50763f10b7ac6a1661d"
+  },
+  "111-candidate": {
+    "n": 221,
+    "raw_correct": 102,
+    "reviewable_zero_correct": 193,
+    "false_zero": 0,
+    "sha256": "d53db3168f39a49605ea4cce8a8cd87bd5bfaa2d41141c7fb643ac1f4a027c09"
+  }
+}

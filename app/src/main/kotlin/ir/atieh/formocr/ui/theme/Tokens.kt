@@ -99,8 +99,11 @@ object OverlayColors {
 object ReviewColors {
     val confident = Color(0xFF17875A)
     val confidentBg = Color(0xFFE2F3E9)
-    val uncertain = Color(0xFFA9741E)
-    val uncertainBg = Color(0xFFFAF0DC)
+    // Probable and uncertain must remain visually distinct; labels are kept too.
+    val probable = Color(0xFFA9741E)
+    val probableBg = Color(0xFFFAF0DC)
+    val uncertain = Color(0xFFB3261E)
+    val uncertainBg = Color(0xFFFCE8E6)
     val corrected = Color(0xFF2B6BD6)
     val correctedBg = Color(0xFFE7EEFB)
     val blank = Color(0xFF8B9994)
