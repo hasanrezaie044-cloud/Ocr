@@ -195,7 +195,7 @@ class DateReader(
             // the one a bug report needs to name, and "no date" on its own does
             // not say whether the crop, the segmentation or the engines failed.
             AppLog.add(
-                "تاریخ ردیف $row: ساختار ۴-۲-۲ تشخیص نشد — خوانش خطی قدیمی آزموده شد؛ " +
+                "تاریخ ردیف $row: خوانش ساختاری کامل نشد (ساختار، شاهد رقم یا اعتبار تاریخ) — مسیر جایگزین آزموده می‌شود؛ " +
                     DateSkeleton.diagnose(cell)
             )
         }

@@ -152,12 +152,13 @@ class FormGridDetector(
          * A high-hit crop must not win by throwing away a substantial measured
          * table span (the 24-vs-41 retry in scan97).
          */
-        internal fun selectRecognitionGrid(candidates: List<Grid>): Grid? {
+        internal fun selectRecognitionGrid(candidates: List<Grid>, pageWidth: Int? = null): Grid? {
             val valid = candidates.filter { g ->
                 g.rowTops.size >= 2 && g.columnBounds.size >= 2 &&
                     g.rowTops.toList().zipWithNext().all { (a,b) -> b > a } &&
                     g.columnBounds.toList().zipWithNext().all { (a,b) -> b > a } &&
-                    g.confidence.isFinite() && g.pitch.isFinite() && g.scale.isFinite()
+                    g.confidence.isFinite() && g.pitch.isFinite() && g.scale.isFinite() &&
+                    (pageWidth == null || recognitionCandidateUsable(g, pageWidth))
             }
             val plausible = valid.filter { it.rows >= 20 }
             val pool = plausible.ifEmpty { valid }
@@ -176,6 +177,16 @@ class FormGridDetector(
                 { it.confidence }
             ))
         }
+
+        /** Apply the existing duplicate-sliver rejection BEFORE retry ranking.
+         * An unusable generic grid must not set maxSpan and suppress valid
+         * template candidates, only to be rejected after the selection.
+         * Recoverable measured windows keep their existing repair path.
+         */
+        internal fun recognitionCandidateUsable(grid: Grid, pageWidth: Int): Boolean =
+            grid.templateMatched || grid.rows < 20 ||
+                !PrintedRuleEvidence.hasDuplicateSlivers(grid.columnBounds, pageWidth) ||
+                PrintedRuleEvidence.fullFormWindow(grid.columnBounds, pageWidth) != null
 
         /** Repair only a measured double-height final band of the 40-row work form.
          * Never append a fictitious row outside the measured table borders.
@@ -376,7 +387,9 @@ class FormGridDetector(
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e
         } catch (e: Throwable) { AppLog.add("جدول: بازگشت به تشخیص JVM پس از خطای پاس بومی",e) }
-        val best = selectRecognitionGrid(candidates)
+        val excluded = candidates.count { !recognitionCandidateUsable(it, gray.w) }
+        if (excluded > 0) AppLog.add("جدول: $excluded پاس ژنریک با مرزهای تکراریِ بازیابی‌ناپذیر پیش از رتبه‌بندی حذف شد؛ سایر پاس‌ها مستقل بررسی می‌شوند")
+        val best = selectRecognitionGrid(candidates, gray.w)
         if (best != null) AppLog.add("جدول: انتخاب پاس با حفظ گستره و شواهد مرز؛ ${best.rows} ردیف، مرز=${best.ruleHits}/${best.columnBounds.size}")
         val selected = best
         if (selected != null && !selected.templateMatched && selected.rows >= 20) {

@@ -363,7 +363,11 @@ object DateSkeleton {
                     val confirmed = confirmedGlyph(crnn.digit, observedTess,
                         alternate.digit, alternate.confidence)
                     val decision = confirmed?.let { Decision(it, flagged = true) }
-                        ?: decide(crnn, tess) ?: return null
+                        ?: decide(crnn, tess)
+                    if (decision == null) {
+                        AppLog.add("تاریخ: ساختار ۴-۲-۲ موجود است ولی شاهد رقم در جایگاه $pos کافی نیست؛ CRNN=${crnn.digit ?: "-"}، Tesseract=${observedTess ?: "-"}، تأیید=${alternate.digit ?: "-"}")
+                        return null
+                    }
                     if (decision.flagged) uncertainSlots.add(digitSlot(pos))
                     digits[pos++] = decision.digit
                     trace.append(decision.digit)
