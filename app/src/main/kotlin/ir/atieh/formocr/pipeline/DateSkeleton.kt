@@ -354,7 +354,7 @@ object DateSkeleton {
                 is Slot.Slash -> { digits[pos++] = '/'; trace.append('/') }
                 is Slot.Glyph -> {
                     val crnn = readCrnn(s.component, ink, cell.w, recognizer)
-                    val observedTess = readTess(s.component, cell, ink, singleChar, allowThree = true)
+                    val observedTess = readTess(s.component, cell, ink, singleChar, allowThree = true, slot = pos)
                     // Preserve the original trust table unless a second CRNN
                     // preparation corroborates Tesseract on this SAME glyph.
                     val tess = observedTess?.takeUnless { it == '3' }
@@ -709,8 +709,16 @@ object DateSkeleton {
      *    exposes it only to the three-way confirmation gate for a real «۳».
      * Anything else ambiguous is an abstention, not a guess.
      */
-    private fun readTess(c: Component, cell: Gray, ink: FloatArray, engine: TextEngine?, allowThree: Boolean = false): Char? {
-        val eng = engine ?: return null
+    private fun readTess(c: Component, cell: Gray, ink: FloatArray, engine: TextEngine?, allowThree: Boolean = false, slot: Int = -1): Char? {
+        // Observation must never decide recognition or make a failed logger fatal.
+        fun witness(reason: String, input: Gray?, raw: String?) {
+            try {
+                AppLog.add(DateTessWitness.describe(reason, slot, input?.w ?: 0, input?.h ?: 0, input?.data, raw))
+            } catch (cancelled: java.util.concurrent.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { /* diagnostics only */ }
+        }
+        val eng = engine ?: run { witness("engine-unavailable", null, null); return null }
         val pad = 8
         val gw = c.width + 2 * pad
         val gh = c.height + 2 * pad
@@ -721,17 +729,18 @@ object DateSkeleton {
                 img[pad + xx, pad + yy] = (255f - min(255f, a)).roundToInt()
             }
         }
-        val raw = eng.readLine(ImageOps.resizeIfNeeded(img, max(2.0, 30.0 / gh))) ?: return null
+        val input = ImageOps.resizeIfNeeded(img, max(2.0, 30.0 / gh))
+        val raw = eng.readLine(input) ?: run { witness("engine-no-text", input, null); return null }
         val seen = ArrayList<Char>(2)
         for (ch in raw) {
             val a = PersianText.toAsciiDigit(ch) ?: continue
             if (a in '0'..'9') seen.add(a)
         }
-        if (seen.isEmpty()) return null
+        if (seen.isEmpty()) { witness("no-digit", input, raw); return null }
         if (seen.size > 1 && seen[0] == '3') seen.removeAt(0)
-        if (seen.size != 1) return null
+        if (seen.size != 1) { witness("multiple-digits", input, raw); return null }
         val a = seen[0]
-        if (a == '3' && !allowThree) return null
+        if (a == '3' && !allowThree) { witness("three-disallowed", input, raw); return null }
         return a
     }
 

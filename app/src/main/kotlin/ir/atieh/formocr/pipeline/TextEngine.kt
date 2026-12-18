@@ -156,16 +156,29 @@ class TextEngine private constructor(
      */
     @Synchronized
     fun readScored(gray: Gray): LineReader.Scored? {
+        var stage = "set-image"
         return try {
             // Tesseract needs 8-bit greyscale with one byte per pixel, which is
             // exactly what Gray holds.  Width is the stride.
             api.setImage(gray.data, gray.w, gray.h, 1, gray.w)
+            stage = "read-text"
             val text = api.getUTF8Text()?.trim()?.ifEmpty { null }
+            stage = "read-confidence"
             val confidence = if (text == null) 0 else api.meanConfidence()
+            stage = "clear"
             api.clear()
             if (text == null) null
             else LineReader.Scored(text, if (confidence in 1..100) confidence / 100f else null)
+        } catch (cancelled: java.util.concurrent.CancellationException) {
+            throw cancelled
         } catch (t: Throwable) {
+            // No exception message, image or text: distinguish failure from a
+            // legitimate empty reading without exposing arbitrary native text.
+            try {
+                AppLog.add("text-engine-read-failed stage=$stage type=${t.javaClass.name.take(96)} input=${gray.w}x${gray.h}")
+            } catch (cancelled: java.util.concurrent.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { /* diagnostic failure must not replace abstention */ }
             null
         }
     }
