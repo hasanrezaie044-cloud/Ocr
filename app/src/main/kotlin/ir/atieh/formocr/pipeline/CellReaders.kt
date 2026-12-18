@@ -66,7 +66,8 @@ class NumericReader(private val recognizer: DigitRecognizer) {
             raw = reading?.text.orEmpty(), confidence = reading?.confidence ?: 0f,
             column = column, row = row, hasInk = true
         )
-        return Result(value = value, blank = false, note = value?.note)
+        val reviewed = NumericReadingEvidence.apply(value, reading?.text, reading?.perCharConfidence)
+        return Result(value = reviewed, blank = false, note = reviewed?.note)
 
     }
 }

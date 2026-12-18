@@ -19,8 +19,9 @@ import java.net.URL
  *  * recognition, scanning, storage, exports and the review UI never touch this
  *    file — a unit test asserts that `pipeline/` and the OCR readers have no
  *    network references;
- *  * every request goes to one host, pinned in `network_security_config.xml`
- *    (GitHub only), over TLS, and the only things sent are a dataset the user
+ *  * code validates GitHub HTTPS destinations before opening any connection,
+ *    including every redirect; the XML config is not a host firewall.
+ *    The only things sent are a dataset the user
  *    explicitly exported and a token the user explicitly entered;
  *  * sending is opt-in: with no account configured the app never opens a socket.
  *
@@ -54,53 +55,88 @@ object Http {
         }.getOrNull()
     }
 
-    /** One request, no retry. Throws [IOException] for transport-level faults. */
+    private val redirectCodes = setOf(301, 302, 303, 307, 308)
+
+    /** Returns only a final connection. Redirect bodies/methods are never replayed implicitly. */
+    private fun openFinal(
+        method: String, url: String, suppliedHeaders: Map<String, String>, body: ByteArray?,
+        contentType: String?, apiOnly: Boolean, connect: (URL) -> HttpURLConnection
+    ): HttpURLConnection {
+        var current = GitHubUrlPolicy.validate(url, apiOnly)
+        var headers = GitHubUrlPolicy.initialHeaders(current, suppliedHeaders)
+        var followed = 0
+        while (true) {
+            // Validation precedes even construction of the transport connection.
+            val connection = connect(current.toURL())
+            try {
+                connection.requestMethod = method
+                connection.connectTimeout = CONNECT_TIMEOUT_MS
+                connection.readTimeout = READ_TIMEOUT_MS
+                connection.instanceFollowRedirects = false
+                connection.setRequestProperty("Accept", "application/json")
+                connection.setRequestProperty("User-Agent", "FormOcr-Android")
+                headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
+                if (contentType != null) connection.setRequestProperty("Content-Type", contentType)
+                if (body != null) {
+                    connection.doOutput = true
+                    connection.setFixedLengthStreamingMode(body.size)
+                    connection.outputStream.use { it.write(body) }
+                }
+                if (connection.responseCode !in redirectCodes) return connection
+                val next = GitHubUrlPolicy.redirect(current, connection.getHeaderField("Location"),
+                    method, followed, apiOnly)
+                headers = GitHubUrlPolicy.redirectedHeaders(current, next, headers)
+                connection.disconnect()
+                current = next
+                followed++
+            } catch (t: Throwable) {
+                connection.disconnect()
+                throw t
+            }
+        }
+    }
+
+    /** One API request, no retry. Only safe read redirects on api.github.com are followed. */
     fun request(
         method: String,
         url: String,
         headers: Map<String, String> = emptyMap(),
         body: ByteArray? = null,
         contentType: String? = null
+    ): Response = requestWithConnections(method, url, headers, body, contentType) {
+        it.openConnection() as HttpURLConnection
+    }
+
+    internal fun requestWithConnections(
+        method: String, url: String, headers: Map<String, String> = emptyMap(),
+        body: ByteArray? = null, contentType: String? = null,
+        connect: (URL) -> HttpURLConnection
     ): Response {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            instanceFollowRedirects = true
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "FormOcr-Android")
-            headers.forEach { (k, v) -> setRequestProperty(k, v) }
-            if (contentType != null) setRequestProperty("Content-Type", contentType)
-            if (body != null) {
-                doOutput = true
-                setFixedLengthStreamingMode(body.size)
-            }
-        }
+        val connection = openFinal(method.uppercase(java.util.Locale.ROOT), url, headers, body,
+            contentType, apiOnly = true, connect = connect)
         try {
-            if (body != null) connection.outputStream.use { it.write(body) }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
-            val headers = LinkedHashMap<String, String>()
+            val responseHeaders = LinkedHashMap<String, String>()
             for ((name, values) in connection.headerFields) {
-                if (name != null && values != null) headers[name] = values.joinToString(",")
+                if (name != null && values != null) responseHeaders[name] = values.joinToString(",")
             }
-            return Response(code, text, headers)
+            return Response(code, text, responseHeaders)
         } finally {
             connection.disconnect()
         }
     }
 
-    /** Streams a large asset straight to [dest] (models and datasets are MBs). */
-    fun download(url: String, dest: File, headers: Map<String, String> = emptyMap()): Response {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "FormOcr-Android")
-            headers.forEach { (k, v) -> setRequestProperty(k, v) }
-        }
+    /** GitHub-hosted asset download with explicit validated read-only redirects. */
+    fun download(url: String, dest: File, headers: Map<String, String> = emptyMap()): Response =
+        downloadWithConnections(url, dest, headers) { it.openConnection() as HttpURLConnection }
+
+    internal fun downloadWithConnections(
+        url: String, dest: File, headers: Map<String, String> = emptyMap(),
+        connect: (URL) -> HttpURLConnection
+    ): Response {
+        val connection = openFinal("GET", url, headers, null, null, apiOnly = false, connect = connect)
         try {
             val code = connection.responseCode
             if (code !in 200..299) {

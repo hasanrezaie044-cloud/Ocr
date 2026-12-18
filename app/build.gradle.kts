@@ -13,8 +13,8 @@ android {
         applicationId = "ir.atieh.formocr"
         minSdk = 26
         targetSdk = 35
-        versionCode = 83
-        versionName = "1.20.17"
+        versionCode = 84
+        versionName = "1.20.18"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {

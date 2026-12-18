@@ -49,7 +49,11 @@ object ModelIndex {
         /** Refuse anything the installer could not possibly verify. */
         fun problems(): List<String> = buildList {
             if (version.isBlank()) add("نسخه در فهرست مدل‌ها خالی است.")
-            if (url.isBlank() || !url.startsWith("https://")) add("نشانی دانلود مدل معتبر نیست (باید https باشد).")
+            val allowedUrl = try {
+                ir.atieh.formocr.net.GitHubUrlPolicy.validate(url)
+                true
+            } catch (e: SecurityException) { false }
+            if (!allowedUrl) add("نشانی دانلود مدل معتبر نیست (فقط https و میزبان‌های مجاز GitHub).")
             if (sha256.length != 64 || sha256.any { it !in "0123456789abcdefABCDEF" }) {
                 add("اثر انگشت SHA-256 مدل در فهرست ناقص است؛ بدون آن دانلود تأیید نمی‌شود.")
             }

@@ -76,6 +76,14 @@ class ModelIndexTest {
     }
 
     @Test
+    fun `https alone does not authorize a download host`() {
+        for (url in listOf("https://example.invalid/model.zip", "https://github.com.example.invalid/m.zip",
+            "https://user@github.com/m.zip", "https://github.com:444/m.zip")) {
+            assertTrue(ModelIndex.parse(index(url = url)).problems.any { it.contains("GitHub") })
+        }
+    }
+
+    @Test
     fun `a plain http url is refused`() {
         val catalogue = ModelIndex.parse(
             index(url = "http://example.invalid/m.zip")

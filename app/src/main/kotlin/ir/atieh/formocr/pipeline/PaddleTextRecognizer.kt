@@ -28,19 +28,19 @@ class PaddleTextRecognizer(context: Context) : AutoCloseable, ir.atieh.formocr.p
             env = OrtEnvironment.getEnvironment()
             val asset = "models/paddle_arabic_ppocrv5.onnx"
             val model = File(context.filesDir, "paddle_arabic_ppocrv5.onnx")
-            // Copy every time if size differs, including after an interrupted install.
-            val length = 8026578L // size of the bundled ONNX model
-            if (!model.exists() || model.length() != length) {
-                val tmp = File(context.filesDir, "paddle_arabic_ppocrv5.onnx.tmp")
-                context.assets.open(asset).use { input -> tmp.outputStream().use { input.copyTo(it) } }
-                if (!tmp.renameTo(model)) { tmp.copyTo(model, overwrite = true); tmp.delete() }
+            // Size alone cannot distinguish a stale/corrupt file with the same length.
+            val modelSha256 = "6d406e284ce53d45ca9e333662a8ac8c2e89856eb56daf648384abde0f2a3add"
+            val installed = VerifiedAssetFile.ensure(model, 8026578L, modelSha256) {
+                context.assets.open(asset)
             }
+            AppLog.add("Paddle bundled model SHA-256 verified: $modelSha256; cacheReplaced=$installed")
             val json = context.assets.open("models/paddle_arabic_ppocrv5_chars.json").bufferedReader().use { it.readText() }
             val array = JSONArray(json)
             chars = listOf("") + (0 until array.length()).map { array.getString(it) } + " "
             val options = OrtSession.SessionOptions().apply { setIntraOpNumThreads(2) }
             try { session = env!!.createSession(model.absolutePath, options) } finally { options.close() }
         } catch (t: Throwable) {
+            if (t is java.util.concurrent.CancellationException) throw t
             error = t.message ?: t.javaClass.simpleName
             session = null
         }

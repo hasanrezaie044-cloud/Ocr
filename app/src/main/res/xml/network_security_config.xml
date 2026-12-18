@@ -2,9 +2,9 @@
 <!--
   The app's entire network surface, written down in one file.
 
-  Recognition never goes online: the OCR engines are local, the scanner runs in
-  Play Services, and no image is ever uploaded.  The only two things that use
-  the network are opt-in and user-configured:
+  Recognition never goes online: the OCR engines and scanner run on-device.
+  Image datasets may be uploaded only through explicit opt-in export/upload;
+  recognition itself does not upload images. The network lanes are user-configured:
 
    * dataset upload  — a zip the user explicitly exported, PUT to their own
      repository (api.github.com), and
@@ -15,15 +15,15 @@
 
   * `api.github.com`            — repository, actions and release metadata;
   * `github.com`                — release redirects;
-  * `objects.githubusercontent.com` — where release assets are actually served
-                                  from (the documented redirect target).
+  * `objects.githubusercontent.com` and `release-assets.githubusercontent.com`
+                                  — supported release-asset redirect hosts.
 
-  The app's code only ever builds URLs for those hosts (see `net/GitHubApi.kt`),
-  cleartext is refused everywhere, and only system CAs are trusted — a
+  `net/GitHubUrlPolicy.kt` validates exact hosts before initial requests and
+  each redirect. Cleartext is refused everywhere, and only system CAs are trusted — a
   user-installed CA would let any installed profile read the token in transit.
   Android's config cannot "deny every other host"; the enforcement of that is the
-  single-host rule in the code, the base-config refusal of cleartext, and a unit
-  test that no other host is referenced anywhere in the app.
+  explicit host/redirect policy in code, covered by in-memory transport tests.
+  The XML selects TLS trust anchors; it is not a destination firewall.
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">

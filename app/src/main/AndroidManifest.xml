@@ -22,9 +22,9 @@
            * both network lanes are opt-in and user-configured — uploading a
              dataset the user explicitly exported, and downloading a model from
              the user's own repository;
-           * the only hosts that may be contacted are pinned in
-             `network_security_config.xml` (GitHub), cleartext is refused, and
-             nothing else is reachable even if a dependency tries.
+           * the app's HTTP layer validates GitHub hosts and redirects in code;
+             `network_security_config.xml` refuses cleartext and selects trust
+             anchors, but does not act as a system-wide destination firewall.
 
          Document scanning itself is fully on-device. -->
     <uses-permission android:name="android.permission.INTERNET" />
