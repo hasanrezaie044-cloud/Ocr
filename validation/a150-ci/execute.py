@@ -64,6 +64,17 @@ elif mode=='finish':
             suites.append({'path':str(p.relative_to(WORK)),'name':root.get('name'),'tests':root.get('tests'),'failures':root.get('failures'),'errors':root.get('errors'),'skipped':root.get('skipped'),'failed_cases':[{'class':n.get('classname'),'name':n.get('name'),'message':(n.find('failure').get('message') if n.find('failure') is not None else n.find('error').get('message'))} for n in root.findall('testcase') if n.find('failure') is not None or n.find('error') is not None]})
         except Exception as error:suites.append({'path':str(p),'parse_error':str(error)})
     save('artifact-sha256.json',artifacts);save('junit-summary.json',suites)
+    def emit(title,value):
+        message=json.dumps(value,separators=(',',':'),ensure_ascii=False)
+        print('::notice title='+title+'::'+message.replace('%','%25').replace('\r','%0D').replace('\n','%0A'),flush=True)
+    totals={key:sum(int(x.get(key) or 0) for x in suites if 'parse_error' not in x) for key in ['tests','failures','errors','skipped']}
+    emit('A150 JUnit totals',totals)
+    for suite in suites:
+        if 'parse_error' in suite or suite.get('failed_cases'):
+            emit('A150 JUnit failure',suite)
+    for artifact in artifacts:
+        if artifact['path'].endswith('.apk'):emit('A150 APK SHA256',artifact)
+
     summary={'stages':stages,'source_verification_errors':errors,'test_suites':len(suites),'APKs':[a for a in artifacts if a['path'].endswith('.apk')],'runtime_instrumentation':'NOT RUN','OCR_accuracy_benchmark':'NOT RUN; no predictions/baseline produced','publication':'No release, repository push, device install or training operation in this workflow'}
     save('summary.json',summary);print(json.dumps(summary,indent=2))
     compact={n:x.get('exit_code',x.get('status')) for n,x in stages.items()}

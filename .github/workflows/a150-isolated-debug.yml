@@ -53,7 +53,7 @@ jobs:
         run: python3 validation/a150-ci/execute.py run kotlin-compile :app:compileDebugKotlin
       - name: App and scanner unit tests
         continue-on-error: true
-        run: python3 validation/a150-ci/execute.py run unit-tests :app:testDebugUnitTest :DocumentScanner:testDebugUnitTest
+        run: python3 validation/a150-ci/execute.py run unit-tests :app:testDebugUnitTest :DocumentScanner:testDebugUnitTest --continue
       - name: Instrumentation compilation only - no install or execution
         continue-on-error: true
         run: python3 validation/a150-ci/execute.py run instrumentation-compile :app:compileDebugAndroidTestKotlin
