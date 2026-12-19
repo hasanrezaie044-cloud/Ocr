@@ -29,6 +29,7 @@ permissions:
 
 jobs:
   validate:
+    if: ${{ github.ref != 'refs/heads/arena/32144e4c-ocr' && github.head_ref != 'arena/32144e4c-ocr' }}
     name: Validate dataset
     runs-on: ubuntu-latest
     timeout-minutes: 15

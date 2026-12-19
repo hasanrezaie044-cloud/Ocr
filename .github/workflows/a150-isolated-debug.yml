@@ -1,0 +1,87 @@
+name: A150 exact isolated debug validation
+on:
+  push:
+    branches: ['arena/32144e4c-ocr']
+    paths:
+      - '.github/workflows/a150-isolated-debug.yml'
+      - 'validation/a150-ci/**'
+permissions:
+  contents: read
+concurrency:
+  group: a150-isolated-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    if: ${{ github.ref == 'refs/heads/arena/32144e4c-ocr' && github.repository == 'hasanrezaie044-cloud/Ocr' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout exact orchestration commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify all A150 hashes and copy to disposable build directory
+        id: prepare
+        run: python3 validation/a150-ci/execute.py prepare
+      - name: Set up JDK 17
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: '17.0.13+11'
+      - name: Provision Android packages on hosted runner only
+        id: sdk
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/a150-build-evidence"
+          exec > >(tee "$RUNNER_TEMP/a150-build-evidence/toolchain.log") 2>&1
+          java -version
+          uname -a
+          test -n "$ANDROID_HOME"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmdline-tools;16.0'
+          "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          cat "$ANDROID_HOME/cmdline-tools/16.0/source.properties"
+          cat "$ANDROID_HOME/platforms/android-35/source.properties"
+          cat "$ANDROID_HOME/build-tools/35.0.0/source.properties"
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/a150-gradle-home" >> "$GITHUB_ENV"
+          echo "ANDROID_USER_HOME=$RUNNER_TEMP/a150-android-home" >> "$GITHUB_ENV"
+      - name: Record Gradle version
+        continue-on-error: true
+        run: python3 validation/a150-ci/execute.py run gradle-version --version
+      - name: Kotlin compilation
+        continue-on-error: true
+        run: python3 validation/a150-ci/execute.py run kotlin-compile :app:compileDebugKotlin
+      - name: App and scanner unit tests
+        continue-on-error: true
+        run: python3 validation/a150-ci/execute.py run unit-tests :app:testDebugUnitTest :DocumentScanner:testDebugUnitTest
+      - name: Instrumentation compilation only - no install or execution
+        continue-on-error: true
+        run: python3 validation/a150-ci/execute.py run instrumentation-compile :app:compileDebugAndroidTestKotlin
+      - name: Assemble debug APK only
+        continue-on-error: true
+        run: python3 validation/a150-ci/execute.py run debug-assembly :app:assembleDebug
+      - name: Verify unchanged A150 source and summarize separate outcomes
+        if: always()
+        run: python3 validation/a150-ci/execute.py finish
+      - name: Keep complete build logs, results and hashes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a150-validation-evidence-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/a150-build-evidence/**
+            ${{ runner.temp }}/a150-exact-work/app/build/test-results/**
+            ${{ runner.temp }}/a150-exact-work/app/build/reports/tests/**
+            ${{ runner.temp }}/a150-exact-work/document-scanner-sdk/DocumentScanner/build/test-results/**
+            validation/a150-ci/source-sha256.json
+            validation/a150-ci/PROVENANCE.json
+      - name: Keep debug APK as test artifact - never a GitHub Release
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a150-debug-apk-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/a150-exact-work/app/build/outputs/apk/debug/*.apk

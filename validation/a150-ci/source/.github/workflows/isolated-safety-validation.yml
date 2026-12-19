@@ -1,0 +1,65 @@
+name: Manual isolated Android safety validation
+on:
+  workflow_dispatch:
+    inputs:
+      instrumentation:
+        description: Run test-only instrumentation on an authorized isolated ARM64 runner
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: isolated-safety-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  compile:
+    if: ${{ github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: '17.0.13+11'
+      - name: Require pinned Android packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_HOME"
+          # Bootstrap only locates the versioned SDK manager; all builds use 16.0.
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmdline-tools;16.0'
+          "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          grep 'Pkg.Revision' "$ANDROID_HOME/cmdline-tools/16.0/source.properties"
+          grep 'Pkg.Revision' "$ANDROID_HOME/build-tools/35.0.0/source.properties"
+          cat "$ANDROID_HOME/platforms/android-35/source.properties"
+          java -version
+      - name: Compile candidate, run unit tests, compile instrumentation
+        run: bash validation/build-android.sh
+  instrumentation:
+    if: ${{ github.event.repository.private && inputs.instrumentation }}
+    needs: compile
+    runs-on: [self-hosted, ARM64, safety-isolated]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Require isolated, explicitly authorized transport and pinned tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$ANDROID_SERIAL"
+          java -version 2>&1 | grep '17.0.13'
+          test -d "$ANDROID_HOME/cmdline-tools/16.0"
+          test -d "$ANDROID_HOME/platforms/android-35"
+          test -d "$ANDROID_HOME/build-tools/35.0.0"
+          adb -s "$ANDROID_SERIAL" get-state | grep '^device$'
+          adb -s "$ANDROID_SERIAL" shell getprop ro.product.cpu.abi | grep arm64
+      - name: Candidate-only Room persistence/migrations/evidence tests
+        run: bash validation/runtime-android.sh
+# No push/PR trigger, write permissions, signing/release/tagging steps or artifact uploads.
+# Test-only APKs are installed locally by connectedDebugAndroidTest, never published.
+# Template is NOT remotely registered/dispatched; runner/dispatch access is unproven.

@@ -25,6 +25,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ github.ref != 'refs/heads/arena/32144e4c-ocr' && github.head_ref != 'arena/32144e4c-ocr' }}
     name: Build, test, package
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -521,6 +522,7 @@ jobs:
   # the kind of failure a green Android build would hide.
   # ---------------------------------------------------------------------------
   training-fast:
+    if: ${{ github.ref != 'refs/heads/arena/32144e4c-ocr' && github.head_ref != 'arena/32144e4c-ocr' }}
     name: Training pipeline (dataset, normalisation, gate)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -560,6 +562,7 @@ jobs:
           if-no-files-found: warn
 
   layout-train:
+    if: ${{ github.ref != 'refs/heads/arena/32144e4c-ocr' && github.head_ref != 'arena/32144e4c-ocr' }}
     name: Layout model (train, evaluate, export)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -626,6 +629,7 @@ jobs:
           if-no-files-found: warn
 
   training-train:
+    if: ${{ github.ref != 'refs/heads/arena/32144e4c-ocr' && github.head_ref != 'arena/32144e4c-ocr' }}
     name: Training pipeline (real training run)
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -696,6 +700,7 @@ jobs:
   # published numbers come from running the code, never from a document.
   # ---------------------------------------------------------------------------
   evaluate:
+    if: ${{ github.ref != 'refs/heads/arena/32144e4c-ocr' && github.head_ref != 'arena/32144e4c-ocr' }}
     name: Evaluate against ground truth
     runs-on: ubuntu-latest
     timeout-minutes: 30

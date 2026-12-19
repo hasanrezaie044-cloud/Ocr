@@ -30,6 +30,7 @@ concurrency:
 
 jobs:
   analyze:
+    if: ${{ github.ref != 'refs/heads/arena/32144e4c-ocr' && github.head_ref != 'arena/32144e4c-ocr' }}
     name: Analyze (Kotlin/Java)
     runs-on: ubuntu-latest
     timeout-minutes: 60

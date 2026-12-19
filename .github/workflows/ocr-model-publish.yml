@@ -49,6 +49,7 @@ permissions:
 
 jobs:
   publish:
+    if: ${{ github.ref != 'refs/heads/arena/32144e4c-ocr' && github.head_ref != 'arena/32144e4c-ocr' }}
     name: Publish
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -1,0 +1,10 @@
+{
+  "candidate": "Exact A150 (not modified, not reconstructed)",
+  "source_manifest_sha256": "2bf38b80b6129f7c3f205319890f6b0e3cea00bc4d674210298cdc1db5f10028",
+  "source_files": 403,
+  "ancestry": "A146 original -> A148 package guards -> A149 authorities -> A150 backup/storage",
+  "parent_source_manifest_sha256": "704792a99877099fde10db63f9a30535d19adad5a5b1ec1079867184e60ba47c",
+  "orchestration": "External build-only workflow, no execution of nested private-only workflow or validation scripts; no APK release, root production source build or device installation",
+  "workflow_scope": "arena/32144e4c-ocr only",
+  "OCR_accuracy": "Unmeasured; no new OCR algorithm/model changes relative to A146"
+}

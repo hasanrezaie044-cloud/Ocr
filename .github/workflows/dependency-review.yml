@@ -23,6 +23,7 @@ permissions:
 
 jobs:
   delta:
+    if: ${{ github.ref != 'refs/heads/arena/32144e4c-ocr' && github.head_ref != 'arena/32144e4c-ocr' }}
     name: Dependency delta (offline)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -46,6 +47,7 @@ jobs:
             --head "${{ github.sha }}"
 
   graph-review:
+    if: ${{ github.ref != 'refs/heads/arena/32144e4c-ocr' && github.head_ref != 'arena/32144e4c-ocr' }}
     name: Dependency graph review (best effort)
     runs-on: ubuntu-latest
     timeout-minutes: 10

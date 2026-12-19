@@ -53,6 +53,7 @@ env:
 
 jobs:
   validate:
+    if: ${{ github.ref != 'refs/heads/arena/32144e4c-ocr' && github.head_ref != 'arena/32144e4c-ocr' }}
     name: 1. Validate dataset
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -112,6 +113,7 @@ jobs:
           path: ${{ runner.temp }}/dataset-report.*
 
   train:
+    if: ${{ github.ref != 'refs/heads/arena/32144e4c-ocr' && github.head_ref != 'arena/32144e4c-ocr' }}
     name: 2. Train model
     needs: validate
     runs-on: ubuntu-latest
@@ -215,6 +217,7 @@ jobs:
           if-no-files-found: warn
 
   evaluate:
+    if: ${{ github.ref != 'refs/heads/arena/32144e4c-ocr' && github.head_ref != 'arena/32144e4c-ocr' }}
     name: 3. Evaluate model
     needs: [validate, train]
     runs-on: ubuntu-latest
@@ -285,6 +288,7 @@ jobs:
           if-no-files-found: warn
 
   publish:
+    if: ${{ github.ref != 'refs/heads/arena/32144e4c-ocr' && github.head_ref != 'arena/32144e4c-ocr' }}
     name: 4. Publish model
     needs: [validate, evaluate]
     uses: ./.github/workflows/ocr-model-publish.yml

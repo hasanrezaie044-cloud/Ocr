@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The app's entire network surface, written down in one file.
+
+  Recognition never goes online: the OCR engines and scanner run on-device.
+  Image datasets may be uploaded only through explicit opt-in export/upload;
+  recognition itself does not upload images. The network lanes are user-configured:
+
+   * dataset upload  — a zip the user explicitly exported, PUT to their own
+     repository (api.github.com), and
+   * model delivery  — a zip the CI published on that repository, downloaded
+     over HTTPS.
+
+  So the allow-list is exactly GitHub:
+
+  * `api.github.com`            — repository, actions and release metadata;
+  * `github.com`                — release redirects;
+  * `objects.githubusercontent.com` and `release-assets.githubusercontent.com`
+                                  — supported release-asset redirect hosts.
+
+  `net/GitHubUrlPolicy.kt` validates exact hosts before initial requests and
+  each redirect. Cleartext is refused everywhere, and only system CAs are trusted — a
+  user-installed CA would let any installed profile read the token in transit.
+  Android's config cannot "deny every other host"; the enforcement of that is the
+  explicit host/redirect policy in code, covered by in-memory transport tests.
+  The XML selects TLS trust anchors; it is not a destination firewall.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">api.github.com</domain>
+        <domain includeSubdomains="false">github.com</domain>
+        <domain includeSubdomains="true">githubusercontent.com</domain>
+    </domain-config>
+
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>
