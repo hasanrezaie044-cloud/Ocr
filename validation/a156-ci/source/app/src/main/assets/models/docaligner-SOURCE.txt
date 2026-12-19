@@ -1,0 +1,8 @@
+Source: https://github.com/ucmao/juziscan
+Path: app/src/main/assets/docaligner_heatmap.onnx
+Repository HEAD observed: f1105cd8d3763afce56eb880c62f9ad64ad3b6fa
+SHA-256: 950070fd4a46e25d46db7c35d0ed77612d9063f70d4543c7c504f0da6a943a89
+Retrieved: 2026-12-13
+Repository license: MIT (see docaligner-LICENSE.txt); model training-data provenance not independently verified.
+Contract: img float32 RGB NCHW [1,3,256,256], /255; heatmap float32 [1,4,128,128].
+No CamScanner proprietary code/model is included.

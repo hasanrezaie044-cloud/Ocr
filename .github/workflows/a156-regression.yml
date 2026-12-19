@@ -1,0 +1,94 @@
+name: A156 versus A150 isolated regression
+on:
+  push:
+    branches: ['arena/32144e4c-ocr']
+    paths:
+      - '.github/workflows/a156-regression.yml'
+      - 'validation/a156-ci/**'
+      - 'validation/regression-ci/**'
+permissions:
+  contents: read
+concurrency:
+  group: a156-regression-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  regression:
+    if: ${{ github.ref == 'refs/heads/arena/32144e4c-ocr' && github.repository == 'hasanrezaie044-cloud/Ocr' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [a150, a156]
+    env:
+      VALIDATION_VARIANT: ${{ matrix.variant }}
+    steps:
+      - name: Checkout orchestration and unchanged benchmark inputs
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify selected source manifest and copy to isolated build directory
+        run: python3 validation/regression-ci/execute.py prepare
+      - name: Set up JDK 17
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: '17.0.13+11'
+      - name: Prepare original geometry fixture inputs identically for both variants
+        run: |
+          set -euo pipefail
+          python3 -m pip install 'Pillow==11.0.0'
+          python3 validation/regression-ci/execute.py fixtures
+      - name: Android toolchain on hosted runner only
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee "$RUNNER_TEMP/${VALIDATION_VARIANT}-regression-evidence/toolchain.log") 2>&1
+          java -version
+          uname -a
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmdline-tools;16.0'
+          "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          cat "$ANDROID_HOME/platforms/android-35/source.properties"
+          cat "$ANDROID_HOME/build-tools/35.0.0/source.properties"
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/${VALIDATION_VARIANT}-gradle-home" >> "$GITHUB_ENV"
+          echo "ANDROID_USER_HOME=$RUNNER_TEMP/${VALIDATION_VARIANT}-android-home" >> "$GITHUB_ENV"
+      - name: Gradle version
+        continue-on-error: true
+        run: python3 validation/regression-ci/execute.py run gradle-version --version
+      - name: Kotlin compilation
+        continue-on-error: true
+        run: python3 validation/regression-ci/execute.py run kotlin-compile :app:compileDebugKotlin
+      - name: All unit tests with independent task continuation
+        continue-on-error: true
+        run: python3 validation/regression-ci/execute.py run unit-tests :app:testDebugUnitTest :DocumentScanner:testDebugUnitTest --continue
+      - name: Android instrumentation compilation only
+        continue-on-error: true
+        run: python3 validation/regression-ci/execute.py run instrumentation-compile :app:compileDebugAndroidTestKotlin
+      - name: Debug APK assembly only
+        continue-on-error: true
+        run: python3 validation/regression-ci/execute.py run debug-assembly :app:assembleDebug
+      - name: Verify input source unchanged and publish exact result annotations
+        if: always()
+        run: python3 validation/regression-ci/execute.py finish
+      - name: Preserve logs, tests and fixture provenance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-${{ matrix.variant }}-evidence-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/${{ matrix.variant }}-regression-evidence/**
+            ${{ runner.temp }}/${{ matrix.variant }}-regression-work/app/build/test-results/**
+            ${{ runner.temp }}/${{ matrix.variant }}-regression-work/app/build/reports/tests/**
+            ${{ runner.temp }}/${{ matrix.variant }}-regression-work/document-scanner-sdk/DocumentScanner/build/test-results/**
+            validation/${{ matrix.variant }}-ci/source-sha256.json
+            validation/${{ matrix.variant }}-ci/PROVENANCE.json
+      - name: Debug APK as test artifact, never a release or install
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-${{ matrix.variant }}-debug-apk-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/${{ matrix.variant }}-regression-work/app/build/outputs/apk/debug/*.apk

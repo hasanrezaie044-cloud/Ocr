@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">فرم‌خوان آتیه</string>
+    <string name="home_title">فرم‌های اسکن‌شده</string>
+    <string name="action_camera">عکس گرفتن</string>
+    <string name="action_gallery">انتخاب از گالری</string>
+    <string name="action_settings">تنظیمات</string>
+    <string name="action_review">بازبینی</string>
+    <string name="action_export">خروجی</string>
+    <string name="status_uncertain">نیاز به بازبینی</string>
+    <string name="status_confident">مطمئن</string>
+    <string name="status_corrected">اصلاح‌شده</string>
+    <string name="empty_records">هنوز فرمی اسکن نشده است</string>
+</resources>

@@ -1,0 +1,12 @@
+{
+  "name": "A156 numeric blank and draft observation correction",
+  "parent": "Exact verified A150; all parents immutable",
+  "parent_manifest_sha256": "2bf38b80b6129f7c3f205319890f6b0e3cea00bc4d674210298cdc1db5f10028",
+  "derived_manifest_sha256": "cc16c04544e8bba86b5116ae580b0979ada46d4159179883b8001b7870596ea4",
+  "candidate_files": 405,
+  "changed_or_added_files": 6,
+  "change_scope": "No-ink/empty recognition must not manufacture zero; draft export preserves observations without approval; physical row identity for CSV/XLSX; direct regression tests",
+  "recognition_model_or_date_algorithm_changes": false,
+  "accuracy_claim": "No measured native OCR improvement yet; control-flow and export fixes need execution",
+  "tests_changed": "Old forced no-ink-zero expectation intentionally replaced by stricter no-ink refusal and ink-with-no-reading unresolved tests; no failing CSV/date assertions removed."
+}
