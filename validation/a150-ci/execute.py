@@ -33,6 +33,17 @@ elif mode=='run':
             print(line,end='',flush=True);log.write(line)
         rc=p.wait()
     save(name+'-result.json',{'stage':name,'exit_code':rc,'command':cmd,'Android_device_execution':False})
+    def annotation(message):
+        return message.replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+    print('::notice title=A150 stage outcome::'+annotation(name+': exit_code='+str(rc)),flush=True)
+    if rc:
+        lines=(OUT/(name+'.log')).read_text().splitlines()
+        selected=[]
+        for index,line in enumerate(lines):
+            if line.startswith('e: ') or '* What went wrong:' in line:
+                selected.extend(lines[max(0,index-3):index+13])
+        message='\n'.join(dict.fromkeys(selected))[:6500] or '\n'.join(lines[-20:])[:6500]
+        print('::error title=A150 '+name+' diagnostic::'+annotation(message),flush=True)
     sys.exit(rc)
 elif mode=='finish':
     errors=[]
@@ -55,6 +66,9 @@ elif mode=='finish':
     save('artifact-sha256.json',artifacts);save('junit-summary.json',suites)
     summary={'stages':stages,'source_verification_errors':errors,'test_suites':len(suites),'APKs':[a for a in artifacts if a['path'].endswith('.apk')],'runtime_instrumentation':'NOT RUN','OCR_accuracy_benchmark':'NOT RUN; no predictions/baseline produced','publication':'No release, repository push, device install or training operation in this workflow'}
     save('summary.json',summary);print(json.dumps(summary,indent=2))
+    compact={n:x.get('exit_code',x.get('status')) for n,x in stages.items()}
+    compact['source_verification_errors']=errors
+    print('::notice title=A150 final outcomes::'+json.dumps(compact,separators=(',',':')))
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
             f.write('# Exact A150 isolated debug build\n\n')
