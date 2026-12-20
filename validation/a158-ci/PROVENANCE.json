@@ -1,0 +1,15 @@
+{
+  "name": "A158 accounting-month header isolation",
+  "parent_commit": "9425e47575cc9cbf20f3fd9c56d9bf218102fbff",
+  "parent_manifest_sha256": "cc16c04544e8bba86b5116ae580b0979ada46d4159179883b8001b7870596ea4",
+  "derived_manifest_sha256": "d61c842dea5383117597324ad4414ef3b2671908e6b8b8de3001feea53c926ef",
+  "packaging": "Sparse overlay on immutable verified A156; no duplicate signing configuration or model upload",
+  "overlay_files": {
+    "app/src/main/kotlin/ir/atieh/formocr/pipeline/HeaderYearCorrection.kt": "1463cb9f5c60480b0ed119a5d2f8eff7cb57bc29d9f6d933154cd91e737384b6",
+    "app/src/test/kotlin/ir/atieh/formocr/pipeline/HeaderContextRegressionTest.kt": "fa3155a9fa29edcd79fd479bf94950332c30f5ed00a47c2fc2981503113fd452"
+  },
+  "candidate_files": 406,
+  "scope": "Exclude complete issue dates, reject conflicting header contexts, stop duplicate OCR voting; existing bounded confidence-aware reconciliation unchanged",
+  "accuracy_claim": "None; new tests are synthetic regression cases, not real OCR benchmarks",
+  "baseline_test_overlay": "Identical new HeaderContextRegressionTest added to ephemeral baseline work directory only; A156 tracked files remain byte-identical"
+}
