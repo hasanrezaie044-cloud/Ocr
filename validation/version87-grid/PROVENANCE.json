@@ -1,0 +1,31 @@
+{
+  "approved_original_commit": "d0b10ec0ef6ad41d42b90cd4937674c61a829b6a",
+  "parent_overlay": "validation/version85-header",
+  "parent_manifest_sha256": "20307cfaa75859cc090aed3da6484e16ad6c94d50a712b6e67daa5e7e81ee96f",
+  "derived_manifest_sha256": "9694ad0445e5c24d125475533b20c19265b8f3150bdd7e5f39dd160c90a7a497",
+  "overlay_files": {
+    "app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt": "30cd8f1686b168f4a54e114755a4e9f4176752aaf4a15f5184567683c7503868",
+    "app/src/main/kotlin/ir/atieh/formocr/pipeline/PrintedHeaderRoles.kt": "82d1a4aeb18ba602c3da96597b90a44c42430708931422188bf56af673caadc9",
+    "app/src/main/kotlin/ir/atieh/formocr/pipeline/RuledColumnEvidence.kt": "46f22401e70a53bb8d377c202bfa6a35b50876bd512b1e5d149e73440c770406",
+    "app/src/test/kotlin/ir/atieh/formocr/pipeline/PrintedHeaderRolesTest.kt": "2382b5361d25e49d0f376da97313ef340429230c501f3017b0bcce8bc0901bb2",
+    "app/src/test/kotlin/ir/atieh/formocr/pipeline/RuledColumnEvidenceTest.kt": "3466f2ff873839aa23a5b99c3271d2a882936481bf3aa5232df32bd50b493929"
+  },
+  "scope": "Pixel-supported duplicate rule refinement; label-confirmed 10/11-column roles; independent slot extraction for fully label-confirmed forms; generic forms not warned solely for having fewer than40 rows",
+  "unchanged": [
+    "models",
+    "OCR engines and settings",
+    "date digit/day algorithm",
+    "raw evidence",
+    "database",
+    "confirmed user geometry"
+  ],
+  "external_code_copied": false,
+  "method_references": [
+    "invoice2data: field-specific extraction, not a flat document regex",
+    "Tesseract ImproveQuality: bounded cell crops and existing per-line/per-character modes",
+    "FocusFlow issue15: preserve column positions and header roles",
+    "PaddleOCR: keep current engine pending actual quality benchmark"
+  ],
+  "real_image_benchmark": "Not executed on supplied images in CI; user attachments remain local",
+  "new_version": "1.20.21 (87)"
+}
