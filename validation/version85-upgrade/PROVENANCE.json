@@ -1,0 +1,14 @@
+{
+  "user_authorization": "Fix workflow so corrected APK updates the same installed version, without uninstalling",
+  "approved_original_commit": "d0b10ec0ef6ad41d42b90cd4937674c61a829b6a",
+  "reference_workflow_run": 50294443953,
+  "reference_artifact_id": 17226346960,
+  "reference_version": "1.20.19 (85)",
+  "new_version": "1.20.20 (86)",
+  "source": "Approved original git archive plus pinned validation/version85-header sparse overlay; only version metadata patched in ephemeral build",
+  "application_id": "ir.atieh.formocr",
+  "distribution": "Release build variant as workflow artifact ONLY, no GitHub Release, automatic git push or device install",
+  "mandatory_checks": ["all unit tests pass", "source hashes", "APK signature valid", "same signer as original APK", "same applicationId", "strictly higher versionCode", "non-debuggable", "permissions unchanged", "OCR assets unchanged", "arm64-v8a only"],
+  "fail_closed": "No installable artifact uploaded if original artifact unavailable or any gate fails",
+  "database": "No schema, migrations or user database modification"
+}
