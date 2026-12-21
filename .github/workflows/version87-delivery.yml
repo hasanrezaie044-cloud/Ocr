@@ -1,0 +1,41 @@
+name: Version87 APK runtime delivery proof
+on:
+  push:
+    branches: ['arena/32144e4c-ocr']
+    paths:
+      - '.github/workflows/version87-delivery.yml'
+      - 'validation/apk-delivery-check/**'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: version87-delivery-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: ${{ github.ref == 'refs/heads/arena/32144e4c-ocr' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50764970895
+          name: formocr-1.20.20-86-compatible-update-50764970895
+          path: ${{ runner.temp }}/previous
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 50772420020
+          name: formocr-1.20.21-87-compatible-update-50772420020
+          path: ${{ runner.temp }}/current
+      - run: python3 validation/apk-delivery-check/verify87.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: version87-runtime-delivery-proof
+          path: ${{ runner.temp }}/bytecode-delivery.json
+          retention-days: 7
