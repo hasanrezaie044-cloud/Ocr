@@ -12,7 +12,7 @@ OUT = TEMP / (VARIANT + '-v85-evidence')
 OUT.mkdir(exist_ok=True)
 TEST = 'app/src/test/kotlin/ir/atieh/formocr/pipeline/AccountingPeriodRegressionTest.kt'
 PINS = {'baseline-sha256.json':'c174a6b9fa354ac246033faad8ac7918c11bf33e765a576d095a53490f964bc1',
-        'derived-sha256.json':'ff565ced320c8eee8baaf7205316e99d1f12f4ad677a106f5b2e3f13732c52b0'}
+        'derived-sha256.json':'20307cfaa75859cc090aed3da6484e16ad6c94d50a712b6e67daa5e7e81ee96f'}
 def digest(p): return hashlib.sha256(p.read_bytes()).hexdigest()
 def save(n,v): (OUT/n).write_text(json.dumps(v,ensure_ascii=False,indent=2)+'\n')
 def emit(title,v):
@@ -24,8 +24,10 @@ def manifest(name):
 ORIGINAL=manifest('baseline-sha256.json')
 DERIVED=manifest('derived-sha256.json')
 EXPECTED=DERIVED if VARIANT=='fixed' else dict(ORIGINAL, **{TEST:DERIVED[TEST]})
-def verify(root, values=EXPECTED, exact=False):
-    bad=[n for n,h in values.items() if not (root/n).is_file() or digest(root/n)!=h]
+TEST_OUTPUTS = {'eval/SCANNER-BENCHMARK.md', 'eval/corners.json'}
+def verify(root, values=EXPECTED, exact=False, allow_test_outputs=False):
+    ignored=TEST_OUTPUTS if allow_test_outputs and (OUT/'tests-result.json').exists() else set()
+    bad=[n for n,h in values.items() if n not in ignored and (not (root/n).is_file() or digest(root/n)!=h)]
     assert not bad, 'Changed approved source: '+str(bad)
     if exact: assert set(values)=={str(p.relative_to(root)) for p in root.rglob('*') if p.is_file()}
     return len(values)
@@ -64,8 +66,8 @@ elif mode=='fixtures':
     emit('fixture identities',{'script':data['script_sha256'],'inputs':hashlib.sha256(json.dumps(data['inputs'],sort_keys=True).encode()).hexdigest(),'generated':hashlib.sha256(json.dumps(data['generated'],sort_keys=True).encode()).hexdigest()})
     verify(WORK)
 elif mode=='run':
-    verify(WORK)
     stage=sys.argv[2]
+    verify(WORK, allow_test_outputs=stage=='apk')
     tasks={'compile':[':app:compileDebugKotlin'], 'tests':[':app:testDebugUnitTest',':DocumentScanner:testDebugUnitTest','--continue'], 'apk':[':app:assembleDebug']}
     assert stage in tasks
     assert stage!='apk' or VARIANT=='fixed', 'No original production APK build authorized'
@@ -85,7 +87,7 @@ elif mode=='run':
     sys.exit(rc)
 elif mode=='finish':
     errors=[]
-    try: verify(WORK)
+    try: verify(WORK, allow_test_outputs=True)
     except Exception as e: errors.append(str(e))
     suites=[]
     for p in sorted(WORK.rglob('TEST-*.xml')):
@@ -98,6 +100,7 @@ elif mode=='finish':
     apks=[{'path':str(p.relative_to(WORK)),'bytes':p.stat().st_size,'sha256':digest(p)} for p in WORK.glob('app/build/outputs/apk/debug/*.apk')]
     stages={n:json.loads((OUT/(n+'-result.json')).read_text()) if (OUT/(n+'-result.json')).exists() else {'exit_code':'NOT RUN'} for n in (['compile','tests','apk'] if VARIANT=='fixed' else ['compile','tests'])}
     summary={'variant':VARIANT,'baseline':REF,'stages':stages,'totals':totals,'source_errors':errors,'apks':apks,'device_execution':False,'real_OCR_accuracy':'NOT MEASURED','release_install_push':'NONE in workflow'}
+    summary['declared_test_generated_reports']={n:{'original_sha256':ORIGINAL[n], 'after_sha256':digest(WORK/n) if (WORK/n).exists() else None} for n in sorted(TEST_OUTPUTS)}
     save('junit-summary.json',suites);save('summary.json',summary)
     emit('result',summary)
     assert suites, 'No test results'

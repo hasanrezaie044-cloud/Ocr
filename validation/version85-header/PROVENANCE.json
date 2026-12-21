@@ -2,11 +2,12 @@
   "approved_baseline_commit": "d0b10ec0ef6ad41d42b90cd4937674c61a829b6a",
   "version": "1.20.19 (85), Android CI #432",
   "baseline_manifest_sha256": "c174a6b9fa354ac246033faad8ac7918c11bf33e765a576d095a53490f964bc1",
-  "derived_manifest_sha256": "ff565ced320c8eee8baaf7205316e99d1f12f4ad677a106f5b2e3f13732c52b0",
+  "derived_manifest_sha256": "20307cfaa75859cc090aed3da6484e16ad6c94d50a712b6e67daa5e7e81ee96f",
   "overlay_files": {
     "app/src/main/kotlin/ir/atieh/formocr/pipeline/DateReconciler.kt": "b407ca464b0a5fab714745e78c454542199e9a06da7629229610d7801fe50064",
     "app/src/main/kotlin/ir/atieh/formocr/pipeline/HeaderYearCorrection.kt": "c5cf2de0495c67e8f17bb3750a4712f456a7aa3a09308c482c96a74c0cb9e262",
-    "app/src/test/kotlin/ir/atieh/formocr/pipeline/AccountingPeriodRegressionTest.kt": "332ccd7625587e50469d200dd3ad84bb0495a1dd6490771657d9c0eb69b1a06c"
+    "app/src/test/kotlin/ir/atieh/formocr/pipeline/AccountingPeriodRegressionTest.kt": "332ccd7625587e50469d200dd3ad84bb0495a1dd6490771657d9c0eb69b1a06c",
+    "app/src/test/kotlin/ir/atieh/formocr/pipeline/StrictFormRegressionTest.kt": "534495bde02c2ce51a38db90373a98b24e398c0edaab81589951ab644f2acb26"
   },
   "models_sdk_database_signing_applicationId": "Unchanged from approved original",
   "prior_experimental_changes": "None imported from A150/A156/A158; two source files edited independently from d0b10ec",
@@ -17,5 +18,11 @@
     "https://github.com/invoice-x/invoice2data/blob/master/src/invoice2data/extract/parsers/regex.py",
     "https://github.com/tesseract-ocr/tessdoc/blob/main/ImproveQuality.md"
   ],
-  "external_code_copied": false
+  "external_code_copied": false,
+  "intentional_legacy_test_update": "StrictFormRegressionTest: preserve duplicate-conflict scenario as a separate test expecting abstention, not duplicate majority. Labelled-header assertions retained. Original variant retains its original test unchanged.",
+  "test_generated_tracked_reports": [
+    "eval/SCANNER-BENCHMARK.md",
+    "eval/corners.json"
+  ],
+  "first_run": "50759906742: 13/13 new fixed tests passed; one legacy duplicate-vote policy assertion conflicted; output-file hash guard correctly stopped APK assembly. Retained as historical evidence."
 }

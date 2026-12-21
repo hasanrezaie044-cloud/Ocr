@@ -320,7 +320,7 @@
   "app/src/test/kotlin/ir/atieh/formocr/pipeline/ScannerPipelineTest.kt": "ccca0a0d535cb11961090c90f8ff3df76d68e7b2bf120e57755f641131e22654",
   "app/src/test/kotlin/ir/atieh/formocr/pipeline/SessionMarkerTest.kt": "7d3a0ac29ae8af800c2b61e785de3d6004fabe3fd0ff098879b7950a695207e9",
   "app/src/test/kotlin/ir/atieh/formocr/pipeline/SidewaysPageTest.kt": "cbb0424d07f6c3aae26cb4359a1076f4d5354f12fa135e2f503f0123ef3e74bf",
-  "app/src/test/kotlin/ir/atieh/formocr/pipeline/StrictFormRegressionTest.kt": "75c7f2f2b6ce177a683bcdf62dfd292eec3b4bf34acb0b9a7375b68b44532723",
+  "app/src/test/kotlin/ir/atieh/formocr/pipeline/StrictFormRegressionTest.kt": "534495bde02c2ce51a38db90373a98b24e398c0edaab81589951ab644f2acb26",
   "app/src/test/kotlin/ir/atieh/formocr/pipeline/TableAnchoredPageTest.kt": "6459040897a3f819b12cb40a0300f0f4cb612dd59a94eb8a244d9c1f42d2f122",
   "app/src/test/kotlin/ir/atieh/formocr/pipeline/TableGeometryTest.kt": "7f4f3d4aea95816f45129c1ff460274ba2ca3a24d350221165c142ebd7f33e89",
   "app/src/test/kotlin/ir/atieh/formocr/pipeline/TableStructureTest.kt": "409e444cc5a0d623d9b73eeab1f580ba06154fbb31e9963a1b293c1366dfed4e",
