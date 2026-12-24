@@ -63,7 +63,7 @@ object DiagnosticPdf {
                     title.draw(canvas)
                     canvas.restore()
                     canvas.save()
-                    canvas.clipRect(MARGIN, BODY_TOP, PAGE_WIDTH - MARGIN, BODY_BOTTOM)
+                    canvas.clipRect(MARGIN, BODY_TOP, PAGE_WIDTH - MARGIN, BODY_TOP + slice.bottom - slice.top)
                     canvas.translate(MARGIN.toFloat(), (BODY_TOP - slice.top).toFloat())
                     body.draw(canvas)
                     canvas.restore()

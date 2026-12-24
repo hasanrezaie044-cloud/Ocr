@@ -27,7 +27,7 @@ GRID=REPO/'validation/version87-grid'
 assert digest(GRID/'derived-sha256.json')=='9694ad0445e5c24d125475533b20c19265b8f3150bdd7e5f39dd160c90a7a497'
 GRID_PARENT=json.loads((GRID/'derived-sha256.json').read_text())
 PDF=REPO/'validation/version88-diagnostics'
-assert digest(PDF/'derived-sha256.json')=='46815002dfe7c2490470deb6904d64ce72575d472902cf94551b6a42654bf930'
+assert digest(PDF/'derived-sha256.json')=='c7ebad00581eda37dea44a972b5d201428d935579996f8053e9cb2c7bfc86719'
 DERIVED=json.loads((PDF/'derived-sha256.json').read_text())
 # Version metadata changes only in the ephemeral build. Parent and overlay stay immutable.
 import re

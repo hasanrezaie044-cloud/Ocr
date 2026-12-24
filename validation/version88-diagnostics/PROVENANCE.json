@@ -1,10 +1,10 @@
 {
   "approved_original": "d0b10ec0ef6ad41d42b90cd4937674c61a829b6a",
   "parent": "version87-grid sparse overlay, unchanged",
-  "derived_manifest_sha256": "46815002dfe7c2490470deb6904d64ce72575d472902cf94551b6a42654bf930",
+  "derived_manifest_sha256": "c7ebad00581eda37dea44a972b5d201428d935579996f8053e9cb2c7bfc86719",
   "overlay_files": {
     "app/src/androidTest/kotlin/ir/atieh/formocr/export/DiagnosticPdfTest.kt": "18d4242e0b3973152704a65d9f768e047010944cdc76a294ffecad5c43baa224",
-    "app/src/main/kotlin/ir/atieh/formocr/export/DiagnosticPdf.kt": "c9282b1f6894900a5322818633d455481018911cd8849b12cd566411f9fb5b89",
+    "app/src/main/kotlin/ir/atieh/formocr/export/DiagnosticPdf.kt": "21d3a72ede2c577520754c3df30d8b3ed59fb3878210f9fab7721f57c6bcccda",
     "app/src/main/kotlin/ir/atieh/formocr/export/DiagnosticPdfPages.kt": "b2b563570e01f08d5f6dfd6ba5a7b0afc7b295ac926d3531c6ad1b2cc42b285e",
     "app/src/main/kotlin/ir/atieh/formocr/ui/DiagnosticsPdfActions.kt": "0e2c85eb504f62049dcb16b80c37743e82ba78336684d2d0c321cbe21b108a66",
     "app/src/main/kotlin/ir/atieh/formocr/ui/SettingsV5.kt": "b4f80a63e2c6ae9644b1b1d0b2d5cd20654831bf8bc3e042927f642406831228",
