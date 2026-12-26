@@ -33,7 +33,7 @@ SCAN=REPO/'validation/version89-scan'
 assert digest(SCAN/'derived-sha256.json')=='9d2f805a174bcc1581fe76d4f7c9588a12192b833f12e0d9fe526bcc74732beb'
 SCAN_PARENT=json.loads((SCAN/'derived-sha256.json').read_text())
 FINAL=REPO/'validation/version90-scan-output'
-assert digest(FINAL/'derived-sha256.json')=='f2d8886fc6c061e60b7dec56e8d2451445ebb43baf2d4c034a29c7926168ab89'
+assert digest(FINAL/'derived-sha256.json')=='e96686bc708f1a6c67661621488d55a29488c6341bfb61c318832a1825667d56'
 DERIVED=json.loads((FINAL/'derived-sha256.json').read_text())
 # Version metadata changes only in the ephemeral build. Parent and overlay stay immutable.
 import re
@@ -143,7 +143,7 @@ elif mode=='finish':
     summary['declared_test_generated_reports']={n:{'original_sha256':ORIGINAL[n], 'after_sha256':digest(WORK/n) if (WORK/n).exists() else None} for n in sorted(TEST_OUTPUTS)}
     save('junit-summary.json',suites);save('summary.json',summary)
     emit('result',summary)
-    assert suites and totals['tests'] >= 675, 'Missing test results'
+    assert suites and totals['tests'] >= 676, 'Missing test results'
     assert totals['failures']==0 and totals['errors']==0 and totals['skipped']==0, totals
     assert not errors, errors
     assert all(x['exit_code']==0 for x in stages.values()), 'One or more stages failed; see exact results'

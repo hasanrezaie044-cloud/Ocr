@@ -3,18 +3,19 @@
   "parent": "version89-scan",
   "overlay_files": {
     "app/src/androidTest/kotlin/ir/atieh/formocr/pipeline/ScanImageExportTest.kt": "373d8a5ede4dc09000beb68af78ea699ec5bf551ff45ab7714634445e4adba44",
-    "app/src/main/kotlin/ir/atieh/formocr/pipeline/ScanDewarp.kt": "32ed48954a2bebce6b26c05b4d2d7b393e045161d5139cf85653106245bdb0a5",
+    "app/src/main/kotlin/ir/atieh/formocr/pipeline/ScanDewarp.kt": "d4df03b3e2ead94436111c047a5827c26451e2809eec8ee71f0b7658fb52336f",
     "app/src/main/kotlin/ir/atieh/formocr/pipeline/ScanImageExport.kt": "ece9106dd0e466b2f7a0d40d7ecd9ca468ce8cc25596be38914761ab67a0c848",
     "app/src/main/kotlin/ir/atieh/formocr/pipeline/ScanPaperTone.kt": "92058978b2eb4586799e6348bd9ece580feb8a07e9f23462756a1791b921d5c2",
     "app/src/main/kotlin/ir/atieh/formocr/ui/AppState.kt": "7d2910e02dd9f9c5dddf4b695346ebd1ba91e777a8b09a698a6a05524e387e36",
     "app/src/main/kotlin/ir/atieh/formocr/ui/FormOcrNavHost.kt": "5f5d306e0ae5454cfa12be83ba9dd6a0bb30ebee1ab1f033c82f345c96f6931d",
     "app/src/main/kotlin/ir/atieh/formocr/ui/ReviewScreen.kt": "c25dd3a655d5c8049db750721f5002a35eecf789402acb7f72d2dc7536d0a211",
     "app/src/main/kotlin/ir/atieh/formocr/ui/ScanOutputPreview.kt": "7e8737c5fb512d0537a60f4f20056b2313df4d13c47d2a50feb0667027d62698",
+    "app/src/test/kotlin/ir/atieh/formocr/pipeline/ScanDewarpTest.kt": "5a6e820cae53983681a37c1d389a0bafe7cf2b1f9c4a6c43cc997a133215e5cc",
     "app/src/test/kotlin/ir/atieh/formocr/pipeline/ScanOutputTest.kt": "e670bda5a130a7670e53f31c8c918b3db9d552d49d09aaf44d8096202cdc977e"
   },
-  "derived_manifest_sha256": "f2d8886fc6c061e60b7dec56e8d2451445ebb43baf2d4c034a29c7926168ab89",
+  "derived_manifest_sha256": "e96686bc708f1a6c67661621488d55a29488c6341bfb61c318832a1825667d56",
   "scope": "All camera scans stop for final preview; shared scanner tone/output pipeline for gallery save, JPEG SAF and share; separate cache derivative; no original record or cell geometry replacement",
   "version": "1.20.24 (90)",
-  "tests": "8 new JVM tests; 2 new Android tests compiled only; static route checks",
+  "tests": "9 new JVM tests including scanner margin regression; 2 new Android tests compiled only; static route checks",
   "limits": "No claim of CamScanner equivalence or phone visual validation; inherited vertical mesh remains conservative; no arbitrary 2D dewarp"
 }

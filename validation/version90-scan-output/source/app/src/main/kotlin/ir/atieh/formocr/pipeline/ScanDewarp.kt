@@ -20,7 +20,10 @@ object ScanDewarp {
         // Bounded detector; the actual inverse warp always samples the full resolution.
         val small = ImageOps.downscale(page, 1000)
         val w = small.w; val h = small.h
-        val xs = DoubleArray(BANDS) { (0.04 + 0.92 * it / (BANDS - 1)) * (w - 1) }
+        // A rectified sheet still has unprinted margins. Requiring a rule in
+        // the outer 4% sampled the desk/paper margin and rejected valid tables.
+        // Require evidence across the interior 84%, retaining all image pixels.
+        val xs = DoubleArray(BANDS) { (0.08 + 0.84 * it / (BANDS - 1)) * (w - 1) }
         val half = max(4, w / 40)
         val scores = Array(BANDS) { DoubleArray(h) }
         for (b in 0 until BANDS) {
