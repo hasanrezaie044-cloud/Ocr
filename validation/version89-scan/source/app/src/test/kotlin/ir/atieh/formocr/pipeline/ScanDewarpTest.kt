@@ -50,4 +50,14 @@ class ScanDewarpTest {
         assertTrue(abs(mass(r.page)-mass(g)).toDouble()/mass(g)<0.04)
         assertTrue((90..110).minOf { r.page[130,it] }<190)
     }
+    @Test fun thickRulesDoNotBecomeCrossingDuplicateTracks() {
+        val g=sheet()
+        val thick=g.copy()
+        for(y in 1 until g.h-1) for(x in 0 until g.w) if(g[x,y]==30) {
+            thick[x,y-1]=30; thick[x,y+1]=30
+        }
+        val r=ScanDewarp.apply(thick)
+        assertTrue(r.reason,r.applied)
+        assertEquals(18,r.rules)
+    }
 }

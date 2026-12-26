@@ -59,7 +59,11 @@ object ScanDewarp {
                 }
                 if (!valid) break
             }
-            if (valid) tracks += track
+            // Thick/anti-aliased rules can offer two different centre-band seeds
+            // that converge onto the same rule elsewhere. Keep the stronger track.
+            if (valid && tracks.none { other ->
+                    track.indices.any { abs(track[it] - other[it]) < max(4, h / 160) }
+                }) tracks += track
             if (tracks.size >= 100) break
         }
         tracks.sortBy { it.average() }

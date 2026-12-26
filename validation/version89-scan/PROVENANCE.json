@@ -3,12 +3,12 @@
   "parent": "version88-diagnostics",
   "scope": "Scan presentation only; inverse mesh from measured table rules; original and OCR untouched; standalone gallery save",
   "overlay_files": {
-    "app/src/main/kotlin/ir/atieh/formocr/pipeline/ScanDewarp.kt": "46f9ca1368f59ed6e554468d6e804945b9322d4ad940a6dde8066fb4541a95a0",
+    "app/src/main/kotlin/ir/atieh/formocr/pipeline/ScanDewarp.kt": "a5225ff6ed1b5ed05f1572562da1859b047fb4980144e14059e9856a12680394",
     "app/src/main/kotlin/ir/atieh/formocr/ui/AppState.kt": "839e9ca4dca6c77fae64054b1c723bbf4cd563d24b3f7a78283b654da6314f58",
     "app/src/main/kotlin/ir/atieh/formocr/ui/ScanPreviewScreen.kt": "db6bd5e4886ac2a19b178f06dd329918135c156a4756df86933914daf4bf6229",
     "app/src/main/kotlin/ir/atieh/formocr/ui/ScanReviewScreen.kt": "e9af40632cda279d42677d2b5508c60a70c08e000dbe4c6f65a56a2f6f742bca",
-    "app/src/test/kotlin/ir/atieh/formocr/pipeline/ScanDewarpTest.kt": "f8d80c5e64cc677a0354e810c52826eecc7569fa0b0ba2e6d442017e4f85d846"
+    "app/src/test/kotlin/ir/atieh/formocr/pipeline/ScanDewarpTest.kt": "5188472dbdeaabf4b2055b34abfdd8a965fa443a299189babf42d9b14a5df790"
   },
-  "derived_manifest_sha256": "2e86f3b2c84c7e2459b9b01876ab6b5c34b50a57868afaed4606db94d332caef",
+  "derived_manifest_sha256": "9d2f805a174bcc1581fe76d4f7c9588a12192b833f12e0d9fe526bcc74732beb",
   "limitations": "No claimed CamScanner equivalence; needs phone validation; abstains without strong ruled evidence"
 }
