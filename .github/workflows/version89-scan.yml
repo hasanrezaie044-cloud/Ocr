@@ -1,0 +1,103 @@
+name: Version89 scan dewarp and image export
+on:
+  push:
+    branches: ['arena/32144e4c-ocr']
+    paths:
+      - '.github/workflows/version89-scan.yml'
+      - 'validation/version89-scan/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: version89-scan-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  update:
+    if: ${{ github.ref == 'refs/heads/arena/32144e4c-ocr' && github.repository == 'hasanrezaie044-cloud/Ocr' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VALIDATION_VARIANT: fixed
+    steps:
+      - name: Checkout orchestration, never build repository root
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Download actual original APK from user-approved installed version88 update
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: hasanrezaie044-cloud/Ocr
+          run-id: 51549592035
+          name: formocr-1.20.22-88-compatible-update-51549592035
+          path: ${{ runner.temp }}/version85-original-apk
+      - name: Verify original hashes and prepare corrected source with higher version code
+        run: python3 validation/version89-scan/execute.py prepare
+      - name: Set up JDK 17
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+        with:
+          distribution: temurin
+          java-version: '17.0.13+11'
+      - name: Prepare unchanged geometry fixtures
+        run: |
+          set -euo pipefail
+          python3 -m pip install 'Pillow==11.0.0'
+          python3 validation/version89-scan/execute.py fixtures
+      - name: Hosted Android toolchain only
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmdline-tools;16.0'
+          "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/upgrade-gradle-home" >> "$GITHUB_ENV"
+          echo "ANDROID_USER_HOME=$RUNNER_TEMP/upgrade-android-home" >> "$GITHUB_ENV"
+      - name: Compile Kotlin and execute full regression suite
+        run: |
+          set -euo pipefail
+          python3 validation/version89-scan/execute.py run compile
+          python3 validation/version89-scan/execute.py run tests
+      - name: Compile Android PDF rendering and sharing tests without claiming runtime execution
+        run: python3 validation/version89-scan/execute.py run instrument
+      - name: Assemble signed non-debuggable update from corrected derivative only
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${RELEASE_KEYSTORE_BASE64:-}" ] && [ -n "${RELEASE_KEYSTORE_PASSWORD:-}" ] && [ -n "${RELEASE_KEY_ALIAS:-}" ] && [ -n "${RELEASE_KEY_PASSWORD:-}" ]; then
+            mkdir -p "$RUNNER_TEMP/update-signing"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/update-signing/release.jks"
+            chmod 600 "$RUNNER_TEMP/update-signing/release.jks"
+            export RELEASE_KEYSTORE_PATH="$RUNNER_TEMP/update-signing/release.jks"
+          else
+            test -f "$RUNNER_TEMP/fixed-v89-scan-work/keystore/formocr-release.p12"
+          fi
+          python3 validation/version89-scan/execute.py run apk
+      - name: Enforce test results and source hashes
+        run: python3 validation/version89-scan/execute.py finish
+      - name: Compare package, signer, version, permissions and models with actual original APK
+        run: python3 validation/version89-scan/verify_apk.py
+      - name: Deliver only verified in-place update artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: formocr-1.20.23-89-compatible-update-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: error
+          path: ${{ runner.temp }}/verified-update/*
+      - name: Preserve diagnostic evidence, never signing keys
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: version89-scan-evidence-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/fixed-v89-scan-evidence/**
+            ${{ runner.temp }}/fixed-v89-scan-work/app/build/test-results/**
+            ${{ runner.temp }}/fixed-v89-scan-work/document-scanner-sdk/DocumentScanner/build/test-results/**
+      - name: Remove ephemeral signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/update-signing/release.jks"
