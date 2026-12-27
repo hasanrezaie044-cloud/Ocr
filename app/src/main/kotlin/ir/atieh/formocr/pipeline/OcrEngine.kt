@@ -631,13 +631,14 @@ class OcrEngine(context: Context) {
         val ocrChoice = OcrPrep.choose(deskewed, OpenCvMagicColor::apply)
         AppLog.add(ocrChoice.describe())
         AppLog.add("ورودی OCR: عدد و تاریخ از پیکسل اصلی؛ متن از نسخهٔ گوسی؛ هندسه یکسان است")
-        val cells = CellExtractor.extract(
+        val extraction = CellExtractor.extractForRecognition(
             grid, deskewed, structure,
             headerRows = headerRows,
             dropEmptyBands = false,
             strictCells = strictForm,
             textPage = ocrChoice.image
         )
+        val cells = extraction.cells
         if (CellExtractor.lastEmptyBands > 0) {
             // The band indices are printed because "one row is missing" is
             // otherwise unanswerable from a device log: which row went, and was
@@ -659,7 +660,7 @@ class OcrEngine(context: Context) {
         // see ColumnTyper for the measurement this is based on.
         val promotion = ColumnTyper.promoteDateColumn(cells)
         if (promotion != null) AppLog.add("ستون‌بندی: ${promotion.describeFa()}")
-        val byRow = cells.groupBy { it.row }
+        val byRow = extraction.entries.groupBy { it.cell.row }
 
         val rowsOut = ArrayList<FormRow>()
         val geometryCells = LinkedHashMap<String, CellRect>()
@@ -675,7 +676,8 @@ class OcrEngine(context: Context) {
                 right, bottom - minOf(2f, (bottom - top - 1f) / 2f))
             val rowCells = byRow[rowIndex].orEmpty()
             val values = LinkedHashMap<TableColumn, FieldValue>()
-            for (cell in rowCells) {
+            for (entry in rowCells) {
+                val cell = entry.cell
                 // The re-typed view of a generic table's date column; the
                 // column's key is unchanged, so geometry and export ordering
                 // are untouched.
@@ -726,8 +728,10 @@ class OcrEngine(context: Context) {
                     // ever filled in.  Dates go to Tesseract, which can read the
                     // printed separators, and are canonicalised afterwards.
                     col.kind == ColumnKind.DATE ->
-                        dateReader.read(cell.image, col, rowIndex).value
-                            ?: blank(col, rowIndex)
+                        dateReader.read(
+                            extraction.promotedDateImage(entry, deskewed, promotion?.from),
+                            col, rowIndex
+                        ).value ?: blank(col, rowIndex)
                     else -> {
                         val r = numericReader.read(cell.image, col, rowIndex)
                         r.value ?: blank(col, rowIndex, r.blank)

@@ -27,7 +27,54 @@ object CellExtractor {
     private const val INSET_X = 0.02
     private const val INSET_Y = 0.10
 
+    /** Exact final sampling operation, including any clip-aware widening. No page is retained. */
+    class ExtractionTransform internal constructor(
+        private val sourceWidth: Int,
+        private val sourceHeight: Int,
+        quad: FloatArray?,
+        crop: IntArray?,
+        private val outputWidth: Int,
+        private val outputHeight: Int
+    ) {
+        private val quad = quad?.copyOf()
+        private val crop = crop?.copyOf()
+
+        fun render(page: Gray): Gray {
+            require(page.w == sourceWidth && page.h == sourceHeight) {
+                "Re-extraction must use the same page geometry"
+            }
+            val bounds = crop
+            return if (bounds != null) ImageOps.crop(page, bounds[0], bounds[1], bounds[2], bounds[3])
+            else ImageOps.warpQuad(page, requireNotNull(quad).copyOf(), outputWidth, outputHeight)
+        }
+    }
+
     data class Cell(val column: TableColumn, val row: Int, val rect: CellRect, val image: Gray)
+
+    /** Stable, run-local identity; keep the entry when filtering/grouping, not a new list index. */
+    class Entry internal constructor(val index: Int, val cell: Cell)
+
+    /** Immutable associations only. Images retain the existing Gray ownership contract. */
+    class Extraction internal constructor(cells: List<Cell>, transforms: Map<Int, ExtractionTransform>) {
+        val entries: List<Entry> = java.util.Collections.unmodifiableList(
+            cells.mapIndexed { index, cell -> Entry(index, cell) })
+        val cells: List<Cell> = java.util.Collections.unmodifiableList(cells.toList())
+        private val transforms: Map<Int, ExtractionTransform> =
+            java.util.Collections.unmodifiableMap(transforms.toMap())
+
+        internal fun hasTransform(entry: Entry): Boolean {
+            require(entries.getOrNull(entry.index) === entry) { "Entry belongs to another extraction" }
+            return transforms.containsKey(entry.index)
+        }
+
+        fun promotedDateImage(entry: Entry, page: Gray, promotedFrom: TableColumn?): Gray {
+            require(entries.getOrNull(entry.index) === entry) { "Entry belongs to another extraction" }
+            val cell = entry.cell
+            return if (cell.column.isGeneric && cell.column == promotedFrom)
+                requireNotNull(transforms[entry.index]) { "Promoted date is missing its extraction transform" }.render(page)
+            else cell.image
+        }
+    }
 
     /**
      * @param rowTops   y coordinate of each horizontal rule, top to bottom,
@@ -43,6 +90,27 @@ object CellExtractor {
         strictCells: Boolean = false,
         textPage: Gray? = null
     ): List<Cell> {
+        return extractImpl(grid, page, structure, headerRows, dropEmptyBands, strictCells, textPage,
+            retainTransforms = false).cells
+    }
+
+    /** Same extraction and promotion evidence; retain recipes only for generic candidates. */
+    fun extractForRecognition(
+        grid: FormGridDetector.Grid,
+        page: Gray,
+        structure: TableStructure? = null,
+        headerRows: Int = 0,
+        dropEmptyBands: Boolean = true,
+        strictCells: Boolean = false,
+        textPage: Gray? = null
+    ): Extraction = extractImpl(grid, page, structure, headerRows, dropEmptyBands, strictCells,
+        textPage, retainTransforms = true)
+
+    private fun extractImpl(
+        grid: FormGridDetector.Grid, page: Gray, structure: TableStructure?, headerRows: Int,
+        dropEmptyBands: Boolean, strictCells: Boolean, textPage: Gray?, retainTransforms: Boolean
+    ): Extraction {
+        val transforms = LinkedHashMap<Int, ExtractionTransform>()
         require(textPage == null || (textPage.w == page.w && textPage.h == page.h)) {
             "Recognition alternatives must share the exact geometry frame"
         }
@@ -141,14 +209,18 @@ object CellExtractor {
                 // digit scale. Text retains its existing Gaussian-C input; numbers
                 // and dates use the original pixels in the SAME geometric frame.
                 val recognitionPage = if (grid.columns[ci].kind == ColumnKind.TEXT) textPage ?: page else page
-                // Strict templates otherwise bypass clip-aware widening. Only KM
-                // may recover a bounded, isolated boundary mark from source pixels.
-                // Keep the measured rect, all other columns and the warp path intact.
+                // Preserve the existing remote KM-only strict boundary recovery.
                 val strictRight = if (strictCells && grid.columns[ci].key == Column.KM.key)
                     KmCropGuard.right(recognitionPage, x0, x1, grid.rowTops[ri], grid.rowTops[rowEnd])
                 else x1
+                var finalTransform: ExtractionTransform? = null
                 fun cut(left: Float, right: Float): Gray {
-                    if (strictCells) return ImageOps.crop(recognitionPage, x0, top.roundToInt(), strictRight, bot.roundToInt())
+                    if (strictCells) {
+                        val transform = ExtractionTransform(page.w, page.h, null,
+                            intArrayOf(x0, top.roundToInt(), strictRight, bot.roundToInt()), 0, 0)
+                        finalTransform = transform
+                        return transform.render(recognitionPage)
+                    }
                     val ya0 = lerpAt(top, sTop, left, grid.centreX) - (bot - top) * INSET_Y.toFloat() * 0.5f
                     val ya1 = lerpAt(bot, sBot, left, grid.centreX) + (bot - top) * INSET_Y.toFloat() * 0.5f
                     val yb0 = lerpAt(top, sTop, right, grid.centreX) - (bot - top) * INSET_Y.toFloat() * 0.5f
@@ -159,11 +231,11 @@ object CellExtractor {
                     // sees text at a consistent scale
                     val outW = minOf(600, w)
                     val outH = minOf(220, h)
-                    return ImageOps.warpQuad(
-                        recognitionPage,
+                    val transform = ExtractionTransform(page.w, page.h,
                         floatArrayOf(left, ya0, right, yb0, right, yb1, left, ya1),
-                        outW, outH
-                    )
+                        null, outW, outH)
+                    finalTransform = transform
+                    return transform.render(recognitionPage)
                 }
                 var img = cut(xa, xb)
                 val (leftMass, rightMass) = CellPreparer.edgeInkMass(img)
@@ -175,6 +247,8 @@ object CellExtractor {
                         xb + if (widenRight) CellPreparer.EDGE_PAD_PX else 0f
                     )
                 }
+                if (retainTransforms && grid.columns[ci].isGeneric)
+                    transforms[out.size] = requireNotNull(finalTransform)
                 out.add(
                     Cell(
                         column = grid.columns[ci],
@@ -189,7 +263,7 @@ object CellExtractor {
         lastHeaderRows = skippedHeader
         lastEmptyBands = skippedEmpty
         lastEmptyBandIndices = skippedEmptyRows
-        return out
+        return Extraction(out, transforms)
     }
 
     /**
