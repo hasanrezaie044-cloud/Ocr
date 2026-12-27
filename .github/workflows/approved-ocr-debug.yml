@@ -31,7 +31,7 @@ jobs:
       - name: Checkout exact experimental commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Verify narrowly scoped commit and unchanged protected sources
@@ -81,11 +81,30 @@ jobs:
           gradle --version | tee ci-evidence/gradle-version.txt
           grep -Fx 'Gradle 8.9' ci-evidence/gradle-version.txt
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
-
-      - name: Install Android 35 build requirements
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools'
+      - name: Use runner SDK and install Android 35 requirements
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$SDK" || { echo '::error::Android SDK missing from runner'; exit 1; }
+          MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$MANAGER" || { echo '::error::Runner sdkmanager missing'; exit 1; }
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          set +e
+          JAVA_HOME="${JAVA_HOME_21_X64:-$JAVA_HOME}" "$MANAGER" 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools' > "$RUNNER_TEMP/sdk-install.log" 2>&1
+          STATUS=$?
+          set -e
+          cat "$RUNNER_TEMP/sdk-install.log"
+          if [ "$STATUS" -ne 0 ]; then
+            python3 - <<'PY'
+          import os
+          from pathlib import Path
+          text='\n'.join((Path(os.environ['RUNNER_TEMP'])/'sdk-install.log').read_text().splitlines()[-35:])
+          print('::error title=Android SDK installation::'+text.replace('%','%25').replace('\r','%0D').replace('\n','%0A'))
+          PY
+          fi
+          exit "$STATUS"
 
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -102,11 +121,35 @@ jobs:
       - name: Run Android JVM unit tests
         id: unit_tests
         continue-on-error: true
-        run: gradle --no-daemon --console=plain :app:testDebugUnitTest
+        run: |
+          set +e
+          gradle --no-daemon --console=plain :app:testDebugUnitTest 2>&1 | tee "$RUNNER_TEMP/android-unit-tests.log"
+          STATUS=${PIPESTATUS[0]}
+          if [ "$STATUS" -ne 0 ]; then
+            python3 - <<'PY'
+          import os
+          from pathlib import Path
+          text='\n'.join((Path(os.environ['RUNNER_TEMP'])/'android-unit-tests.log').read_text().splitlines()[-55:])
+          print('::error title=android-unit-tests::'+text.replace('%','%25').replace('\r','%0D').replace('\n','%0A'))
+          PY
+          fi
+          exit "$STATUS"
 
       - name: Build experimental debug APK
         id: apk_build
-        run: gradle --no-daemon --console=plain :app:assembleDebug
+        run: |
+          set +e
+          gradle --no-daemon --console=plain :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/android-apk-build.log"
+          STATUS=${PIPESTATUS[0]}
+          if [ "$STATUS" -ne 0 ]; then
+            python3 - <<'PY'
+          import os
+          from pathlib import Path
+          text='\n'.join((Path(os.environ['RUNNER_TEMP'])/'android-apk-build.log').read_text().splitlines()[-55:])
+          print('::error title=android-apk-build::'+text.replace('%','%25').replace('\r','%0D').replace('\n','%0A'))
+          PY
+          fi
+          exit "$STATUS"
 
       - name: Verify APK signature, identity and unchanged OCR assets
         id: verify_apk
