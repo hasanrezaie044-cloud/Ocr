@@ -115,8 +115,11 @@ jobs:
         id: python_tests
         continue-on-error: true
         run: |
-          python -m pip install numpy==2.2.6 pytest==8.3.5
+          python -m pip install numpy==2.2.6 pytest==8.3.5 Pillow==11.2.1
           python -m pytest -q tools/training/test_android_preparation.py --junitxml=ci-evidence/python-tests.xml
+
+      - name: Prepare existing benchmark fixtures without editing sources or labels
+        run: python3 tools/bench/prepare_images.py
 
       - name: Run Android JVM unit tests
         id: unit_tests
@@ -163,20 +166,32 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > ci-evidence/apk-signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > ci-evidence/apk-badging.txt
           python3 - <<'PY'
-          import hashlib,json,os,re,zipfile
+          import hashlib,json,os,re,zipfile,xml.etree.ElementTree as ET
           from pathlib import Path
+          def require(ok,message):
+            if not ok:
+              print('::error title=APK verification::'+message)
+              raise RuntimeError(message)
           apk=Path('app/build/outputs/apk/debug/app-debug.apk')
           badging=Path('ci-evidence/apk-badging.txt').read_text()
           m=re.search(r"package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",badging)
-          assert m and m[1]=='ir.atieh.formocr', 'Unexpected APK package'
-          assert (m[2],m[3])==('85','1.20.19'), 'Unexpected source version'
-          assert "name='android.permission.INTERNET'" not in badging, 'Unexpected INTERNET permission'
+          require(m and m[1]=='ir.atieh.formocr.debug', 'Expected the existing debug applicationIdSuffix, not the release package')
+          require((m[2],m[3])==('85','1.20.19'), 'Unexpected source version')
+          require("name='android.permission.INTERNET'" not in badging, 'Unexpected INTERNET permission')
           with zipfile.ZipFile(apk) as z:
-            assert not any(n.lower().endswith(('.p12','.jks','.keystore')) for n in z.namelist()), 'Key material must never enter APK'
+            require(not any(n.lower().endswith(('.p12','.jks','.keystore')) for n in z.namelist()), 'Key material must never enter APK')
             for p in Path('app/src/main/assets').rglob('*'):
               if p.is_file():
-                assert z.read('assets/'+p.relative_to('app/src/main/assets').as_posix())==p.read_bytes(), 'OCR asset changed in APK'
-          info=dict(applicationId=m[1],versionCode=int(m[2]),versionName=m[3],bytes=apk.stat().st_size,sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),buildType='debug',signatureVerified=True,releaseSigningKeyUsed=False,productionRelease=False,deviceTested=False,pythonTests=os.environ['PYTHON_TEST_OUTCOME'],androidJvmTests=os.environ['UNIT_TEST_OUTCOME'])
+                require(z.read('assets/'+p.relative_to('app/src/main/assets').as_posix())==p.read_bytes(), 'OCR asset changed in APK: '+str(p))
+          counts=dict(tests=0,failures=0,errors=0,skipped=0)
+          for p in Path('app/build/test-results/testDebugUnitTest').glob('*.xml'):
+            suite=ET.parse(p).getroot()
+            for key in counts: counts[key]+=int(suite.get(key,0))
+          signature=Path('ci-evidence/apk-signature.txt').read_text()
+          cert=re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)',signature)
+          require(cert is not None, 'Verified certificate fingerprint missing')
+          info=dict(applicationId=m[1],versionCode=int(m[2]),versionName=m[3],bytes=apk.stat().st_size,sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),buildType='debug',signatureVerified=True,certificateSha256=cert[1],releaseSigningKeyUsed=False,productionRelease=False,deviceTested=False,pythonTests=os.environ['PYTHON_TEST_OUTCOME'],androidJvmTests=os.environ['UNIT_TEST_OUTCOME'],androidJvmCounts=counts)
+          print('::notice title=Verified experimental APK::'+json.dumps(info))
           Path('ci-evidence/apk-metadata.json').write_text(json.dumps(info,indent=2)+'\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
             out.write('## Verified experimental debug APK\n\n'+json.dumps(info,indent=2)+'\n\nNot a production release. Debug certificate may not update an existing release installation. No release key or backup is uploaded.\n')
