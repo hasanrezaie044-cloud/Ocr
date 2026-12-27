@@ -141,8 +141,14 @@ object CellExtractor {
                 // digit scale. Text retains its existing Gaussian-C input; numbers
                 // and dates use the original pixels in the SAME geometric frame.
                 val recognitionPage = if (grid.columns[ci].kind == ColumnKind.TEXT) textPage ?: page else page
+                // Strict templates otherwise bypass clip-aware widening. Only KM
+                // may recover a bounded, isolated boundary mark from source pixels.
+                // Keep the measured rect, all other columns and the warp path intact.
+                val strictRight = if (strictCells && grid.columns[ci].key == Column.KM.key)
+                    KmCropGuard.right(recognitionPage, x0, x1, grid.rowTops[ri], grid.rowTops[rowEnd])
+                else x1
                 fun cut(left: Float, right: Float): Gray {
-                    if (strictCells) return ImageOps.crop(recognitionPage, x0, top.roundToInt(), x1, bot.roundToInt())
+                    if (strictCells) return ImageOps.crop(recognitionPage, x0, top.roundToInt(), strictRight, bot.roundToInt())
                     val ya0 = lerpAt(top, sTop, left, grid.centreX) - (bot - top) * INSET_Y.toFloat() * 0.5f
                     val ya1 = lerpAt(bot, sBot, left, grid.centreX) + (bot - top) * INSET_Y.toFloat() * 0.5f
                     val yb0 = lerpAt(top, sTop, right, grid.centreX) - (bot - top) * INSET_Y.toFloat() * 0.5f

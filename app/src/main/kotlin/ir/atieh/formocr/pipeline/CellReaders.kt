@@ -186,7 +186,10 @@ class DateReader(
     data class Result(val value: FieldValue?, val note: String? = null)
 
     fun read(cell: Gray, column: TableColumn, row: Int): Result {
-        if (!CellPreparer.hasMeaningfulInk(cell)) {
+        // Printed compact dates can fail the generic text-placeholder ink gate.
+        // An existing strict ten-slot date outline may proceed to the unchanged
+        // decoder/validation; an outline alone never supplies a date or digit.
+        if (!CellPreparer.hasMeaningfulInk(cell) && !looksLikeDate(cell)) {
             return Result(null, "empty cell")
         }
         // ---- structural decode first ------------------------------------
