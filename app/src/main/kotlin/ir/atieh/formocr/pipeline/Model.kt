@@ -14,7 +14,7 @@ package ir.atieh.formocr.pipeline
  * grid detector.
  */
 enum class Column(val key: String, val labelFa: String, val kind: ColumnKind) {
-    SERIAL("serial", "سری", ColumnKind.AMOUNT),
+    SERIAL("serial", "سری", ColumnKind.IDENTIFIER),
     TOLL("toll", "عوارض", ColumnKind.AMOUNT),
     FOOD("food", "غذا", ColumnKind.AMOUNT),
     HOTEL("hotel", "هتل", ColumnKind.AMOUNT),
@@ -35,14 +35,15 @@ enum class Column(val key: String, val labelFa: String, val kind: ColumnKind) {
 
         fun fromKey(k: String): Column? = entries.firstOrNull { it.key == k }
 
-        /** Columns whose values are numbers (get digit-only recognition). */
+        /** Columns read by the digit recognizer. */
         val NUMERIC: Set<Column> = entries.filter {
-            it.kind == ColumnKind.INTEGER || it.kind == ColumnKind.AMOUNT
+            it.kind == ColumnKind.INTEGER || it.kind == ColumnKind.AMOUNT ||
+                it.kind == ColumnKind.IDENTIFIER
         }.toSet()
     }
 }
 
-enum class ColumnKind { INTEGER, AMOUNT, TEXT, DATE }
+enum class ColumnKind { INTEGER, AMOUNT, IDENTIFIER, TEXT, DATE }
 
 /**
  * A column in a table the engine has detected, in page order.
@@ -57,7 +58,8 @@ data class TableColumn(
     val labelFa: String,
     val kind: ColumnKind
 ) {
-    val isNumeric: Boolean get() = kind == ColumnKind.INTEGER || kind == ColumnKind.AMOUNT
+    val isNumeric: Boolean get() = kind == ColumnKind.INTEGER || kind == ColumnKind.AMOUNT ||
+        kind == ColumnKind.IDENTIFIER
 
     /**
      * True for a column of an arbitrary ruled table ([generic]), false for the

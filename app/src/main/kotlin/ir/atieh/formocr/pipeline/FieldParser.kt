@@ -32,11 +32,26 @@ object FieldParser {
             ColumnKind.DATE -> parseDate(column, row, raw, norm)
             ColumnKind.INTEGER -> parseInt(column, row, raw, norm)
             ColumnKind.AMOUNT -> parseAmount(column, row, raw, norm)
+            ColumnKind.IDENTIFIER -> parseIdentifier(column, row, raw, norm)
             ColumnKind.TEXT -> FieldValue(
                 column = column, row = row, raw = raw, normalized = norm,
                 confidence = Confidence.MEDIUM.threshold, uncertain = false, corrected = false
             )
         }
+    }
+
+    private fun parseIdentifier(column: TableColumn, row: Int, raw: String, norm: String): FieldValue {
+        val digits = PersianText.digitsToLatin(norm)
+        if (digits.isEmpty() || digits.any { it !in '0'..'9' }) {
+            return FieldValue(
+                column, row, raw, norm, Confidence.LOW.threshold, uncertain = true, corrected = false,
+                note = "identifier must contain digits only"
+            )
+        }
+        return FieldValue(
+            column, row, raw, PersianText.toPersianDigits(digits),
+            Confidence.MEDIUM.threshold, uncertain = false, corrected = false
+        )
     }
 
     private fun parseDate(column: TableColumn, row: Int, raw: String, norm: String): FieldValue {

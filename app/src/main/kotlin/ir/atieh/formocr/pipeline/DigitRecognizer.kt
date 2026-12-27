@@ -9,14 +9,11 @@ import java.nio.FloatBuffer
 import kotlin.math.exp
 
 /**
- * Hand-written Persian digit recognition.
+ * Printed Persian digit recognition.
  *
- * The numeric cells of the work form are written by hand in Persian-Indic
- * digits (۰۱۲۳۴۵۶۷۸۹).  General OCR engines handle this badly: they are trained
- * on printed text, and a single mis-read digit destroys a whole row.  This
- * class runs a small CRNN trained specifically for these cells (see
- * `tools/training/train_final.py`), which reads the whole digit string of a
- * cell at once with a CTC head.
+ * The numeric cells use Persian-Indic digits (۰۱۲۳۴۵۶۷۸۹). This class runs a
+ * small CRNN trained specifically for these cells (see
+ * `tools/training/train_final.py`), which reads each whole cell with a CTC head.
  *
  * The model is optional at runtime.  When [available] is false the pipeline
  * still runs, but numeric cells are reported as UNREADABLE rather than guessed.
@@ -67,7 +64,8 @@ class DigitRecognizer(context: Context) {
     data class Reading(
         val text: String,
         val confidence: Float,
-        val perCharConfidence: FloatArray
+        val perCharConfidence: FloatArray,
+        val decoderDisagreed: Boolean = false
     )
 
     /**
@@ -77,7 +75,12 @@ class DigitRecognizer(context: Context) {
      *            where higher means more ink. This is produced by
      *            [CellPreparer.toModelInput].
      */
-    fun recognize(ink: FloatArray): Reading? {
+    fun recognize(ink: FloatArray): Reading? = runModel(ink, numeric = false)
+
+    /** Prefix-beam decode numeric cells while leaving date reads on greedy CTC. */
+    fun recognizeNumeric(ink: FloatArray): Reading? = runModel(ink, numeric = true)
+
+    private fun runModel(ink: FloatArray, numeric: Boolean): Reading? {
         val s = session ?: return null
         require(ink.size == INPUT_H * INPUT_W) { "expected ${INPUT_H * INPUT_W} floats" }
         val shape = longArrayOf(1, 1, INPUT_H.toLong(), INPUT_W.toLong())
@@ -85,38 +88,46 @@ class DigitRecognizer(context: Context) {
             s.run(mapOf("input" to tensor)).use { result ->
                 @Suppress("UNCHECKED_CAST")
                 val logits = result.get(0).value as Array<Array<FloatArray>>
-                // logits: [1][T][N_CLASSES] -> greedy CTC decode
                 val frames = logits[0]
-                return ctcGreedy(frames)
+                val greedy = ctcGreedy(frames)
+                if (!numeric) return greedy
+                val beam = CtcDecoder.prefixBeam(frames) ?: return null
+                // Beam confidence is not independently calibrated; cap it by
+                // the existing per-character score rather than increasing trust.
+                return beam.toReading(decoderDisagreed = greedy?.text != beam.text)
+                    .copy(confidence = minOf(beam.confidence, greedy?.confidence ?: 0f))
             }
         }
     }
 
+    private fun CtcDecoder.Decoded.toReading(decoderDisagreed: Boolean = false) =
+        Reading(text, confidence, perCharConfidence, decoderDisagreed)
+
     private fun ctcGreedy(frames: Array<FloatArray>): Reading? {
         if (frames.isEmpty()) return null
-        val sb = StringBuilder()
-        val confs = ArrayList<Float>()
-        var prev = -1
-        for (f in frames) {
+        val text = StringBuilder()
+        val confidences = ArrayList<Float>()
+        var previous = -1
+        for (frame in frames) {
             var best = 0
-            for (i in 1 until f.size) if (f[i] > f[best]) best = i
-            val p = softmaxAt(f, best)
-            if (best != prev && best != 0) {
-                sb.append(('۰'.code + (best - 1)).toChar())
-                confs.add(p)
+            for (i in 1 until frame.size) if (frame[i] > frame[best]) best = i
+            val probability = softmaxAt(frame, best)
+            if (best != previous && best != 0) {
+                text.append(('۰'.code + best - 1).toChar())
+                confidences.add(probability)
             }
-            prev = best
+            previous = best
         }
-        if (sb.isEmpty()) return null
-        val arr = confs.toFloatArray()
-        return Reading(sb.toString(), arr.average().toFloat(), arr)
+        if (text.isEmpty()) return null
+        val perChar = confidences.toFloatArray()
+        return Reading(text.toString(), perChar.average().toFloat(), perChar)
     }
 
     private fun softmaxAt(logits: FloatArray, index: Int): Float {
         var max = Float.NEGATIVE_INFINITY
-        for (v in logits) if (v > max) max = v
+        for (value in logits) if (value > max) max = value
         var sum = 0.0
-        for (v in logits) sum += exp((v - max).toDouble())
+        for (value in logits) sum += exp((value - max).toDouble())
         return (exp((logits[index] - max).toDouble()) / sum).toFloat()
     }
 

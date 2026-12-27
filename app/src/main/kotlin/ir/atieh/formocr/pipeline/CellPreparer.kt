@@ -156,14 +156,14 @@ object CellPreparer {
     }
 
     /**
-     * Zero *rulings* in the ink map, keeping handwritten ink intact.
+     * Zero *rulings* in the ink map, keeping printed entry ink intact.
      *
      * Two narrow bands are considered rulings:
      *  * horizontal runs >= 45 % of the width, only within the outer 16 % of
      *    the cell height (the printed top/bottom rules);
      *  * vertical runs >= 72 % of the cell height, only within the outer 8 %
      *    of the width (the printed side rules).
-     * Anything in the interior is handwriting and never counts as a ruling.
+     * Interior strokes are printed entries and never count as a ruling.
      */
     fun stripBorderRules(d: FloatArray, w: Int, h: Int): FloatArray {
         val out = d.copyOf()
@@ -251,7 +251,7 @@ object CellPreparer {
     }
 
     /**
-     * True when the cell holds meaningful handwritten ink.
+     * True when the cell holds meaningful printed entry ink.
      *
      * The form prints a right-aligned placeholder *dot* in every numeric cell.
      * A clerk leaves a blank cell untouched (dot only) and writes to the left
@@ -306,7 +306,7 @@ object CellPreparer {
      * cell's total stripped ink.  [Pair.first] is the left edge, [Pair.second]
      * the right.
      *
-     * A handwritten digit that runs past the printed cell boundary is cut in
+     * A printed digit that runs past the cell boundary is cut in
      * half by the crop rectangle, and the digit network then reads the
      * surviving fragments; measured on the reference pages, re-warping a cell
      * whose edge ink mass exceeds [EDGE_INK_MASS_MIN] with the clipped side

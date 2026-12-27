@@ -25,7 +25,7 @@ import kotlin.math.max
  *  * **ink mass** — how much local-darkness the candidate still contains,
  *    relative to the original.  This catches the failure stroke energy cannot:
  *    an aggressive whitening leaves the *rules* (long, high-contrast) intact
- *    while erasing dots and thin handwriting, so the edge energy can look fine
+ *    while erasing dots and thin digit strokes, so the edge energy can look fine
  *    on a page whose ink is half gone.
  *  * **clipping** — the share of pixels pinned to 0 or 255.  A candidate that
  *    clips twice as much as the original has thrown away grey levels the
@@ -125,7 +125,7 @@ object OcrPrep {
 
     /**
      * Measurement scale.  1400, not 700: at 700 px a page of this form has
-     * ~5 px glyphs, and the Persian dots and 1-2 px handwriting this guard
+     * ~5 px glyphs, and the Persian dots and 1-2 px printed strokes this guard
      * exists to protect are gone from the measurement before it starts.  The
      * guard has to see the structure it is guarding.
      */

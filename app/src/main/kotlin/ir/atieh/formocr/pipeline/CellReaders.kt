@@ -59,11 +59,12 @@ class NumericReader(private val recognizer: DigitRecognizer) {
         }
         val input = CellPreparer.toModelInput(cell)
             ?: return Result(value = null, blank = false, note = "no readable ink")
-        val reading = recognizer.recognize(input)
+        val reading = recognizer.recognizeNumeric(input)
             ?: return Result(value = null, blank = false, note = "no digits decoded")
 
         val latin = PersianText.digitsToLatin(reading.text)
         val asInt = latin.toLongOrNull()
+        val identifier = column.kind == ColumnKind.IDENTIFIER
         // `level` feeds FieldValue.confidence, which is a Float posterior, not
         // the Confidence enum: the enum's threshold is what it is *compared*
         // against, so passing the enum itself was a type error waiting for a
@@ -73,7 +74,7 @@ class NumericReader(private val recognizer: DigitRecognizer) {
             reading.confidence >= Confidence.MEDIUM.threshold -> Confidence.MEDIUM
             else -> Confidence.LOW
         }.threshold
-        val uncertain = reading.confidence < uncertainBelow
+        val uncertain = reading.confidence < uncertainBelow || reading.decoderDisagreed
         if (reading.confidence < rejectBelow) {
             return Result(
                 value = FieldValue(
@@ -95,12 +96,14 @@ class NumericReader(private val recognizer: DigitRecognizer) {
                 column = column,
                 row = row,
                 raw = reading.text,
-                normalized = asInt?.toString() ?: latin,
+                normalized = if (identifier) PersianText.normalize(reading.text)
+                else asInt?.toString() ?: latin,
                 confidence = level,
                 uncertain = uncertain,
                 corrected = false,
                 note = when {
-                    asInt == null -> "decoded \"%s\" is not a plain integer".format(reading.text)
+                    asInt == null && !identifier -> "decoded \"%s\" is not a plain integer".format(reading.text)
+                    reading.decoderDisagreed -> "CTC beam and greedy reads differ; verify against the image"
                     uncertain -> "uncertain reading (p=%.2f)".format(reading.confidence)
                     else -> null
                 }
@@ -172,7 +175,7 @@ class TextReader(
         // Only snap when the reading carries enough evidence to be snapped.
         val snapped = best != null && norm.length >= minSnapLength
         val value = if (snapped) best!!.first else norm
-        // This model has not yet been calibrated against the user's handwriting.
+        // This model has not yet been calibrated against independent printed forms.
         // Keep its readings visible but explicitly require human verification
         // unless the reading snapped onto a known word at edit distance ≤ 1.
         val confident = snapped && best!!.second <= 1
@@ -203,14 +206,14 @@ class TextReader(
  *
  * Two readers run, in order, and the failure of one never becomes a guess:
  *
- *  1. [DateSkeleton] -- a structural decode of the writer's 4-2-2 layout
+ *  1. [DateSkeleton] -- a structural decode of the printed 4-2-2 layout
  *     (dot-zeros by size, «۱»/«/» by stroke slant, everything else through the
  *     digit CRNN and a single-character Tesseract, fused by a trust table
  *     measured on the reference page).  This is the path that can read the
- *     hand-written dot-zero dates both engines used to miss.
+ *     printed dot-zero dates both engines used to miss.
  *  2. The legacy path below -- Tesseract single line + 8-digit regroup.
  *     Kept as the fallback for date cells that do not segment into the
- *     skeleton (unusual handwriting, partial cells, machine print).
+ *     skeleton (alternate print styles or partial cells).
  *
  * Nothing here is ever silently accepted: a decode whose skeleton needed help
  * from an engine is flagged for review, and a cell neither reader can handle
@@ -363,7 +366,7 @@ class DateReader(
  *
  * A generic table's columns are all [ColumnKind.TEXT], and until now a date
  * column in such a scan was read as text and exported blank.  The evidence for
- * re-typing it is not the printed header (which is handwritten here too) but the
+ * re-typing it is not the printed header but the
  * cells themselves: a date is the only cell on this form whose ink segments into
  * ten slots of 4-2-2 and yields a plausible `YYYY/MM/DD` from its digits alone
  * ([DateSkeleton.outline], which is exactly what [DateReader.looksLikeDate]

@@ -1,0 +1,66 @@
+name: OCR accuracy
+
+on:
+  push:
+    tags:
+      - 'ocr-accuracy-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: OCR regressions and benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android test platform
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install existing OCR evaluation dependencies
+        run: python -m pip install numpy opencv-python-headless onnxruntime pillow pytest
+
+      - name: Run Python OCR tests
+        run: python -m pytest -q tools/training/test_pipeline.py -m "not slow"
+
+      - name: Run Android unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Measure greedy baseline and beam candidate
+        run: |
+          python tools/training/evaluate.py --decoder greedy --out /tmp/ocr-greedy.json
+          python tools/training/evaluate.py --decoder beam --out /tmp/ocr-beam.json
+
+      - name: Upload OCR metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ocr-accuracy-metrics
+          path: |
+            /tmp/ocr-greedy.json
+            /tmp/ocr-beam.json
+          if-no-files-found: warn

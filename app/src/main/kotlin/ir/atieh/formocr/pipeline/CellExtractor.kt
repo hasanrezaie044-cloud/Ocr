@@ -123,7 +123,7 @@ object CellExtractor {
                 val x1f = x1.toFloat()
                 val xa = x0f + (x1f - x0f) * INSET_X.toFloat()
                 val xb = x1f - (x1f - x0f) * INSET_X.toFloat()
-                // Two-pass clip-aware widening.  A handwritten digit that runs
+                // Two-pass clip-aware widening. A printed digit that runs
                 // past the printed cell boundary is cut in half by a tight
                 // crop; the network then reads the fragments.  The tight warp
                 // is cut first, the stripped ink is measured on it, and only
@@ -211,7 +211,7 @@ object CellExtractor {
         // The test is relative to *this band's* paper, not to an absolute grey.
         //
         // It used to be `grey < 100`, which is a printed-rule black.  A data row
-        // written in pencil, or a row the phone's shadow washed out, sits around
+        // printed faintly, or a row the phone's shadow washed out, sits around
         // 130-190 and was therefore "blank"; the row was dropped as a trailing
         // empty band and the sheet came out with one row fewer than it has.  A
         // 38-row form read as 37 is exactly that: the last row's ink was too
@@ -219,7 +219,7 @@ object CellExtractor {
         //
         // Paper is the band's own bright level (its 90th percentile), and ink is
         // anything 28 levels below it.  Paper grain stays within a few levels of
-        // its own percentile and does not register; pencil, faded thermal print
+        // its own percentile and does not register; faint thermal print
         // and photocopier grey all do.
         val hist = IntArray(256)
         var n = 0

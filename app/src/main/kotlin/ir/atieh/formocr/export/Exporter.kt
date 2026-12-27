@@ -116,7 +116,9 @@ object Exporter {
                 } else {
                     val num = PersianText.digitsToLatin(text)
                         .replace("٬", "").replace(",", "").toDoubleOrNull()
-                    if (num != null && c.kind != ir.atieh.formocr.pipeline.ColumnKind.TEXT) {
+                    if (num != null && c.kind != ir.atieh.formocr.pipeline.ColumnKind.TEXT &&
+                        c.kind != ir.atieh.formocr.pipeline.ColumnKind.IDENTIFIER
+                    ) {
                         line.add(XlsxWriter.Cell.Number(num))
                     } else {
                         line.add(XlsxWriter.Cell.Text(text))

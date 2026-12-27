@@ -1,5 +1,6 @@
 """
-Verified ground truth for the three reference forms and helper to crop cells.
+Verified ground truth for three captures of one physical reference form and a
+helper to crop cells.
 Values were read by a human (vision) inspection of the supplied images.
 Blank cell -> None ; dot marker -> '.' ; unreadable -> '?'
 """

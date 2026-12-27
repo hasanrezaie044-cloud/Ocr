@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import os
 import subprocess
 import sys
@@ -27,6 +28,7 @@ sys.path.insert(0, HERE)
 import dataset as dsmod       # noqa: E402
 import metrics as M           # noqa: E402
 import persian_norm as pn     # noqa: E402
+import ctc_decoding as CTCD   # noqa: E402
 
 
 # ------------------------------------------------------------------ fixtures
@@ -179,6 +181,33 @@ def test_edit_distance_handles_persian_graphemes():
     assert M.edit_distance("۱۴۰۵", "۱۴۰۹") == 1
     assert M.edit_distance("", "اب") == 2
     assert M.edit_distance("می‌رود", "میرود") == 1     # the half-space is a character
+    assert M.edit_distance("123", "1234") == 1         # insertions affect the digit error rate
+
+
+def test_identifier_ground_truth_keeps_leading_zeros():
+    assert M.canonical_digit_truth("٠٠٤٣٩", preserve_leading_zeros=True) == "00439"
+    assert M.canonical_digit_truth("٠٠٤٣٩") == "439"
+
+
+def test_prefix_beam_search_can_differ_from_framewise_argmax():
+    probabilities = [
+        [0.337, 0.328, 0.335],
+        [0.154, 0.048, 0.799],
+        [0.306, 0.677, 0.017],
+        [0.474, 0.032, 0.494],
+    ]
+    logits = [[math.log(p) for p in frame] for frame in probabilities]
+
+    assert CTCD.greedy_decode(logits) == "101"
+    assert CTCD.prefix_beam_decode(logits) == "10"
+
+
+def test_prefix_beam_search_requires_blank_between_repeated_digits():
+    logits = [[8.0, -8.0, -8.0], [-8.0, 8.0, -8.0],
+              [8.0, -8.0, -8.0], [-8.0, 8.0, -8.0],
+              [8.0, -8.0, -8.0]]
+
+    assert CTCD.prefix_beam_decode(logits) == "00"
 
 
 def test_evaluate_reports_per_category_and_named_metrics():

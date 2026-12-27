@@ -9,7 +9,7 @@ export all live in the app.
 |---|---|
 | Form | 11 columns × 33 rows, Persian (RTL), printed rulings;
 generic ruled tables (positional columns) also work |
-| Digits | hand-written Persian numerals, CRNN + CTC, 653 k parameters |
+| Digits | printed Persian numerals, CRNN + CTC, 653 k parameters |
 | Text | مبداء / مقصد only, Tesseract `fas` + a closed vocabulary |
 | Output | XLSX, CSV, PDF, and a per-value confidence for review |
 | Network | **none** — enforced by the absence of the permission, and checked in CI |
@@ -60,21 +60,27 @@ emulators and cost 25 MB of the download.
 
 ## Accuracy — read this before the number
 
-**329 hand-verified recognised numeric cells** across the five supplied
-reference scans, measured by running the shipped model through the shipped
+**329 hand-verified numeric cells** across four captures of one physical
+printed form, measured by running the shipped model through the shipped
 geometry (border-rule stripping and clip-aware crop widening included; CI
 reproduces these numbers). The printed «ردیف» column is derived from the row's
 position — the form numbers its rows 1..N — and is reported separately
 (142/142), not recognised:
 
-| column | cells | exact string | per digit |
-|---|---:|---:|---:|
-| کیلومتر (km) | 142 | **97.9 %** | 99.2 % |
-| ساعات (hours) | 64 | **100 %** | 100 % |
-| سری (serial) | 109 | 69.7 % | 85.8 % |
-| عوارض بزرگراه (highway) | 14 | 71.4 % | 92.0 % |
-| ردیف (rownum, derived) | 142 | by construction | — |
-| **total recognised** | **329** | **87.8 %** | **92.9 %** |
+| column | cells | exact string | positional digit accuracy | digit edit rate |
+|---|---:|---:|---:|---:|
+| کیلومتر (km) | 142 | **97.9 %** | 99.2 % | 0.8 % |
+| ساعات (hours) | 64 | **100 %** | 100 % | 0.0 % |
+| سری (serial) | 109 | 70.6 % | 85.8 % | 10.4 % |
+| عوارض بزرگراه (highway) | 14 | 71.4 % | 93.8 % | 4.5 % |
+| ردیف (rownum, derived) | 142 | by construction | — | — |
+| **total recognised** | **329** | **88.1 %** | **93.1 %** | **5.1 %** |
+
+The previous greedy decoder scored **289/329 (87.8%)**; prefix beam decoding
+scores **290/329 (88.1%)** on this same-document set. This is a small
+within-document improvement, not evidence of general accuracy. The digit edit
+rate uses Levenshtein edits, so insertions and deletions are counted; positional
+digit accuracy is retained separately for comparison with older reports.
 
 *Sample E is the same page photographed again through CamScanner; image-quality
 failures that used to zero out the serial column (4/38 exact) now read 22/38,
@@ -85,20 +91,22 @@ crop edge (see `EDGE_PAD` in `tools/training/evaluate.py`, mirrored by
 
 ### What those figures do and do not mean
 
-* **The dataset is five photographs; four of them are the same page.**
-  A, C, D and E are the same physical document shot with different cameras and
-  different scanning apps, so the "five scans" are really one page seen four
-  ways plus the same page again. The figures describe these scans only.
-  The numbers describe these scans; they are not a claim about other forms,
-  other pens or other cameras.
+* **Only one labeled physical document is available.** A, C, D and E are the
+  same page shot with different cameras and scanning apps; capture B has no
+  verified numeric ground truth. No independent form is available to establish
+  generalization.
+  The numbers describe these scans; they are not a claim about other forms or
+  other print styles or cameras.
 * **They are the shipped path.** `tools/training/evaluate.py` uses the same
   ONNX file that is in the APK and the same cell geometry `CellExtractor.kt`
   implements, so the figures describe the product rather than a side
   experiment. CI re-runs it on every push.
 * **The weak columns are known and structural.** `highway` amounts are eight
-  digits with leading zeros, which CTC can collapse (`15000000` reads as
-  `50000`). `serial` is small rubber-stamped Persian digits; its residual
-  confusions are pair-wise digit swaps. Neither is hidden behind an average.
+  digits with repeated zeros, which CTC can collapse (`15000000` has been read
+  as `50000`). Prefix beam decoding helps some sequences but does not restore a
+  leading digit unsupported by the model. `serial` has printed Persian digits
+  with residual confusions among visually similar classes. Neither is hidden
+  behind an average.
   `rownum` is not recognised at all — it is assigned from row position.
 * **Text columns are not in the table.** مبداء/مقصد are read by Tesseract against
   a closed vocabulary of six route names, which is a different problem with a
@@ -109,7 +117,8 @@ Run it yourself:
 ```bash
 pip install numpy opencv-python-headless onnxruntime
 python tools/training/evaluate.py --samples samples \
-    --model app/src/main/assets/models/digits_crnn.onnx --out eval/results.json
+    --model app/src/main/assets/models/digits_crnn.onnx --decoder beam \
+    --out eval/results.json
 ```
 
 ---

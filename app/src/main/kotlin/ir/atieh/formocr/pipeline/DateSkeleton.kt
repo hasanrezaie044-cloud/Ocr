@@ -6,16 +6,16 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Structural reader for the hand-written `YYYY/MM/DD` cells of this form.
+ * Structural reader for the printed `YYYY/MM/DD` cells of this form.
  *
  * ## Why the previous reader returned nothing
  * The pipeline had two readers for a date cell: Tesseract in PSM_SINGLE_LINE,
  * and the digit CRNN.  Neither can produce this cell:
  *
  *  * the CRNN has ten digit classes and no separator class, so it can never
- *    emit `1405/07/01`; and on this writer it also reads the dot-zero as `۶`
+ *    emit `1405/07/01`; and on this print style it also reads the dot-zero as `۶`
  *    or `که` and drops it entirely;
- *  * Tesseract in line mode needs the digits to form a line; this writer's
+ *  * Tesseract in line mode needs the digits to form a line; this form's
  *    zeros are 4-5 px dots between 15-17 px glyphs, so the line model discards
  *    them and the 8-digit regroup in [DateReader] then fails.
  *
@@ -32,7 +32,7 @@ import kotlin.math.roundToInt
  *     precondition: anything else returns null and the caller keeps the old
  *     path.
  *  2. Classify by measurement, not by engine: a component under 42 % of the
- *     median glyph height is the writer's dot-zero («۰»); a narrow stroke whose
+ * median glyph height is the printed dot-zero («۰»); a narrow stroke whose
  *     top-quarter centre of mass is more than 1.3 px away from its bottom
  *     quarter's is a straight stroke — left-leaning is «۱», right-leaning is
  *     the separator.
@@ -153,7 +153,7 @@ object DateSkeleton {
     private const val RULE_HEIGHT_FRAC = 0.50f
 
     /** Photo artefacts (pen streak, clip, shadow edge) are far larger than
-     *  any glyph of this writer; measured: the streak crossing one date cell
+     *  any glyph in this print style; measured: the streak crossing one date cell
      *  was 79x64 against a 24 px median glyph.  Anything above these bounds
      *  is dropped before run clustering, otherwise it glues the ten slots
      *  into eleven and the cell is refused. */
@@ -161,7 +161,7 @@ object DateSkeleton {
     private const val GLYPH_MAX_W_FRAC = 2.5f
 
     /** A component flat enough to be a broken rule remnant and wide enough
-     *  that no glyph of this writer could be it (measured: 45x2 and 52x2
+     *  that no glyph in this print style could be it (measured: 45x2 and 52x2
      *  horizontal fragments left by the border stripper, against glyphs
      *  17-26 px tall and at most 18 px wide).  Ratios of [ref] so the rule
      *  survives any page scale. */
@@ -580,7 +580,7 @@ object DateSkeleton {
      *  * **small cells** — the 924x2000 and 942x2040 captures produced
      *    100x31 .. 156x47 px cells and read 1 and 0 of 38 dates, while the same
      *    reader on 170x54 px cells reads 30 of 38.  At 31 px of cell height a
-     *    glyph is ~10 px and the writer's 3-4 px dot-zeros are two pixels: every
+     *    glyph is ~10 px and the 3-4 px printed dot-zeros are two pixels: every
      *    absolute constant in the segmenter ([MIN_AREA], [MIN_WIDTH]) is then
      *    within one pixel of the dot, and the component graph collapses.
      *  * **soft cells** — the same report logs "وضوح=۴۷۳" for the camera capture
@@ -591,7 +591,7 @@ object DateSkeleton {
      *
      * Both are handled the way the document-analysis literature handles them —
      * by *normalising* the crop before segmentation (size normalisation and
-     * sharpening are the standard stages of every handwriting pipeline; see the
+     * sharpening are standard OCR stages; see the
      * research note in `docs/SCANNER.md` §7) and by trying the alternatives in
      * order of cost rather than betting on one.
      *
@@ -624,7 +624,7 @@ object DateSkeleton {
         // 1. Size normalisation: the height at which the constants in this file
         //    were measured on the reference page (54 px cell, ~25 px glyphs).
         //    A very small cell gets a second, larger normalisation as well: at
-        //    34 px the writer's dot-zeros are two pixels across, and one
+        //    34 px the printed dot-zeros are two pixels across, and one
         //    interpolation to 64 px leaves them barely separable, while 96 px
         //    gives the component pass room to see them as dots at all.  Both are
         //    hypotheses; neither is trusted on its own (see [consensus]).
@@ -633,7 +633,7 @@ object DateSkeleton {
         // 2. Sharpening: the remedy for the soft camera capture.
         val sharp = ImageOps.unsharp(cell, UNSHARP_AMOUNT)
         out.add(prepare(sharp))
-        // 3. Sharpening plus a small rotation.  A hand-written row that sits a
+        // 3. Sharpening plus a small rotation. A skewed printed row that sits a
         //    couple of degrees off horizontal has no vertical projection valleys
         //    between the digits, and the ten slots become eight or twelve.
         for (d in doubleArrayOf(-3.0, 3.0)) out.add(prepare(ImageOps.rotate(sharp, d)))
@@ -728,7 +728,7 @@ object DateSkeleton {
     private fun decide(crnn: Crnn, tess: Char?): Decision? {
         val c = crnn.digit
         // «۰» and «۳» are checked before agreement, because agreement on them is
-        // not evidence: neither is a digit this writer puts in a date cell (the
+        // not evidence: neither is part of the digits printed in a date cell (the
         // zeros are dots, classified by size) and Tesseract's «۳» is its answer
         // for ۴/۲/۶.  Two engines agreeing on an impossible digit is still
         // impossible.
@@ -774,7 +774,7 @@ object DateSkeleton {
      * Geometry is [CellPreparer]'s: same margin constants, same max-normalised
      * ink, same centring.  The *resampling* is not: CellPreparer uses a box
      * average, which is right for a wide multi-digit cell and wrong for a
-     * 10x17 glyph blown up 2.6x — a box average turns the writer's thin strokes
+     * 10x17 glyph blown up 2.6x — a box average turns these thin printed strokes
      * into grey mush and the model then reads ۴ as ۳ and ۷ as ۰.  Measured on
      * the reference page: box average 15/38 exact, bilinear 27/38, bicubic
      * 36/38, Lanczos-3 37/38.  Lanczos-3 is therefore used here, implemented

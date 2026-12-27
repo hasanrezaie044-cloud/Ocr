@@ -8,17 +8,16 @@ so the numbers it prints describe the product, not a side experiment.
 
 What is measured
 ----------------
-* numeric cells: exact string match and per-digit accuracy, per column
+* numeric cells: exact match, positional digit accuracy and edit rate
 * dates: exact match after canonicalisation
 * text cells: exact match after Persian normalisation
 * rows: a row is correct only when every field the engine was asked for is right
 
 What is NOT claimed
 -------------------
-The four reference images are the entire dataset.  Two of them (C and D) are
-the same page photographed twice, so they are reported as one session.  Numbers
-below are therefore *within-dataset* figures and are not a claim about other
-forms, other pens or other cameras.  The report states this explicitly.
+The four labeled images are captures of one physical page, not four independent
+forms. Numbers below are therefore within-document figures and are not a claim
+about other forms, other print styles or other cameras.
 """
 import argparse
 import json
@@ -34,6 +33,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 # The geometry/ground-truth modules live next to this file.
 import grid_geometry as G  # noqa: E402
 import ground_truth as GT  # noqa: E402
+import metrics as M  # noqa: E402
+import ctc_decoding as CTCD  # noqa: E402
 
 PD = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹']
 RECOGNISED_COLUMNS = ['serial', 'toll', 'food', 'hotel', 'highway', 'hours', 'km']
@@ -68,8 +69,8 @@ def _strip_border_rules(d):
         of the cell height (the printed top/bottom rules);
       * vertical runs >= 72 % of the cell height, but only within the outer
         8 % of the width (the printed side rules).
-    Anything in the cell interior is handwritten ink and is never touched.
-    Measured on the three reference forms this keeps digits that touch the
+    Anything in the cell interior is printed entry ink and is never touched.
+    Measured on the available capture set this keeps digits that touch the
     rulings readable while removing lines that otherwise stretch or shift
     the shared ink bounding box.
     """
@@ -176,19 +177,13 @@ def _ascii_digits(s):
     return ''.join(out)
 
 
-def ctc_decode(logits):
-    """Greedy CTC decode + per-character posterior."""
-    idx = logits.argmax(-1)
-    out, confs = [], []
-    prev = -1
-    for t, v in enumerate(idx):
-        v = int(v)
-        if v != prev and v != 0:
-            out.append(str(v - 1))
-            e = np.exp(logits[t] - logits[t].max())
-            confs.append(float(e[v] / e.sum()))
-        prev = v
-    return ''.join(out), (float(np.mean(confs)) if confs else 0.0)
+def ctc_decode(logits, decoder='beam'):
+    """Decode a digit sequence with the selected CTC strategy."""
+    if decoder == 'beam':
+        return CTCD.prefix_beam_decode(logits)
+    if decoder != 'greedy':
+        raise ValueError('decoder must be greedy or beam')
+    return CTCD.greedy_decode(logits)
 
 
 # --------------------------------------------------------------------------- #
@@ -235,16 +230,15 @@ def warp_fixed(gray, sl0, sl1, x0, x1, out_h=CELL_OUT_H):
 
 # Clip-aware crop widening, mirrored by CellExtractor.kt (edgeInkMass).
 #
-# A handwritten digit that runs past the printed cell boundary is cut in half
+# A printed digit that runs past the cell boundary is cut in half
 # by the cell rectangle; fitting the CRNN canvas on the surviving fragments
 # misreads it.  The fix is two-pass: measure the stripped ink on a tight crop,
 # and when a non-trivial mass (> EDGE_INK_MIN fraction of the cell's ink) sits
 # in the outer two columns of an edge, re-warp with that side widened by
 # EDGE_PAD px — into the neighbouring cell, whose rulings the border-rule
 # stripper removes.  Kissing the edge with rule residue (mass <= 2 %) does not
-# widen: measured on the five reference pages that would pull neighbour ink
-# into cells that were already read correctly (sample A: serial 27 -> 22 with
-# a blind widen).
+# widen: blind widening pulled neighbour ink into cells that were already read
+# correctly (sample A: serial exact matches fell from 27 to 22).
 EDGE_PAD = 8
 EDGE_INK_MIN = 0.02
 EDGE_INK_MIN_PIXELS = 20
@@ -298,13 +292,14 @@ def main():
     ap.add_argument('--samples', default='samples')
     ap.add_argument('--model', default='app/src/main/assets/models/digits_crnn.onnx')
     ap.add_argument('--out', default='eval/results.json')
+    ap.add_argument('--decoder', choices=('greedy', 'beam'), default='beam')
     args = ap.parse_args()
 
     import onnxruntime as ort
     sess = ort.InferenceSession(args.model, providers=['CPUExecutionProvider'])
 
-    # A is the same physical page as C and D; E is the same page photographed
-    # again through CamScanner on 2026-12-08.  All four are the Form-A layout.
+    # A, C, D and E are captures of the same physical page. They are retained
+    # to compare image quality, but are one independent document.
     forms = {'A': GT.A_ROWS, 'C': GT.C_ROWS, 'D': GT.D_ROWS, 'E': GT.A_ROWS}
     files = {'A': 'SnapScanner 13-11-2026 18_51_5.jpg',
              'C': '۲۰۲۶۱۱۱۲_۲۳۳۵۴۷.jpg',
@@ -312,7 +307,9 @@ def main():
              'E': 'CamScanner ۲۰۲۶-۱۲-۰۸ ۲۲.۴۷.jpg'}
 
     per_form = {}
-    agg = defaultdict(lambda: {'n': 0, 'ok': 0, 'digits': 0, 'digit_ok': 0})
+    agg = defaultdict(lambda: {
+        'n': 0, 'ok': 0, 'digits': 0, 'digit_ok': 0, 'digit_edits': 0
+    })
     derived_rownum = {'n': 0, 'correct': 0}
 
     for tag, rows in forms.items():
@@ -325,19 +322,16 @@ def main():
             print('GRID FAILED for', tag)
             continue
         preds = {}
-        confs = {}
         for row, col, crop in cells:
             if col not in RECOGNISED_COLUMNS:
                 continue
             x = to_model_input(crop)
             if x is None:
                 preds[(row, col)] = ''
-                confs[(row, col)] = 0.0
                 continue
             logits = sess.run(None, {'input': x[None, None].astype(np.float32)})[0][0]
-            txt, conf = ctc_decode(logits)
+            txt = ctc_decode(logits, args.decoder)
             preds[(row, col)] = txt
-            confs[(row, col)] = conf
         per_form[tag] = {'rows': len(rows), 'cells': len(preds)}
         for i, g in enumerate(rows):
             for col in NUMERIC_COLUMNS:
@@ -354,17 +348,17 @@ def main():
                 expect = g.get(col)
                 if expect is None:
                     continue
-                # Ground truth is stored as integers (ASCII) while the network
-                # emits Persian digits, so both sides must be canonicalised
-                # before they can be compared.  Translating the *prediction*
-                # rather than formatting the truth also means an empty or
-                # garbled read is reported as wrong instead of raising.
-                e = str(int(expect))
+                # Integer truth is canonicalized, while serial strings retain
+                # leading zeroes because they are identifiers rather than amounts.
+                e = M.canonical_digit_truth(
+                    expect, preserve_leading_zeros=(col == 'serial')
+                )
                 a = _ascii_digits(preds[key])
                 agg[col]['n'] += 1
                 agg[col]['digits'] += len(e)
                 agg[col]['digit_ok'] += sum(
                     1 for j, ch in enumerate(e) if j < len(a) and a[j] == ch)
+                agg[col]['digit_edits'] += M.edit_distance(e, a)
                 if a == e:
                     agg[col]['ok'] += 1
         print('%s: %d cells decoded' % (tag, len(preds)), flush=True)
@@ -373,25 +367,32 @@ def main():
     total_ok = sum(v['ok'] for v in agg.values())
     total_d = sum(v['digits'] for v in agg.values())
     total_dok = sum(v['digit_ok'] for v in agg.values())
+    total_edits = sum(v['digit_edits'] for v in agg.values())
 
     report = {
         'model': args.model,
-        'dataset': 'five supplied reference scans (A, C, D and E are the same page)',
+        'dataset': 'four labeled captures (A, C, D and E) of one physical page',
+        'decoder': args.decoder,
+        'independent_physical_documents': 1,
+        'capture_document_groups': {'A': 'form-a', 'C': 'form-a', 'D': 'form-a', 'E': 'form-a'},
         'numeric_cells': total_n,
         'numeric_exact': None if total_n == 0 else round(total_ok / total_n, 4),
         'digit_exact': None if total_d == 0 else round(total_dok / total_d, 4),
+        'digit_error_rate': None if total_d == 0 else round(total_edits / total_d, 4),
         'rownum_derived': dict(derived_rownum),
         'per_column': {
             c: {'n': v['n'], 'correct': v['ok'],
                 'exact': round(v['ok'] / v['n'], 4) if v['n'] else None,
-                'digit_accuracy': round(v['digit_ok'] / v['digits'], 4) if v['digits'] else None}
+                'digit_accuracy': round(v['digit_ok'] / v['digits'], 4) if v['digits'] else None,
+                'digit_error_rate': round(v['digit_edits'] / v['digits'], 4)
+                if v['digits'] else None}
             for c, v in agg.items()
         },
         'per_form': per_form,
         'caveats': [
-            'A, C, D and E are four photographs of the same document; treat them as one session.',
-            'A is the reference session in the set; C, D and E are re-photographs of it.',
-            'Figures are within-dataset only and are not a claim of general accuracy.',
+            'A, C, D and E are four captures of one physical document; they are not independent test forms.',
+            'B has no hand-verified numeric ground truth and is excluded.',
+            'Figures are within-document only and are not a claim of general accuracy.',
             'Text columns are read by Tesseract + closed-vocabulary snapping and are '
             'reported separately; see eval/REPORT.md.',
             'rownum is derived from layout order (the printed form numbers its rows 1..N), '
@@ -403,11 +404,14 @@ def main():
         json.dump(report, f, indent=1, ensure_ascii=False)
 
     print('\n=== numeric recognition ===')
+    print('decoder          : %s' % args.decoder)
+    print('independent forms: 1 (all labeled captures are the same physical document)')
     print('cells            : %d' % total_n)
     if total_n:
         print('exact string     : %.1f%% (%d/%d)' % (100 * total_ok / total_n, total_ok, total_n))
     if total_d:
-        print('per digit        : %.1f%% (%d/%d)' % (100 * total_dok / total_d, total_dok, total_d))
+        print('position digit   : %.1f%% (%d/%d)' % (100 * total_dok / total_d, total_dok, total_d))
+        print('digit edit rate  : %.1f%% (%d/%d)' % (100 * total_edits / total_d, total_edits, total_d))
     if derived_rownum['n']:
         print('rownum (derived): %d/%d from layout order' % (derived_rownum['correct'], derived_rownum['n']))
     print('\nper column:')
@@ -417,9 +421,10 @@ def main():
         v = agg.get(c)
         if not v or not v['n']:
             continue
-        print('  %-9s exact %5.1f%%  digit %5.1f%%  n=%d'
+        print('  %-9s exact %5.1f%%  position %5.1f%%  edit-rate %5.1f%%  n=%d'
               % (c, 100 * v['ok'] / v['n'],
-                 100 * v['digit_ok'] / max(1, v['digits']), v['n']))
+                 100 * v['digit_ok'] / max(1, v['digits']),
+                 100 * v['digit_edits'] / max(1, v['digits']), v['n']))
     print('\nwrote', args.out)
 
 

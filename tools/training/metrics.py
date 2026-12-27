@@ -33,6 +33,23 @@ def edit_distance(a: str, b: str) -> int:
     return prev[-1]
 
 
+def canonical_digit_truth(value, preserve_leading_zeros: bool = False) -> str:
+    """Canonicalize numeric truth while optionally retaining identifier padding."""
+    digits = []
+    for char in str(value):
+        code = ord(char)
+        if "0" <= char <= "9":
+            digits.append(char)
+        elif 0x0660 <= code <= 0x0669:
+            digits.append(chr(ord("0") + code - 0x0660))
+        elif 0x06F0 <= code <= 0x06F9:
+            digits.append(chr(ord("0") + code - 0x06F0))
+    result = "".join(digits)
+    if not preserve_leading_zeros and result:
+        result = str(int(result))
+    return result
+
+
 def cer(pairs: list[Pair]) -> float:
     """Sum of edit distances over sum of reference lengths (micro-average)."""
     total_chars = sum(len(p.reference) for p in pairs)

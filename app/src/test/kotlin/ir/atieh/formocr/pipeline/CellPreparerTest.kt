@@ -88,5 +88,17 @@ class CellPreparerTest {
                 )
             }
         }
+
+        @Test
+        fun `edge ink measurement identifies a clipped digit side`() {
+            val cell = blankGray()
+            withInkBox(cell, 0, 16, 5, 39)
+            withInkBox(cell, 5, 20, 19, 35)
+
+            val (left, right) = CellPreparer.edgeInkMass(cell)
+
+            assertTrue("left crop edge should be widened for the clipped stroke: $left", left > 0.02f)
+            assertEquals(0f, right, 1e-6f)
+        }
     }
 }
