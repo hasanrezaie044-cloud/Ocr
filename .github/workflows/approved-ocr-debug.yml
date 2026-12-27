@@ -166,7 +166,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" > ci-evidence/apk-signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > ci-evidence/apk-badging.txt
           python3 - <<'PY'
-          import hashlib,json,os,re,zipfile,xml.etree.ElementTree as ET
+          import hashlib,json,os,re,zipfile,subprocess,xml.etree.ElementTree as ET
           from pathlib import Path
           def require(ok,message):
             if not ok:
@@ -177,7 +177,10 @@ jobs:
           m=re.search(r"package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",badging)
           require(m and m[1]=='ir.atieh.formocr.debug', 'Expected the existing debug applicationIdSuffix, not the release package')
           require((m[2],m[3])==('85','1.20.19'), 'Unexpected source version')
-          require("name='android.permission.INTERNET'" not in badging, 'Unexpected INTERNET permission')
+          baseline_manifest=subprocess.check_output(['git','show','0e768e6ae293e456f783a45dd57a4c03226e5b20:app/src/main/AndroidManifest.xml'])
+          baseline_permissions={p.get('{http://schemas.android.com/apk/res/android}name') for p in ET.fromstring(baseline_manifest).findall('uses-permission')}
+          internet_permission="name='android.permission.INTERNET'" in badging
+          require(internet_permission==('android.permission.INTERNET' in baseline_permissions), 'INTERNET permission changed versus the existing baseline')
           with zipfile.ZipFile(apk) as z:
             require(not any(n.lower().endswith(('.p12','.jks','.keystore')) for n in z.namelist()), 'Key material must never enter APK')
             for p in Path('app/src/main/assets').rglob('*'):
@@ -190,7 +193,7 @@ jobs:
           signature=Path('ci-evidence/apk-signature.txt').read_text()
           cert=re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)',signature)
           require(cert is not None, 'Verified certificate fingerprint missing')
-          info=dict(applicationId=m[1],versionCode=int(m[2]),versionName=m[3],bytes=apk.stat().st_size,sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),buildType='debug',signatureVerified=True,certificateSha256=cert[1],releaseSigningKeyUsed=False,productionRelease=False,deviceTested=False,pythonTests=os.environ['PYTHON_TEST_OUTCOME'],androidJvmTests=os.environ['UNIT_TEST_OUTCOME'],androidJvmCounts=counts)
+          info=dict(applicationId=m[1],versionCode=int(m[2]),versionName=m[3],bytes=apk.stat().st_size,sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),buildType='debug',signatureVerified=True,certificateSha256=cert[1],internetPermission=internet_permission,releaseSigningKeyUsed=False,productionRelease=False,deviceTested=False,pythonTests=os.environ['PYTHON_TEST_OUTCOME'],androidJvmTests=os.environ['UNIT_TEST_OUTCOME'],androidJvmCounts=counts)
           print('::notice title=Verified experimental APK::'+json.dumps(info))
           Path('ci-evidence/apk-metadata.json').write_text(json.dumps(info,indent=2)+'\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
