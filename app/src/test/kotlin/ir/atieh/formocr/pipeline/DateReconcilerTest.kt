@@ -31,9 +31,9 @@ class DateReconcilerTest {
             assertEquals(originals[it.index]!!.takeLast(2), value(it).normalized.takeLast(2))
         }
     }
-    @Test fun explicitHeaderWinsOverWrongMajority() {
+    @Test fun explicitOperatingHeaderWinsOverWrongYearInSameMonth() {
         val rows = (1..5).map { row(it, "1409/06/11") }.toMutableList()
-        val summary = DateReconciler.run(rows, "تاریخ گزارش ۱۴۰۵/۰۶")
+        val summary = DateReconciler.run(rows, "سال ۱۴۰۵ ماه شهریور")
         assertEquals(5, summary.corrected)
         assertTrue(rows.all { value(it).normalized == "1405/06/11" })
     }

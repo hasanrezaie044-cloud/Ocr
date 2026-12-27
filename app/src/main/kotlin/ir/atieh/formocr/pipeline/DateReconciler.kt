@@ -21,7 +21,13 @@ internal object DateReconciler {
         val votes = dates.groupingBy { it.take(7) }.eachCount()
         // Count ALL detected dates, not merely a confident minority. No ties/pluralities.
         val majority = votes.maxByOrNull { it.value }?.takeIf { it.value * 2 > dates.size }?.key
-        val context = HeaderYearCorrection.context(header) ?: majority?.let { it.take(4).toInt() to it.takeLast(2).toInt() }
+        val headerContext = HeaderYearCorrection.context(header)
+        val rowContext = majority?.let { it.take(4).toInt() to it.takeLast(2).toInt() }
+        // A header/month conflict is a review case, not permission to rewrite
+        // the operating month of a strict majority. Same-month year handling
+        // and all per-cell correction/validation rules below remain unchanged.
+        val context = if (headerContext != null && rowContext != null && headerContext.second != rowContext.second)
+            null else headerContext ?: rowContext
         val changed = context?.let { correct(rows, it) } ?: 0
         val monthKey = context?.let { key(it) }
         val remaining = if(monthKey == null) dates.size else rows.flatMap { it.fields.values }

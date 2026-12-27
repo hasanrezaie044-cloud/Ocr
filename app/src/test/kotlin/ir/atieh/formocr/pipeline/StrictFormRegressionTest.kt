@@ -69,9 +69,9 @@ class StrictFormRegressionTest {
         val value = "$year/$month/02"
         return FormRow(1, mapOf(col to FieldValue(col, 1, value, value, .9f)))
     }
-    @Test fun headerYearForcesNearbyWrongYearOnlyInMatchingMonthAndPreservesRaw() {
+    @Test fun operatingHeaderYearForcesNearbyWrongYearOnlyInMatchingMonthAndPreservesRaw() {
         val rows = mutableListOf(row(1409), row(1404), row(1409, "09"))
-        assertEquals(2, HeaderYearCorrection.apply(rows, "تاریخ گزارش ۱۴۰۵/۰۸"))
+        assertEquals(2, HeaderYearCorrection.apply(rows, "سال ۱۴۰۵ ماه آبان"))
         val value = rows.first().fields.values.single()
         assertEquals("1405/08/02", value.normalized)
         assertEquals("1409/08/02", value.raw)
