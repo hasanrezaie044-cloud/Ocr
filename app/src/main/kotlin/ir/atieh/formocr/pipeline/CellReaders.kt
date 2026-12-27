@@ -192,6 +192,12 @@ class DateReader(
         if (!CellPreparer.hasMeaningfulInk(cell) && !looksLikeDate(cell)) {
             return Result(null, "empty cell")
         }
+        // Diagnostic hashes only: no pixels/files exported and no recognition decision.
+        try {
+            AppLog.add(DateTessWitness.describeCell(row, cell))
+        } catch (cancelled: java.util.concurrent.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) { /* a diagnostic failure must never reject a date */ }
         // ---- structural decode first ------------------------------------
         val decoded = DateSkeleton.decode(cell, recognizer, singleChar)
         if (decoded == null) {

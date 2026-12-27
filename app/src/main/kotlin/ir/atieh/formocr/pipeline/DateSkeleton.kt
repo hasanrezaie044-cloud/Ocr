@@ -314,12 +314,16 @@ object DateSkeleton {
      */
     fun diagnose(cell: Gray): String {
         val parts = ArrayList<String>(8)
-        val primaryOutline = outlinePrepared(primaryPrep(cell))
-        parts.add("اصلی=${primaryOutline ?: "هیچ"}")
+        fun evidence(prep: Prepared): String {
+            val stats = SegmentationStats()
+            val outline = outlinePrepared(prep, stats)
+            return "${outline ?: "هیچ"}[stage=${stats.stage},raw=${stats.raw},filtered=${stats.filtered},run=${stats.run}]"
+        }
+        parts.add("اصلی=${evidence(primaryPrep(cell))}")
         var i = 0
         for (p in alternatives(cell)) {
             i++
-            parts.add("آ$i=${outlinePrepared(p) ?: "هیچ"}")
+            parts.add("آ$i=${evidence(p)}")
         }
         return "اندازه=${cell.w}×${cell.h}؛ " + parts.joinToString("، ")
     }
@@ -377,6 +381,8 @@ object DateSkeleton {
                     } else {
                         trace.append('c').append(crnn.digit ?: "-")
                         trace.append("/t").append(tess ?: "-")
+                        trace.append(DateTessWitness.glyphEvidence(crnn.digit, crnn.confidence,
+                            observedTess, alternate.digit, alternate.confidence))
                     }
                 }
             }
@@ -428,7 +434,11 @@ object DateSkeleton {
      * machine-printed date), and letting it through would shift every glyph to
      * the right of the defect and produce a plausible-looking wrong date.
      */
-    private fun slotsOf(cell: Gray, ink: FloatArray): List<Slot>? {
+    /** Observation only; optional so decoding keeps exactly the same guards. */
+    private class SegmentationStats(var stage: String = "no-ink", var raw: Int = 0,
+                                  var filtered: Int = 0, var run: Int = 0)
+
+    private fun slotsOf(cell: Gray, ink: FloatArray, stats: SegmentationStats? = null): List<Slot>? {
         var maxV = 0f
         for (v in ink) if (v > maxV) maxV = v
         if (maxV <= 1f) return null
@@ -445,6 +455,8 @@ object DateSkeleton {
             }
         // The median glyph height, as the fifth tallest component: see
         // REF_RANK for why the crop height must not enter into it.
+        stats?.raw = raw.size
+        stats?.stage = "too-few-components"
         if (raw.size < REF_RANK) return null
         val ref = raw.map { it.height }.sortedDescending()[REF_RANK - 1].toFloat()
         // Drop the photo artefacts before clustering: they sit inside the
@@ -469,10 +481,16 @@ object DateSkeleton {
         // (6 real cells).  Clustering at one glyph height therefore separates
         // them with a wide margin on both sides, and the reference page -- where
         // every cell is a single run of ten -- is bit-for-bit unaffected.
+        stats?.filtered = raw2.size
+        stats?.stage = "no-unique-ten-run"
         val comps = dateRun(raw2.sortedBy { it.centroidX }, ref) ?: return null
+        stats?.run = comps.size
+        stats?.stage = "slot-count"
         if (comps.size != 10) return null
         val bigs = comps.filter { it.height >= BIG_REL_FRAC * ref }
+        stats?.stage = "too-few-full-height-glyphs"
         if (bigs.size < 5) return null
+        stats?.stage = "ten-slots"
 
         val slots = ArrayList<Slot>(10)
         for (c in comps) {
@@ -561,8 +579,8 @@ object DateSkeleton {
         return null
     }
 
-    private fun outlinePrepared(prep: Prepared): String? {
-        val slots = slotsOf(prep.cell, prep.ink) ?: return null
+    private fun outlinePrepared(prep: Prepared, stats: SegmentationStats? = null): String? {
+        val slots = slotsOf(prep.cell, prep.ink, stats) ?: return null
         return buildString(10) {
             for (s in slots) append(
                 when (s) {
