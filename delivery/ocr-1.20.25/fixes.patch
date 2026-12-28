@@ -1,0 +1,277 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 7efcfb4..2245c59 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "ir.atieh.formocr"
+         minSdk = 26
+         targetSdk = 35
+-        versionCode = 90
+-        versionName = "1.20.24"
++        versionCode = 91
++        versionName = "1.20.25"
+ 
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         ndk {
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
+index 16d240a..99832b2 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
+@@ -59,7 +59,18 @@ class NumericReader(private val recognizer: DigitRecognizer) {
+         val cleanedReading = if (clean !== cell)
+             CellPreparer.toModelInput(clean)?.let { recognizer.recognize(it) } else null
+         val promoteCleaned = HoursCandidatePolicy.promote(originalReading, cleanedReading)
+-        val reading = if (promoteCleaned) cleanedReading else originalReading
++        val glyph = if (column.key == "hours") HoursGlyphEvidence.observe(cell) else null
++        val isolatedReading = glyph?.takeIf { it.supportsNine }?.let {
++            OcrInputEvidence.stage("hours-$row-detached-glyph", it.image)
++            CellPreparer.toModelInput(it.image)?.let { tensor -> recognizer.recognize(tensor) }
++        }
++        val selection = HoursCandidatePolicy.select(originalReading, cleanedReading, isolatedReading,
++            glyph?.supportsNine == true)
++        val reading = selection.reading
++        if(column.key == "hours") OcrInputEvidence.metadata("hours-$row-selection", mapOf(
++            "original" to originalReading.toString(), "cleaned" to cleanedReading.toString(),
++            "isolated" to isolatedReading.toString(), "geometry" to (glyph?.detail ?: "abstain"),
++            "selected" to reading?.text.orEmpty(), "shapeCorroborated" to "${selection.shapeCorroborated}"))
+         if (CellPreparer.isolatedNumericZero(cell)) {
+             val zero = NumericCellParser.parse("0", minOf(reading?.confidence ?: 0f, 0.60f),
+                 column, row, hasInk = true)?.copy(
+@@ -73,9 +84,9 @@ class NumericReader(private val recognizer: DigitRecognizer) {
+             column = column, row = row, hasInk = true
+         )
+         val evidence = NumericReadingEvidence.apply(value, reading?.text, reading?.perCharConfidence)
+-        val reviewed = if (clean !== cell) evidence?.copy(uncertain = true,
++        val reviewed = if (clean !== cell || selection.shapeCorroborated) evidence?.copy(uncertain = true,
+             note = listOfNotNull(evidence.note,
+-                "edge-rule challenger; original=${originalReading?.text.orEmpty()}; cleaned=${cleanedReading?.text.orEmpty()}; promoted=$promoteCleaned; verify image").joinToString("; ")) else evidence
++                "edge-rule challenger; original=${originalReading?.text.orEmpty()}; cleaned=${cleanedReading?.text.orEmpty()}; baselinePromoted=$promoteCleaned; isolated=${isolatedReading?.text.orEmpty()}; upperLoopRightTail=${glyph?.supportsNine}; shapeCorroborated=${selection.shapeCorroborated}; verify image").joinToString("; ")) else evidence
+         return Result(value = reviewed, blank = false, note = reviewed?.note)
+ 
+     }
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/HoursCandidatePolicy.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/HoursCandidatePolicy.kt
+index 5bd96e4..b67e6d6 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/HoursCandidatePolicy.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/HoursCandidatePolicy.kt
+@@ -10,4 +10,22 @@ internal object HoursCandidatePolicy {
+             cleaned.perCharConfidence.isNotEmpty() &&
+             cleaned.perCharConfidence.all { it >= .80f }
+     }
++    data class Selection(val reading: DigitRecognizer.Reading?, val shapeCorroborated: Boolean)
++    fun select(original: DigitRecognizer.Reading?, cleaned: DigitRecognizer.Reading?,
++        isolated: DigitRecognizer.Reading?, supportsNine: Boolean): Selection {
++        val baseline=if(promote(original,cleaned)) cleaned else original
++        fun digit(r: DigitRecognizer.Reading?) = r?.text?.map { ch ->
++            when(ch) { in '۰'..'۹' -> '0'+(ch-'۰'); in '٠'..'٩' -> '0'+(ch-'٠'); else -> ch }
++        }?.joinToString("")
++        // A correct-looking original9 is never demoted by another crop. This
++        // exception is narrowly 1-vs9, not generic highest-confidence voting.
++        if(!supportsNine || digit(baseline)!="1" ||
++            listOfNotNull(original,cleaned).any{digit(it) !in listOf("1","9")})return Selection(baseline,false)
++        val corroborated=listOfNotNull(cleaned,isolated).filter{
++            digit(it)=="9" && it.confidence>=.50f && it.perCharConfidence.size==1 &&
++                it.perCharConfidence[0]>=.50f
++        }.maxByOrNull{it.confidence} ?: return Selection(baseline,false)
++        return Selection(corroborated,true)
++    }
++
+ }
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/HoursGlyphEvidence.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/HoursGlyphEvidence.kt
+new file mode 100644
+index 0000000..e77973f
+--- /dev/null
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/HoursGlyphEvidence.kt
+@@ -0,0 +1,70 @@
++package ir.atieh.formocr.pipeline
++
++/** Hours-only challenger. No cell margins, resizing, or substitution of model labels.
++ * A single detached glyph is retained only when all other components are measured
++ * border rules or tiny specks. Multi-glyph numbers and touching rules abstain.
++ */
++internal object HoursGlyphEvidence {
++    data class Witness(val image: Gray, val supportsNine: Boolean, val detail: String)
++    private data class Part(val pixels: IntArray, val x0: Int, val y0: Int, val x1: Int, val y1: Int) {
++        val w get() = x1-x0+1
++        val h get() = y1-y0+1
++    }
++    private fun parts(mask: BooleanArray, w: Int, h: Int): List<Part> {
++        val seen=BooleanArray(mask.size); val result=ArrayList<Part>(); val queue=IntArray(mask.size)
++        for (start in mask.indices) {
++            if (!mask[start] || seen[start]) continue
++            var head=0; var end=1; queue[0]=start; seen[start]=true
++            var x0=w; var y0=h; var x1=0; var y1=0
++            while(head<end) {
++                val at=queue[head++]; val x=at%w; val y=at/w
++                x0=minOf(x0,x);x1=maxOf(x1,x);y0=minOf(y0,y);y1=maxOf(y1,y)
++                for (yy in maxOf(0,y-1)..minOf(h-1,y+1)) for (xx in maxOf(0,x-1)..minOf(w-1,x+1)) {
++                    val next=yy*w+xx
++                    if(mask[next] && !seen[next]) {seen[next]=true;queue[end++]=next}
++                }
++            }
++            result.add(Part(queue.copyOf(end),x0,y0,x1,y1))
++        }
++        return result
++    }
++    fun observe(cell: Gray): Witness? {
++        if(cell.w<12 || cell.h<12 || cell.data.size>100_000) return null
++        val ink=CellPreparer.inkMap(cell);val peak=ink.maxOrNull() ?: return null
++        if(peak<=14f)return null
++        val threshold=maxOf(14f,.28f*peak)
++        val all=parts(BooleanArray(ink.size){ink[it]>=threshold},cell.w,cell.h)
++        fun rule(c: Part) = (c.w>=.70f*cell.w && (c.y0<.16f*cell.h || c.y1>.84f*cell.h)) ||
++            (c.h>=.80f*cell.h && (c.x0<.16f*cell.w || c.x1>.84f*cell.w))
++        val glyphs=all.filter{!rule(it) && it.h>=.25f*cell.h && it.w>=4 && it.pixels.size>=12}
++        val main=glyphs.singleOrNull() ?: return null
++        if(all.any{it !== main && !rule(it) && it.pixels.size>maxOf(3f,.10f*main.pixels.size)})return null
++        val isolated=Gray.of(cell.w,cell.h)
++        // Retain original grayscale and immediate AA support, not a re-drawn digit.
++        for(at in main.pixels) {
++            val x=at%cell.w;val y=at/cell.w
++            for(yy in maxOf(0,y-1)..minOf(cell.h-1,y+1)) for(xx in maxOf(0,x-1)..minOf(cell.w-1,x+1))
++                isolated[xx,yy]=cell[xx,yy]
++        }
++        val nine=nineTopology(ink,cell.w,main,peak)
++        return Witness(isolated,nine,"detached glyph ${main.x0},${main.y0},${main.x1},${main.y1}; area=${main.pixels.size}; upper-loop/right-tail=$nine")
++    }
++    /** Corroboration only: a closed upper loop and long right descender.
++     * Never returns a text digit; an actual model9 is still required.
++     */
++    private fun nineTopology(ink: FloatArray, stride: Int, c: Part, peak: Float): Boolean {
++        if(c.h<10 || c.h<1.4f*c.w || c.h>3.5f*c.w)return false
++        val mask=BooleanArray(c.w*c.h){i->ink[(c.y0+i/c.w)*stride+c.x0+i%c.w]>=maxOf(14f,.44f*peak)}
++        val holes=parts(BooleanArray(mask.size){!mask[it]},c.w,c.h).filter{p->
++            p.x0>0 && p.y0>0 && p.x1<c.w-1 && p.y1<c.h-1
++        }
++        val hole=holes.singleOrNull() ?: return false
++        if(hole.y1>=.5f*c.h || hole.pixels.size>.20f*c.pixels.size)return false
++        val tail=mask.indices.filter{mask[it] && it/c.w>=.65f*c.h}
++        if(tail.size<3)return false
++        val holeX=hole.pixels.map{it%c.w}.average()
++        val tailX=tail.map{it%c.w}.average()
++        return tailX>=holeX+.20*c.w && tail.maxOf{it/c.w}>=c.h-2 &&
++            tail.maxOf{it%c.w}-tail.minOf{it%c.w}+1 <= .65f*c.w
++    }
++}
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt
+index 587f716..1a27bef 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt
+@@ -96,7 +96,7 @@ internal object OcrInputEvidence {
+             folder = File(root, "run-$started-${java.util.UUID.randomUUID()}").also { if (!it.mkdirs()) throw IOException("mkdir") }
+             prune()
+             put("page.json", json(mapOf("schema" to "2", "frameWidth" to "$width", "frameHeight" to "$height",
+-                "modelIdentity" to model, "version" to "1.20.24 (90)", "startedEpochMs" to "$started",
++                "modelIdentity" to model, "version" to "1.20.25 (91)", "startedEpochMs" to "$started",
+                 "scope" to "all columns/rows, all instrumented engine attempts, preprocessing and final reconciliation")), true)
+             put("capture.json", json(mapOf("status" to "running-or-interrupted", "complete" to "false")), true)
+         }
+diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/HoursCandidatePolicyTest.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/HoursCandidatePolicyTest.kt
+new file mode 100644
+index 0000000..4ebcbe3
+--- /dev/null
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/HoursCandidatePolicyTest.kt
+@@ -0,0 +1,40 @@
++package ir.atieh.formocr.pipeline
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class HoursCandidatePolicyTest {
++    private fun r(s:String,c:Float)=DigitRecognizer.Reading(s,c,floatArrayOf(c))
++    @Test fun lowAbsoluteCleanNineNeedsIndependentShapeEvidence() {
++        val original=r("۱",.347f);val cleaned=r("۹",.621f);val isolated=r("۸",.956f)
++        assertSame(original,HoursCandidatePolicy.select(original,cleaned,isolated,false).reading)
++        val selected=HoursCandidatePolicy.select(original,cleaned,isolated,true)
++        assertSame(cleaned,selected.reading);assertTrue(selected.shapeCorroborated)
++        assertEquals(.621f,selected.reading!!.confidence,0f)
++    }
++    @Test fun strongOriginalNineIsNotDemotedByWrongCleanOne() {
++        val original=r("۹",.998f)
++        assertSame(original,HoursCandidatePolicy.select(original,r("۱",.725f),r("۸",.99f),true).reading)
++    }
++    @Test fun twoCorrelatedOnesDoNotOverrideShapeAndActualDetachedModelNine() {
++        val isolated=r("۹",.997f)
++        assertSame(isolated,HoursCandidatePolicy.select(r("۱",.980f),r("۱",.966f),isolated,true).reading)
++    }
++    @Test fun topologyAloneNeverSynthesizesTextOrAcceptsUnreliableModel() {
++        val original=r("1",.99f);val cleaned=r("1",.98f)
++        assertSame(cleaned,HoursCandidatePolicy.select(original,cleaned,null,true).reading)
++        assertSame(cleaned,HoursCandidatePolicy.select(original,cleaned,r("9",.49f),true).reading)
++        assertSame(cleaned,HoursCandidatePolicy.select(original,cleaned,r("8",.99f),true).reading)
++    }
++    @Test fun multiDigitNumbersAndZeroRemainOutsideException() {
++        for(text in listOf("0","10","01","19","8")) {
++            val original=r(text,.99f)
++            assertSame(original,HoursCandidatePolicy.select(original,null,r("9",.999f),true).reading)
++        }
++    }
++    @Test fun missingEvidencePreservesLegacySelectionAndNullSafety() {
++        assertNull(HoursCandidatePolicy.select(null,null,null,false).reading)
++        val original=r("1",.70f);val cleaned=r("9",.95f)
++        assertSame(cleaned,HoursCandidatePolicy.select(original,cleaned,null,false).reading)
++    }
++}
+diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/HoursGlyphEvidenceTest.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/HoursGlyphEvidenceTest.kt
+new file mode 100644
+index 0000000..770cf4d
+--- /dev/null
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/HoursGlyphEvidenceTest.kt
+@@ -0,0 +1,58 @@
++package ir.atieh.formocr.pipeline
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class HoursGlyphEvidenceTest {
++    private fun frame(): Gray = Gray.of(100,60).also { g ->
++        for(x in 0 until g.w){g[x,0]=0;g[x,g.h-1]=0}
++        for(y in 0 until g.h){g[0,y]=0;g[g.w-1,y]=0}
++    }
++    private fun nine(): Gray = frame().also { g ->
++        for(y in 12..21) for(x in 59..69)
++            if(y<=14 || y>=19 || x<=61 || x>=67)g[x,y]=0
++        for(y in 20..36)for(x in 67..69)g[x,y]=0
++    }
++    @Test fun loopAndRightDescenderCorroborateWithoutChangingSourceOrDimensions() {
++        val g=nine();val before=g.data.copyOf();val w=HoursGlyphEvidence.observe(g)
++        assertNotNull(w);assertTrue(w!!.supportsNine)
++        assertArrayEquals(before,g.data);assertEquals(g.w,w.image.w);assertEquals(g.h,w.image.h)
++        assertEquals(255,w.image[0,0]);assertEquals(0,w.image[68,34])
++    }
++    @Test fun straightOneNeverAcquiresAnInventedLoop() {
++        val g=frame();for(y in 12..36)for(x in 67..69)g[x,y]=0
++        assertFalse(HoursGlyphEvidence.observe(g)?.supportsNine == true)
++    }
++    @Test fun compactZeroIsNotNine() {
++        val g=frame();for(y in 24..28)for(x in 60..64)if(x==60||x==64||y==24||y==28)g[x,y]=0
++        assertFalse(HoursGlyphEvidence.observe(g)?.supportsNine == true)
++    }
++    @Test fun loopWithoutDescenderIsNotNine() {
++        val g=frame();for(y in 12..32)for(x in 59..69)if(y<15||y>29||x<62||x>66)g[x,y]=0
++        assertFalse(HoursGlyphEvidence.observe(g)?.supportsNine == true)
++    }
++    @Test fun leftDescenderIsNotRightDescender() {
++        val g=frame();for(y in 12..21)for(x in 59..69)if(y<=14||y>=19||x<=61||x>=67)g[x,y]=0
++        for(y in 20..36)for(x in 59..61)g[x,y]=0
++        assertFalse(HoursGlyphEvidence.observe(g)?.supportsNine == true)
++    }
++    @Test fun tenKeepsItsSecondGlyphRatherThanSilentlyDroppingZero() {
++        val g=frame();for(y in 12..36)for(x in 55..57)g[x,y]=0
++        for(y in 24..29)for(x in 72..76)g[x,y]=0
++        assertNull(HoursGlyphEvidence.observe(g))
++    }
++    @Test fun tinySpeckDoesNotBecomeSecondDigitButSubstantialCompanionAbstains() {
++        val g=nine();g[20,25]=0
++        assertTrue(HoursGlyphEvidence.observe(g)?.supportsNine == true)
++        for(y in 20..35)for(x in 20..25)g[x,y]=0
++        assertNull(HoursGlyphEvidence.observe(g))
++    }
++    @Test fun glyphJoinedToRuleAbstainsRatherThanCuttingBlindMargin() {
++        val g=nine();for(x in 69 until g.w)g[x,20]=0
++        assertNull(HoursGlyphEvidence.observe(g))
++    }
++    @Test fun blankAndOversizedCellsAbstain() {
++        assertNull(HoursGlyphEvidence.observe(Gray.of(100,60)))
++        assertNull(HoursGlyphEvidence.observe(Gray.of(500,500)))
++    }
++}
