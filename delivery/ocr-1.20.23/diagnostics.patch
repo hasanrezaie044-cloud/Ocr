@@ -1,0 +1,1023 @@
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -13,8 +13,8 @@
+         applicationId = "ir.atieh.formocr"
+         minSdk = 26
+         targetSdk = 35
+-        versionCode = 88
+-        versionName = "1.20.22"
++        versionCode = 89
++        versionName = "1.20.23"
+ 
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         ndk {
+--- a/app/src/main/kotlin/ir/atieh/formocr/FormOcrApp.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/FormOcrApp.kt
+@@ -79,6 +79,7 @@
+         // Before anything else: capture crashes with their stack trace, so a
+         // user who only has the phone in hand can still hand us evidence.
+         CrashLog.install(this)
++        ir.atieh.formocr.pipeline.OcrInputEvidence.initialize(noBackupFilesDir)
+         ir.atieh.formocr.pipeline.CornerDetectorOnnx.initialize(assets)
+         com.zynksoftware.documentscanner.ui.components.scansurface.CameraSessionRecovery.installLogger {
+             ir.atieh.formocr.pipeline.AppLog.add(it)
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CornerDetectorOnnx.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CornerDetectorOnnx.kt
+@@ -40,6 +40,10 @@
+                     val floats = FloatArray(pixels.size*3)
+                     for(c in 0..2) for(i in pixels.indices)
+                         floats[c*pixels.size+i] = ((pixels[i] shr (16-8*c)) and 255)/255f
++                    OcrInputEvidence.sourceInfo("corner-engine", mapOf("engine" to "onnxruntime", "asset" to "docaligner_heatmap.onnx",
++                        "modelSha256" to java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) },
++                        "shape" to "1,3,256,256", "normalization" to "RGB [0,1] CHW", "inputFormat" to "float32 big-endian"))
++                    OcrInputEvidence.sourcePayload("corner.input.f32be") { out -> val d = java.io.DataOutputStream(out); for (v in floats) d.writeFloat(v) }
+                     OnnxTensor.createTensor(env,FloatBuffer.wrap(floats),longArrayOf(1,3,256,256)).use { tensor ->
+                         session.run(mapOf(input.key to tensor)).use { result ->
+                             val output = result.get("heatmap").orElseThrow { IllegalStateException("heatmap output missing") } as OnnxTensor
+@@ -47,6 +51,8 @@
+                             require(shape.size == 4 && shape[0] == 1L && shape[1] == 4L)
+                             val data = FloatArray(shape.fold(1L) { a,b -> a*b }.toInt())
+                             output.floatBuffer.get(data)
++                            OcrInputEvidence.sourcePayload("corner.output.f32be") { out -> val d = java.io.DataOutputStream(out); for (v in data) d.writeFloat(v) }
++                            OcrInputEvidence.sourceInfo("corner-output", mapOf("shape" to shape.joinToString()))
+                             CaptureHeatmapDecoder.decode(data,shape[3].toInt(),shape[2].toInt(),bitmap.width,bitmap.height)
+                                 ?.map { Point(it.first,it.second) }
+                                 ?: error("heatmap low confidence/nonfinite or duplicate peaks")
+@@ -55,7 +61,7 @@
+                 }
+             }
+         } catch(e: kotlinx.coroutines.CancellationException) { throw e }
+-        catch(e: Exception) { AppLog.add("onnx_failed → classical CV: ${e.message}",e); null }
++        catch(e: Exception) { OcrInputEvidence.sourceInfo("corner-failure", mapOf("error" to e.stackTraceToString())); AppLog.add("onnx_failed → classical CV: ${e.message}",e); null }
+         catch(e: LinkageError) { AppLog.add("onnx_failed → classical CV: runtime unavailable",e); null }
+     }
+ }
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/DigitRecognizer.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/DigitRecognizer.kt
+@@ -114,9 +114,12 @@
+      */
+     @Synchronized
+     fun recognize(ink: FloatArray): Reading? {
+-        val s = session ?: return null
++        val evidence = OcrInputEvidence.input("digits-crnn/onnxruntime", tensor = ink, shape = "1,1,32,128",
++            settings = mapOf("model" to modelIdentity, "normalization" to "ink-positive [0,1]", "decoder" to "greedy CTC blank=0 Persian digits 1..10"))
++        val s = session ?: run { OcrInputEvidence.output(evidence, null, error = loadError ?: "engine unavailable"); return null }
+         require(ink.size == INPUT_H * INPUT_W) { "expected ${INPUT_H * INPUT_W} floats" }
+         val shape = longArrayOf(1, 1, INPUT_H.toLong(), INPUT_W.toLong())
++        try {
+         OnnxTensor.createTensor(env, FloatBuffer.wrap(ink), shape).use { tensor ->
+             s.run(mapOf("input" to tensor)).use { result ->
+                 @Suppress("UNCHECKED_CAST")
+@@ -124,9 +127,12 @@
+                 // logits: [1][T][N_CLASSES] -> greedy CTC decode
+                 val frames = logits[0]
+                 val reading = ctcGreedy(frames)
+-                OcrInputEvidence.model(ink, frames, reading)
++                OcrInputEvidence.output(evidence, reading?.text, "${reading?.confidence}; perCharacter=${reading?.perCharConfidence?.joinToString()}", frames)
+                 return reading
+             }
++        }
++        } catch (t: Throwable) {
++            OcrInputEvidence.output(evidence, null, error = t.stackTraceToString()); throw t
+         }
+     }
+ 
+--- /dev/null
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/EvidenceImages.kt
+@@ -0,0 +1,14 @@
++package ir.atieh.formocr.pipeline
++
++import android.graphics.Bitmap
++
++/** Lossless witness of decoded color pixels; not a new OCR preparation. */
++internal object EvidenceImages {
++    fun bitmap(name: String, bitmap: Bitmap) {
++        OcrInputEvidence.sourceInfo(name, mapOf("width" to "${bitmap.width}", "height" to "${bitmap.height}",
++            "bitmapConfig" to "${bitmap.config}", "colorSpace" to "${bitmap.colorSpace}",
++            "hasAlpha" to "${bitmap.hasAlpha()}", "density" to "${bitmap.density}",
++            "representation" to "lossless PNG of decoded pixels; encoded original kept separately when available"))
++        OcrInputEvidence.sourcePayload("$name.png") { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
++    }
++}
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/ImageLoader.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/ImageLoader.kt
+@@ -93,6 +93,8 @@
+                 )
+             }
+             val mime = context.contentResolver.getType(uri)
++            OcrInputEvidence.source(context.noBackupFilesDir, "gallery-or-share", staging,
++                mapOf("mime" to mime.orEmpty(), "pageIndex" to "$pageIndex", "targetWidth" to "$targetWidth"))
+             val isPdf = mime == "application/pdf" || looksLikePdf(staging)
+             if (isPdf) {
+                 val rendered = renderPdfPage(context, staging, targetWidth, pageIndex)
+@@ -291,6 +293,8 @@
+                 Runtime.getRuntime().maxMemory(), opts.outWidth, opts.outHeight, width
+             )
+         )
++        OcrInputEvidence.sourceInfo("decoder", mapOf("headerWidth" to "${opts.outWidth}", "headerHeight" to "${opts.outHeight}",
++            "mime" to opts.outMimeType.orEmpty(), "workingWidth" to "$width", "decoder" to if (Build.VERSION.SDK_INT >= 28) "ImageDecoder" else "BitmapFactory"))
+         val bmp = decodeToWidth(file, width, opts.outWidth, opts.outHeight) ?: return null
+         val rotation = readExifRotationFile(file)
+         return finish(bmp, rotation, width)
+@@ -400,6 +404,8 @@
+     }
+ 
+     private fun finish(src: Bitmap, rotationDegrees: Int, targetWidth: Int): Loaded {
++        EvidenceImages.bitmap("decoded-before-orientation", src)
++        OcrInputEvidence.sourceInfo("orientation", mapOf("appliedRotationDegrees" to "$rotationDegrees"))
+         var bmp = src
+         if (rotationDegrees % 360 != 0) {
+             val m = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+@@ -416,13 +422,14 @@
+             if (scaled !== bmp) bmp.recycle()
+             bmp = scaled
+         }
++        EvidenceImages.bitmap("upright-working-color", bmp)
+         val argb = IntArray(bmp.width * bmp.height)
+         bmp.getPixels(argb, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+         val w = bmp.width
+         val h = bmp.height
+         bmp.recycle()
+         return Loaded(
+-            gray = ImageOps.fromArgb(argb, w, h),
++            gray = ImageOps.fromArgb(argb, w, h).also { OcrInputEvidence.sourceStage("decoded-gray", it) },
+             originalWidth = ow,
+             originalHeight = oh
+         )
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
+@@ -242,6 +242,33 @@
+         confirmed: TableGeometry? = null,
+         geometrySnapshot: GeometryRunSnapshot? = null
+     ): Outcome? {
++        OcrInputEvidence.beginPage(page.w, page.h, recognizer.modelIdentity)
++        var status = "error"
++        var error = ""
++        try {
++            OcrInputEvidence.stage("input", page)
++            OcrInputEvidence.metadata("engines", diagnostics().toMap() + mapOf(
++                "alreadyRectified" to "$alreadyRectified", "geometrySnapshot" to geometrySnapshot.toString(),
++                "androidSdk" to "${android.os.Build.VERSION.SDK_INT}", "device" to "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
++                "abi" to android.os.Build.SUPPORTED_ABIS.joinToString(),
++                "heapMaxBytes" to "${Runtime.getRuntime().maxMemory()}",
++                "ort" to ai.onnxruntime.OrtEnvironment.getEnvironment().version))
++            val outcome = processObserved(page, alreadyRectified, confirmed, geometrySnapshot)
++            outcome?.let { OcrInputEvidence.document(it.document) }
++            status = if (outcome == null) "no-outcome" else "completed"
++            return outcome
++        } catch (t: Throwable) {
++            status = if (t is java.util.concurrent.CancellationException) "cancelled" else "error"
++            error = t.stackTraceToString()
++            throw t
++        } finally {
++            OcrInputEvidence.metadata("run-log", mapOf("lines" to AppLog.snapshot().joinToString("\n")))
++            OcrInputEvidence.finishPage(status, error)
++        }
++    }
++
++    private fun processObserved(page: Gray, alreadyRectified: Boolean, confirmed: TableGeometry?,
++        geometrySnapshot: GeometryRunSnapshot?): Outcome? {
+         // A legacy geometry argument is a candidate only, never proof of frame identity.
+         val boundConfirmed = geometrySnapshot?.geometryFor(GeometryFrame.of(page))?.takeIf { it.confirmed }
+         if (confirmed != null && boundConfirmed == null) AppLog.add("هندسه: نامزد بدون هویت دقیق فریم؛ تشخیص عادی")
+@@ -459,6 +486,8 @@
+         // The page is chosen; nothing below needs the scorer.
+         runCatching { layout?.close() }
+         val deskewed = best.page
++        OcrInputEvidence.stage("upright", upright)
++        OcrInputEvidence.stage("deskewed", deskewed)
+         var grid = best.grid
+ 
+         // ---- a confirmed lattice wins over anything detected here ---------
+@@ -664,7 +693,9 @@
+         val rowsOut = ArrayList<FormRow>()
+         val geometryCells = LinkedHashMap<String, CellRect>()
+ 
+-        OcrInputEvidence.beginPage(deskewed.w, deskewed.h, recognizer.modelIdentity)
++        OcrInputEvidence.metadata("grid", mapOf("grid" to grid.toString(), "columns" to grid.columns.toString(),
++            "rowTops" to grid.rowTops.joinToString(), "columnBounds" to grid.columnBounds.joinToString(),
++            "headerRows" to "$headerRows"))
+         val rowBands = LinkedHashMap<Int, CellRect>()
+         try {
+         for (rowIndex in 1..(grid.rows - headerRows)) {
+@@ -752,7 +783,7 @@
+             rowsOut.add(FormRow(index = rowIndex, fields = values))
+         }
+ 
+-        } finally { OcrInputEvidence.finishPage() }
++        } finally { OcrInputEvidence.endCell(null) }
+ 
+         // Read only above the table, not dates in the data rows themselves.
+         val headerContext = if (grid.rowTops.first() > 16) {
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt
+@@ -1,30 +1,29 @@
+ package ir.atieh.formocr.pipeline
+ 
+-import java.io.ByteArrayOutputStream
+-import java.io.DataOutputStream
+-import java.io.File
+-import java.io.OutputStream
++import java.io.*
+ import java.security.MessageDigest
+ import java.util.zip.ZipEntry
+ import java.util.zip.ZipOutputStream
+ 
+-/** Explicitly armed, local-only observations. Never used by a recognition decision. */
++/** Automatic, private, bounded observations. Never consulted by recognition decisions.
++ * All calls are synchronous: a tensor is persisted before the engine receives it.
++ * Owner thread prevents diagnostics/self-tests or another scan contaminating a run.
++ */
+ internal object OcrInputEvidence {
+-    private const val LIMIT = 32L * 1024 * 1024
+-    private var armed: File? = null
++    private const val LIMIT = 128L * 1024 * 1024
++    private const val TOTAL_LIMIT = 512L * 1024 * 1024
++    private var root: File? = null
+     private var folder: File? = null
+     private var active = false
+     private var bytes = 0L
++    private var calls = 0
+     private var events = 0
+-    private var calls = 0
+-    private var limited = false
++    private var omitted = 0
++    private var failures = 0
++    private var started = 0L
+     private val owner = ThreadLocal<Boolean>()
+     private val cell = ThreadLocal<String>()
+-    private val selected = mapOf(
+-        "hours" to setOf(1, 3, 6, 16),
+-        "date" to setOf(3, 4, 5, 16, 26, 28, 31, 39)
+-    )
+-    internal fun selected(key: String, row: Int) = row in selected[key].orEmpty()
++    internal fun selected(key: String, row: Int) = key.isNotBlank() && row >= 0
+     internal fun quote(s: String): String = "\"" + buildString {
+         for (c in s) when (c) {
+             '\\' -> append("\\\\")
+@@ -41,100 +40,237 @@
+     private fun json(values: Map<String, String>) = values.entries.joinToString(",", "{", "}") {
+         quote(it.key) + ":" + quote(it.value)
+     }.toByteArray(Charsets.UTF_8)
+-    private fun put(name: String, data: ByteArray) {
++    private inline fun observe(block: () -> Unit) {
++        try { block() } catch (_: IOException) { failures++ }
++        catch (_: SecurityException) { failures++ }
++        catch (e: RuntimeException) { if (e is java.util.concurrent.CancellationException) throw e; failures++ }
++    }
++    private fun write(name: String, size: Long, reserved: Boolean = false, block: (OutputStream) -> Unit) {
+         val dst = folder ?: return
+-        if (bytes + data.size > LIMIT) { limited = true; return }
++        if (!reserved && bytes + size > LIMIT) { omitted++; return }
+         val file = File(dst, name)
+         file.parentFile?.mkdirs()
+-        file.writeBytes(data)
+-        bytes += data.size
+-    }
+-    /** Suppress observation IO failures only; never suppress errors/cancellation from OCR. */
+-    private inline fun observe(block: () -> Unit) {
+-        try { block() } catch (_: java.io.IOException) { limited = true }
+-        catch (_: SecurityException) { limited = true }
+-    }
+-    @Synchronized fun arm(cache: File) {
+-        check(!active) { "An evidence capture is running" }
+-        val dst = File(cache, "ocr-input-evidence")
+-        check(!dst.exists() || dst.deleteRecursively()) { "Cannot clear previous evidence" }
+-        check(dst.mkdirs()) { "Cannot create evidence directory" }
+-        folder = dst; armed = dst; bytes = 0; calls = 0; events = 0; limited = false
+-    }
++        val temp = File(file.parentFile, file.name + ".part")
++        try {
++            temp.outputStream().buffered().use(block)
++            if (!temp.renameTo(file)) throw IOException("Evidence rename failed")
++            bytes += size
++        } finally { temp.delete() }
++    }
++    private fun put(name: String, data: ByteArray, reserved: Boolean = false) =
++        write(name, data.size.toLong(), reserved) { it.write(data) }
++    private fun gray(name: String, image: Gray) {
++        val header = "P5\n${image.w} ${image.h}\n255\n".toByteArray(Charsets.US_ASCII)
++        write(name, header.size.toLong() + image.data.size) { it.write(header); it.write(image.data) }
++        put("$name.json", json(mapOf("width" to "${image.w}", "height" to "${image.h}",
++            "format" to "PGM P5; uint8 grayscale; 0=black 255=white; row-major; stride=width")))
++    }
++    @Synchronized fun initialize(storage: File) {
++        observe { root = File(storage, "ocr-evidence-v2").also { it.mkdirs() } }
++    }
++    /** Compatibility for callers/tests; production never needs an arm action. */
++    @Synchronized fun arm(storage: File) { initialize(storage) }
+     @Synchronized fun clear() {
+         check(!active) { "An evidence capture is running" }
+-        folder?.let { check(!it.exists() || it.deleteRecursively()) }
+-        folder = null; armed = null
++        root?.let { check(!it.exists() || it.deleteRecursively()) }
++        folder = null
++    }
++    private fun prune() {
++        val dirs = root?.listFiles()?.filter { it.isDirectory && it.name.startsWith("run-") }
++            ?.sortedByDescending { it.name }.orEmpty()
++        var total = 0L
++        for ((i, dir) in dirs.withIndex()) {
++            val size = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
++            total += size
++            if (i >= 10 || (total > TOTAL_LIMIT && i > 0)) dir.deleteRecursively()
++        }
+     }
+     @Synchronized fun beginPage(width: Int, height: Int, model: String = "test") {
+-        owner.remove(); cell.remove()
+-        if (armed == null || active) return
+-        armed = null; active = true; owner.set(true)
+-        observe { put("page.json", json(mapOf("schema" to "1", "frameWidth" to "$width",
+-            "frameHeight" to "$height", "modelIdentity" to model, "version" to "1.20.22 (88)",
+-            "tensor" to "float32 big-endian [1,1,32,128], ink-positive",
+-            "scope" to "one recognition page; selected hours/date cells only; no OCR changes"))) }
++        if (active || root == null) return
++        owner.set(true); cell.remove(); active = true
++        folder = null
++        bytes = 0; calls = 0; events = 0; omitted = 0; failures = 0; started = System.currentTimeMillis()
++        observe {
++            root!!.mkdirs()
++            folder = File(root, "run-$started-${java.util.UUID.randomUUID()}").also { if (!it.mkdirs()) throw IOException("mkdir") }
++            prune()
++            put("page.json", json(mapOf("schema" to "2", "frameWidth" to "$width", "frameHeight" to "$height",
++                "modelIdentity" to model, "version" to "1.20.23 (89)", "startedEpochMs" to "$started",
++                "scope" to "all columns/rows, all instrumented engine attempts, preprocessing and final reconciliation")), true)
++            put("capture.json", json(mapOf("status" to "running-or-interrupted", "complete" to "false")), true)
++        }
++    }
++    @Synchronized fun stage(name: String, image: Gray) {
++        if (owner.get() != true) return
++        observe { gray("stages/${safe(name)}.pgm", image) }
++    }
++    private fun safe(s: String) = s.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(100)
++    @Synchronized fun metadata(name: String, values: Map<String, String>) {
++        if (owner.get() == true) observe { put("${safe(name)}.json", json(values)) }
++    }
++    /** Import/capture witnesses are saved separately before OCR, including failed decodes.
++     * Each source has its own ID; no implicit pixel/frame matching is asserted.
++     */
++    @Synchronized fun source(storage: File, kind: String, source: File?, values: Map<String, String> = emptyMap()) {
++        if (active) return
++        initialize(storage)
++        observe {
++            val dir = File(root, "source-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}")
++            dir.mkdirs()
++            // Bounded separate source history, no paths/URIs or unrelated device files.
++            root?.listFiles()?.filter { it.name.startsWith("source-") }?.sortedByDescending { it.name }
++                ?.drop(3)?.forEach { it.deleteRecursively() }
++            File(dir, "source.json").writeBytes(json(values + mapOf("kind" to kind,
++                "originalBytes" to "${source?.length() ?: 0}", "originalCaptured" to (values["originalCaptured"] ?: "${source != null && source.length() <= 32L*1024*1024}"),
++                "association" to "chronological source witness; compare image hashes, not an asserted OCR frame identity")))
++            if (source != null && source.length() <= 32L*1024*1024) source.copyTo(File(dir, "original.bin"))
++        }
++    }
++    @Synchronized fun sourceImage(storage: File, image: Gray, values: Map<String, String>) {
++        if (active) return
++        initialize(storage)
++        observe {
++            val dir = root?.listFiles()?.filter { it.name.startsWith("source-") }?.maxByOrNull { it.name } ?: return
++            val header = "P5\n${image.w} ${image.h}\n255\n".toByteArray(Charsets.US_ASCII)
++            File(dir, "decoded-gray.pgm").outputStream().use { it.write(header); it.write(image.data) }
++            File(dir, "decoded.json").writeBytes(json(values + mapOf("width" to "${image.w}", "height" to "${image.h}",
++                "format" to "PGM P5 uint8 grayscale 0=black 255=white")))
++        }
++    }
++    @Synchronized fun sourcePayload(name: String, write: (OutputStream) -> Unit) {
++        if (active) return
++        observe {
++            val dir = root?.listFiles()?.filter { it.name.startsWith("source-") }?.maxByOrNull { it.name } ?: return
++            val file = File(dir, name.replace(Regex("[^a-zA-Z0-9_.-]"), "_").replace("..", "_").take(120))
++            val existing = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
++            var size = 0L
++            try {
++                file.outputStream().buffered().use { raw ->
++                    val bounded = object : OutputStream() {
++                        override fun write(b: Int) { checkSize(1); raw.write(b) }
++                        override fun write(b: ByteArray, off: Int, len: Int) { checkSize(len); raw.write(b,off,len) }
++                        private fun checkSize(n: Int) { size += n; if (size > 32L*1024*1024 || existing + size > 128L*1024*1024) throw IOException("Source artifact exceeds 32 MiB or source history entry exceeds 128 MiB") }
++                    }
++                    write(bounded)
++                }
++            } catch (e: IOException) {
++                file.delete()
++                File(dir, "${safe(name)}-failure.txt").writeText(e.toString())
++            }
++        }
++    }
++    @Synchronized fun sourceStage(name: String, image: Gray) {
++        sourcePayload("${safe(name)}.pgm") { out ->
++            out.write("P5\n${image.w} ${image.h}\n255\n".toByteArray(Charsets.US_ASCII)); out.write(image.data)
++        }
++    }
++    @Synchronized fun sourceInfo(name: String, values: Map<String,String>) {
++        sourcePayload("${safe(name)}.json") { it.write(json(values)) }
+     }
+     @Synchronized fun beginCell(key: String, row: Int, image: Gray, rect: CellRect? = null) {
+-        cell.remove()
+-        if (owner.get() != true || !selected(key, row)) return
+-        val id = "${key}_$row"; cell.set(id)
+-        observe {
+-            val header = "P5\n${image.w} ${image.h}\n255\n".toByteArray(Charsets.US_ASCII)
+-            put("$id/crop.pgm", header + image.data)
+-            put("$id/geometry.json", json(mapOf("rect" to rect.toString(), "width" to "${image.w}", "height" to "${image.h}")))
++        if (owner.get() != true) return
++        cell.set("${safe(key)}_$row")
++        observe {
++            gray("${cell.get()}/crop.pgm", image)
++            put("${cell.get()}/geometry.json", json(mapOf("rect" to rect.toString(), "coordinateFrame" to "stages/deskewed.pgm")))
+         }
+     }
+     @Synchronized fun endCell(value: FieldValue?) {
+         val id = cell.get()
+-        try {
+-            if (id != null) observe { put("$id/value.json", json(mapOf(
+-                "raw" to value?.raw.orEmpty(), "normalizedBeforePageReconciliation" to value?.normalized.orEmpty(),
+-                "uncertain" to value?.uncertain.toString(), "note" to value?.note.orEmpty()))) }
+-        } finally { cell.remove() }
++        try { if (owner.get() == true && id != null) observe { put("$id/value.json", json(mapOf(
++            "raw" to value?.raw.orEmpty(), "normalizedBeforePageReconciliation" to value?.normalized.orEmpty(),
++            "confidence" to value?.confidence.toString(), "uncertain" to value?.uncertain.toString(), "note" to value?.note.orEmpty()))) } }
++        finally { cell.remove() }
++    }
++    @Synchronized fun input(engine: String, image: Gray? = null, tensor: FloatArray? = null,
++        shape: String = "", settings: Map<String, String> = emptyMap()): String? {
++        if (owner.get() != true) return null
++        if (calls >= 20000) { omitted++; return null }
++        val stem = "${cell.get() ?: "page"}/call_${++calls}"
++        observe {
++            image?.let { gray("$stem.input.pgm", it) }
++            tensor?.let { a -> write("$stem.input.f32be", a.size.toLong()*4) { out ->
++                val d = DataOutputStream(out); for (f in a) d.writeFloat(f)
++            } }
++            put("$stem.json", json(settings + mapOf("engine" to engine, "shape" to shape,
++                "tensorFormat" to "IEEE754 float32 big-endian row-major", "startedEpochMs" to "${System.currentTimeMillis()}", "status" to "started-or-interrupted")))
++        }
++        return stem
++    }
++    @Synchronized fun output(stem: String?, text: String?, confidence: String = "", frames: Array<FloatArray>? = null,
++        error: String = "") {
++        if (owner.get() != true || stem == null) return
++        observe {
++            frames?.let { a -> write("$stem.output.f32be", a.sumOf { it.size.toLong() }*4) { out ->
++                val d = DataOutputStream(out); for (frame in a) for (f in frame) d.writeFloat(f)
++            } }
++            put("$stem.result.json", json(mapOf("text" to text.orEmpty(), "confidence" to confidence,
++                "frames" to "${frames?.size ?: 0}", "classes" to "${frames?.firstOrNull()?.size ?: 0}",
++                "finishedEpochMs" to "${System.currentTimeMillis()}", "status" to if (error.isNotEmpty()) "error" else if (text == null) "empty" else "ok", "error" to error)))
++        }
+     }
+     @Synchronized fun model(input: FloatArray, frames: Array<FloatArray>, reading: DigitRecognizer.Reading?) {
+-        val id = cell.get() ?: return
+-        if (owner.get() != true) return
+-        if (calls >= 512) { limited = true; return }
+-        val call = ++calls
+-        observe {
+-            val stem = "$id/call_$call"
+-            put("$stem.input.f32be", floats(input))
+-            put("$stem.logits.f32be", floats(frames.flatMap { it.toList() }.toFloatArray()))
+-            put("$stem.json", json(mapOf("text" to reading?.text.orEmpty(),
+-                "confidence" to reading?.confidence.toString(),
+-                "perCharacter" to reading?.perCharConfidence?.joinToString(",").orEmpty(),
+-                "frames" to "${frames.size}", "classes" to "${frames.firstOrNull()?.size ?: 0}")))
+-        }
++        val id = input("digits-crnn", tensor = input, shape = "1,1,32,128", settings = mapOf("normalization" to "ink-positive [0,1]"))
++        output(id, reading?.text, reading?.confidence.toString(), frames)
+     }
+     @Synchronized fun glyph(slot: Int, primary: Char?, tessObserved: Char?, alternate: Char?, chosen: Char?) {
+-        val id = cell.get() ?: return
+-        if (owner.get() != true || events >= 1024) return
+-        observe { put("$id/glyph_${++events}.json", json(mapOf("slot" to "$slot",
++        if (owner.get() != true) return
++        observe { put("${cell.get() ?: "page"}/glyph_${++events}.json", json(mapOf("slot" to "$slot",
+             "primary" to primary.toString(), "tessObservedBeforeThreeFilter" to tessObserved.toString(),
+             "alternate" to alternate.toString(), "chosen" to chosen.toString(), "afterModelCall" to "$calls"))) }
+     }
+-    @Synchronized fun finishPage() {
+-        if (owner.get() != true) return
+-        try { observe { put("capture.json", json(mapOf("calls" to "$calls", "limitedOrIoFailure" to "$limited"))) } }
+-        finally { owner.remove(); cell.remove(); active = false }
++    @Synchronized fun document(document: FormDocument) {
++        if (owner.get() != true) return
++        for (row in document.rows) for ((col, value) in row.values) observe {
++            put("final/${safe(col.key)}_${row.index}.json", json(mapOf("raw" to value.raw,
++                "normalized" to value.normalized, "confidence" to "${value.confidence}", "ocrConfidence" to "${value.ocrConfidence}", "uncertain" to "${value.uncertain}", "note" to value.note.orEmpty())))
++        }
++        metadata("final-geometry", mapOf("geometry" to document.geometry.toString(), "meta" to document.meta.toString()))
++    }
++    @Synchronized fun finishPage(status: String = "completed", error: String = "") {
++        if (owner.get() != true) return
++        try { observe {
++            put("capture.json", json(mapOf("status" to status, "error" to error, "calls" to "$calls",
++                "omittedFiles" to "$omitted", "ioFailures" to "$failures", "limitedOrIoFailure" to "${omitted > 0 || failures > 0}",
++                "complete" to "${status == "completed" && omitted == 0 && failures == 0}",
++                "elapsedMs" to "${System.currentTimeMillis()-started}", "bytes" to "$bytes")), true)
++            prune()
++        } } finally { owner.remove(); cell.remove(); active = false }
+     }
+     @Synchronized fun export(output: OutputStream) {
+-        check(!active && armed == null) { "First import the image and wait for OCR to finish" }
+-        val dir = checkNotNull(folder) { "No capture is available" }
+-        val files = dir.walkTopDown().filter { it.isFile }.sortedBy { it.relativeTo(dir).path }.toList()
+-        check(files.any { it.name == "capture.json" }) { "Capture has not completed" }
++        check(!active) { "Wait for OCR to finish" }
++        val dir = checkNotNull(root) { "No evidence storage" }
++        val files = dir.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }.sortedBy { it.relativeTo(dir).path }.toList()
++        check(files.isNotEmpty()) { "No capture is available" }
+         ZipOutputStream(output).use { zip ->
++            zip.putNextEntry(ZipEntry("README.txt"))
++            zip.write("""PRIVATE OCR DIAGNOSTICS schema 2, version 1.20.23 (89)
++Automatic, local-only. No network upload. Contains private form pixels and recognized text.
++run-*/capture.json is authoritative: complete=false or running-or-interrupted means incomplete.
++Last 10 OCR pages, <=128 MiB/page and <=512 MiB retained (pruned oldest first).
++Last 3 source witnesses, <=128 MiB/source; individual source artifacts <=32 MiB. Original.bin preserves encoded input.
++Source witnesses are chronological; not guaranteed one-to-one with OCR runs after manual crop/retry.
++PGM: P5 uint8 grayscale, black=0 white=255. f32be: IEEE754 float32 big endian.
++Digit tensor [1,1,32,128] ink-positive [0,1]. Paddle [1,3,48,320] replicated grayscale [-1,1], zero padded.
++Engine .json precedes inference; .result.json records output/error. Missing result = interrupted attempt.
++All columns/rows are observed. final/* is after page reconciliation; cell value.json is before.
++Resource limits/IO errors do not alter OCR decisions. See omittedFiles/ioFailures in each capture.
++No raw camera sensor/YUV frames, live preview, model weights or signing keys are collected.
++SHA256SUMS covers payload files, not this explanatory README. Export is an explicit user action.
++""".toByteArray()); zip.closeEntry()
+             val hashes = StringBuilder()
+             for (file in files) {
+                 val name = file.relativeTo(dir).invariantSeparatorsPath
+-                val data = file.readBytes()
+-                val hash = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it.toInt() and 255) }
+-                hashes.append(hash).append("  ").append(name).append('\n')
+-                zip.putNextEntry(ZipEntry(name)); zip.write(data); zip.closeEntry()
++                val digest = MessageDigest.getInstance("SHA-256")
++                zip.putNextEntry(ZipEntry(name))
++                file.inputStream().buffered().use { input ->
++                    val buffer = ByteArray(65536)
++                    while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer,0,n); zip.write(buffer,0,n) }
++                }
++                zip.closeEntry()
++                hashes.append(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }).append("  ").append(name).append('\n')
+             }
+-            zip.putNextEntry(ZipEntry("SHA256SUMS")); zip.write(hashes.toString().toByteArray(Charsets.UTF_8)); zip.closeEntry()
++            zip.putNextEntry(ZipEntry("SHA256SUMS")); zip.write(hashes.toString().toByteArray()); zip.closeEntry()
+         }
+     }
+ }
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/PaddleTextRecognizer.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/PaddleTextRecognizer.kt
+@@ -61,6 +61,7 @@
+      */
+     override fun readScored(cell: Gray): LineReader.Scored? {
+         val s = session ?: return null
++        var evidence: String? = null
+         return try {
+             // Paddle's RecResizeImg: height 48, aspect-preserving width up to
+             // 320, then right-pad with zeros after normalising to [-1,1].
+@@ -74,6 +75,9 @@
+                 val v = resized[x, y] / 127.5f - 1f
+                 for (channel in 0..2) pixels[channel * h * w + y * w + x] = v
+             }
++            evidence = OcrInputEvidence.input("paddle-ppocrv5/onnxruntime", image = prepared, tensor = pixels,
++                shape = "1,3,48,320", settings = mapOf("modelSha256" to "6d406e284ce53d45ca9e333662a8ac8c2e89856eb56daf648384abde0f2a3add",
++                    "normalization" to "replicated grayscale /127.5-1; right padding zero", "resizedWidth" to "$resizedWidth"))
+             OnnxTensor.createTensor(env ?: return null, FloatBuffer.wrap(pixels), longArrayOf(1, 3, h.toLong(), w.toLong())).use { input ->
+                 s.run(mapOf(s.inputNames.first() to input)).use { output ->
+                     @Suppress("UNCHECKED_CAST")
+@@ -94,6 +98,7 @@
+                         previous = best
+                     }
+                     val text = reverseArabic(visual.toString()).trim()
++                    OcrInputEvidence.output(evidence, text, "posteriorSum=$posteriorSum scored=$scored", frames)
+                     if (text.isEmpty()) null
+                     else LineReader.Scored(
+                         text,
+@@ -103,6 +108,7 @@
+                 }
+             }
+         } catch (t: Throwable) {
++            OcrInputEvidence.output(evidence, null, error = t.stackTraceToString())
+             AppLog.add("خواندن متن PaddleOCR ناموفق", t)
+             null
+         }
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/ScanPipeline.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/ScanPipeline.kt
+@@ -165,6 +165,7 @@
+         capturePage: PageLocator.Page? = null,
+         isoCapture: Boolean = false
+     ): Result {
++        OcrInputEvidence.sourceStage("preparation-input", source)
+         val t0 = System.currentTimeMillis()
+         val notes = ArrayList<String>(6)
+ 
+@@ -372,6 +373,11 @@
+             elapsedMs = System.currentTimeMillis() - t0,
+             captureRequiresReview = CaptureAcceptance.needsReview(isoCapture, warpSucceeded, page.clipped)
+         )
++        OcrInputEvidence.sourceStage("rectified", rectified)
++        OcrInputEvidence.sourceStage("display-corrected", corrected)
++        OcrInputEvidence.sourceStage("ocr-choice", choice.image)
++        OcrInputEvidence.sourceInfo("preparation", mapOf("summary" to result.summary(), "quad" to quad.toString(),
++            "quadSource" to page.source.toString(), "quality" to quality.toString(), "notes" to notes.joinToString("\n")))
+         AppLog.add(result.summary())
+         return result
+     }
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/ScannerBitmap.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/ScannerBitmap.kt
+@@ -12,6 +12,11 @@
+  * Samsung may report different storage/upright dimensions. Only a uniform scale is allowed.
+  */
+ fun loadScannerBitmap(context: Context, uri: Uri): Bitmap {
++    OcrInputEvidence.source(context.noBackupFilesDir, "camera-or-document-scanner", null,
++        mapOf("mime" to context.contentResolver.getType(uri).orEmpty(), "originalCaptured" to "see-original-file-or-failure"))
++    OcrInputEvidence.sourcePayload("original.bin") { out ->
++        context.contentResolver.openInputStream(uri)?.use { it.copyTo(out, 65536) } ?: throw java.io.IOException("Cannot open source witness")
++    }
+     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+     context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+     require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Invalid scanner image" }
+@@ -35,7 +40,13 @@
+         val exif = context.contentResolver.openInputStream(uri)?.use { ExifInterface(it) }
+             ?: error("Cannot read camera image orientation")
+         AppLog.add("Capture decode: JPEG=${bounds.outWidth}x${bounds.outHeight}, sampled=${bitmap.width}x${bitmap.height}, EXIF=${exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)}, rotation=${exif.rotationDegrees}, flipped=${exif.isFlipped}")
+-        if (!exif.isFlipped && exif.rotationDegrees == 0) return bitmap
++        OcrInputEvidence.sourceInfo("decode", mapOf("headerWidth" to "${bounds.outWidth}", "headerHeight" to "${bounds.outHeight}",
++            "mime" to bounds.outMimeType.orEmpty(), "sample" to "${plan.sample}", "rotationDegrees" to "${exif.rotationDegrees}", "flipped" to "${exif.isFlipped}"))
++        EvidenceImages.bitmap("decoded-before-orientation", bitmap)
++        if (!exif.isFlipped && exif.rotationDegrees == 0) {
++            EvidenceImages.bitmap("upright-working-color", bitmap)
++            return bitmap
++        }
+         val matrix = Matrix().apply {
+             if (exif.isFlipped) postScale(-1f, 1f)
+             postRotate(exif.rotationDegrees.toFloat())
+@@ -43,6 +54,7 @@
+         val upright = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+         if (upright !== bitmap) bitmap.recycle()
+         AppLog.add("Capture decode: upright=${upright.width}x${upright.height}; full frame, no crop")
++        EvidenceImages.bitmap("upright-working-color", upright)
+         return upright
+     } catch (error: Exception) {
+         bitmap.recycle()
+@@ -66,6 +78,7 @@
+                 (pixel shr 8 and 255) * 587 + (pixel and 255) * 114) / 1000).toByte()
+         }
+     }
++    OcrInputEvidence.sourceStage("decoded-gray", gray)
+     val located = CapturePaperCorners.locate(bitmap, gray)
+     CaptureOverlapDiagnostic.compare(located.quad,bitmap.width,bitmap.height)
+     located.quad?.let { q ->
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/TextEngine.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/TextEngine.kt
+@@ -20,7 +20,8 @@
+  */
+ class TextEngine private constructor(
+     private val api: TessBaseAPI,
+-    private val language: String
++    private val language: String,
++    private val segmentation: Int
+ ) : AutoCloseable {
+ 
+     companion object {
+@@ -126,7 +127,7 @@
+                         // exactly one glyph and must not get noise back.
+                         api.setVariable(TessBaseAPI.VAR_CHAR_WHITELIST, "۰۱۲۳۴۵۶۷۸۹")
+                     }
+-                    val e = TextEngine(api, lang)
++                    val e = TextEngine(api, lang, psm)
+                     if (char) charCached = e else if (single) cached = e else sparseCached = e
+                     return e
+                 } catch (t: Throwable) {
+@@ -156,6 +157,10 @@
+      */
+     @Synchronized
+     fun readScored(gray: Gray): LineReader.Scored? {
++        val evidence = OcrInputEvidence.input("tesseract", image = gray, settings = mapOf(
++            "language" to language, "psm" to "$segmentation", "version" to version(),
++            "whitelist" to if (segmentation == PSM_SINGLE_CHAR) "۰۱۲۳۴۵۶۷۸۹" else "default",
++            "pixelFormat" to "uint8 grayscale; bytesPerPixel=1; stride=width"))
+         var stage = "set-image"
+         return try {
+             // Tesseract needs 8-bit greyscale with one byte per pixel, which is
+@@ -165,13 +170,16 @@
+             val text = api.getUTF8Text()?.trim()?.ifEmpty { null }
+             stage = "read-confidence"
+             val confidence = if (text == null) 0 else api.meanConfidence()
++            OcrInputEvidence.output(evidence, text, "$confidence/100")
+             stage = "clear"
+             api.clear()
+             if (text == null) null
+             else LineReader.Scored(text, if (confidence in 1..100) confidence / 100f else null)
+         } catch (cancelled: java.util.concurrent.CancellationException) {
++            OcrInputEvidence.output(evidence, null, error = "cancelled stage=$stage")
+             throw cancelled
+         } catch (t: Throwable) {
++            OcrInputEvidence.output(evidence, null, error = "stage=$stage ${t.stackTraceToString()}")
+             // No exception message, image or text: distinguish failure from a
+             // legitimate empty reading without exposing arbitrary native text.
+             try {
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/training/TrialTextReader.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/training/TrialTextReader.kt
+@@ -4,6 +4,7 @@
+ import ai.onnxruntime.OrtEnvironment
+ import ai.onnxruntime.OrtSession
+ import android.content.Context
++import ir.atieh.formocr.pipeline.OcrInputEvidence
+ import ir.atieh.formocr.pipeline.AppLog
+ import ir.atieh.formocr.pipeline.Gray
+ import ir.atieh.formocr.pipeline.ImageOps
+@@ -49,6 +50,7 @@
+ 
+     override fun readLine(cell: Gray): String? {
+         if (cell.w < 4 || cell.h < 4) return null
++        var evidence: String? = null
+         return try {
+             // Same presentation as the trainer: aspect-preserving resize to the
+             // model's height, then white padding to its width.  A different
+@@ -63,16 +65,19 @@
+                     pixels[y * width + x] = 1f - v / 255f      // ink = 1
+                 }
+             }
++            evidence = OcrInputEvidence.input("user-text/onnxruntime", image = cell, tensor = pixels, shape = "1,1,$height,$width",
++                settings = mapOf("modelCard" to card.toString(), "charset" to charset.joinToString("\n"), "normalization" to "ink-positive [0,1]"))
+             OnnxTensor.createTensor(
+                 env, FloatBuffer.wrap(pixels), longArrayOf(1, 1, height.toLong(), width.toLong())
+             ).use { input ->
+                 session.run(mapOf(session.inputNames.first() to input)).use { out ->
+                     @Suppress("UNCHECKED_CAST")
+                     val frames = (out[0].value as Array<Array<FloatArray>>)[0]
+-                    decode(frames)
++                    decode(frames).also { OcrInputEvidence.output(evidence, it, frames = frames) }
+                 }
+             }
+         } catch (t: Throwable) {
++            OcrInputEvidence.output(evidence, null, error = t.stackTraceToString())
+             AppLog.add("خوانندهٔ مدل کاربر شکست خورد (${card.id})", t)
+             null
+         }
+--- a/app/src/main/kotlin/ir/atieh/formocr/ui/SettingsV5.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/ui/SettingsV5.kt
+@@ -474,7 +474,6 @@
+     var toast by remember { mutableStateOf<String?>(null) }
+     var confirmClear by remember { mutableStateOf(false) }
+ 
+-    var confirmEvidence by remember { mutableStateOf(false) }
+     var evidenceBusy by remember { mutableStateOf(false) }
+     val evidenceLauncher = rememberLauncherForActivityResult(
+         ActivityResultContracts.CreateDocument("application/zip")
+@@ -492,7 +491,7 @@
+                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                     throw cancelled
+                 } catch (_: Exception) {
+-                    toast = "ذخیره نشد؛ ابتدا ثبت شواهد را فعال و تصویر را دوباره وارد کنید؛ فایل مقصد ممکن است ناقص باشد"
++                    toast = "ذخیره نشد؛ پس از یک اسکن یا ورود تصویر و پایان OCR دوباره تلاش کنید؛ فایل مقصد ممکن است ناقص باشد"
+                 } finally { evidenceBusy = false }
+             }
+         }
+@@ -631,10 +630,7 @@
+                     }
+                 }
+                 Spacer(Modifier.height(8.dp))
+-                Text("شواهد OCR: فقط با اجازهٔ شما، برش ساعت ردیف‌های ۱،۳،۶،۱۶ و تاریخ ردیف‌های ۳،۴،۵،۱۶،۲۶،۲۸،۳۱،۳۹ همراه ورودی و خروجی مدل ذخیره می‌شود. بدون آپلود خودکار؛ حداکثر ۳۲ مگابایت در حافظهٔ موقت برنامه.")
+-                ActionChip("فعال‌سازی شواهد برای ورود بعدی", Icons.Default.Info, Modifier.fillMaxWidth()) {
+-                    if (!evidenceBusy) confirmEvidence = true
+-                }
++                Text("ثبت عیب‌یابی خودکار است؛ فعال‌سازی لازم نیست. تصاویر خصوصی، همهٔ خانه‌ها و ورودی واقعی موتور ثبت می‌شوند. پس از پایان اسکن یا ورود از گالری ZIP را ذخیره کنید. حداکثر ۱۰ صفحه، ۱۲۸ مگابایت برای هر صفحه و ۵۱۲ مگابایت برای سابقه؛ موارد حذف‌شده در گزارش مشخص‌اند. بدون ارسال خودکار.")
+                 ActionChip(if (evidenceBusy) "در حال ذخیره…" else "ذخیره ZIP شواهد OCR", Icons.Default.ContentCopy, Modifier.fillMaxWidth()) {
+                     if (!evidenceBusy) evidenceLauncher.launch("FormOCR_input_evidence_${System.currentTimeMillis()}.zip")
+                 }
+@@ -643,7 +639,7 @@
+                         evidenceBusy = true
+                         try {
+                             withContext(Dispatchers.IO) { ir.atieh.formocr.pipeline.OcrInputEvidence.clear() }
+-                            toast = "شواهد محلی حذف و ثبت بعدی لغو شد؛ ZIP ذخیره‌شده در محل انتخابی شما حذف نمی‌شود"
++                            toast = "شواهد محلی حذف شد؛ ثبت اسکن‌های بعدی خودکار است؛ ZIP ذخیره‌شده در محل انتخابی شما حذف نمی‌شود"
+                         } catch (_: Exception) { toast = "ثبت شواهد در حال اجراست؛ پس از پایان دوباره تلاش کنید" }
+                         finally { evidenceBusy = false }
+                     }
+@@ -819,23 +815,6 @@
+         }
+     }
+ 
+-    if (confirmEvidence) AlertDialog(
+-        onDismissRequest = { confirmEvidence = false },
+-        title = { Text("ثبت بخش‌هایی از فرم خصوصی؟") },
+-        text = { Text("برش خانه‌های مشخص و تانسور دقیق مدل فقط برای یک نوبت پردازش ذخیره می‌شود. شواهد محلی قبلی جایگزین می‌شود. سپس همین تصویر را از گالری دوباره وارد کنید، تا پایان OCR صبر کنید و ZIP شواهد را ذخیره کنید. برنامه را بین این مراحل نبندید. هیچ فایلی خودکار ارسال نمی‌شود.") },
+-        confirmButton = { TextButton(onClick = {
+-            confirmEvidence = false
+-            scope.launch {
+-                evidenceBusy = true
+-                try {
+-                    withContext(Dispatchers.IO) { ir.atieh.formocr.pipeline.OcrInputEvidence.arm(ctx.cacheDir) }
+-                    toast = "فعال شد؛ اکنون برگردید و همین تصویر را دوباره از گالری وارد کنید"
+-                } catch (_: Exception) { toast = "فعال‌سازی شواهد ممکن نشد؛ پس از پایان OCR دوباره تلاش کنید" }
+-                finally { evidenceBusy = false }
+-            }
+-        }) { Text("اجازه می‌دهم") } },
+-        dismissButton = { TextButton(onClick = { confirmEvidence = false }) { Text("انصراف") } }
+-    )
+     if (confirmClear) {
+         AlertDialog(
+             onDismissRequest = { confirmClear = false },
+--- a/app/src/test/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidenceTest.kt
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidenceTest.kt
+@@ -1,101 +1,124 @@
+ package ir.atieh.formocr.pipeline
+ 
+-import java.io.ByteArrayInputStream
+-import java.io.ByteArrayOutputStream
+-import java.io.DataInputStream
++import java.io.*
+ import java.nio.file.Files
++import java.security.MessageDigest
+ import java.util.zip.ZipInputStream
+ import org.junit.After
+ import org.junit.Assert.*
+ import org.junit.Test
+ 
+ class OcrInputEvidenceTest {
+-    @After fun cleanup() { OcrInputEvidence.finishPage(); OcrInputEvidence.clear() }
+-    private fun entries(): Map<String, ByteArray> {
+-        val output = ByteArrayOutputStream()
+-        OcrInputEvidence.export(output)
+-        val files = linkedMapOf<String, ByteArray>()
+-        ZipInputStream(ByteArrayInputStream(output.toByteArray())).use { zip ->
+-            while (true) {
+-                val entry = zip.nextEntry ?: break
+-                files[entry.name] = zip.readBytes()
+-            }
++    private val root = Files.createTempDirectory("ocr-evidence-test").toFile()
++    @After fun cleanup() { OcrInputEvidence.finishPage(); OcrInputEvidence.clear(); root.deleteRecursively() }
++    private fun start() { OcrInputEvidence.initialize(root); OcrInputEvidence.beginPage(100,200,"fixture") }
++    private fun entries(): Map<String,ByteArray> {
++        val out=ByteArrayOutputStream(); OcrInputEvidence.export(out)
++        val files=linkedMapOf<String,ByteArray>()
++        ZipInputStream(ByteArrayInputStream(out.toByteArray())).use { z ->
++            while(true) { val e=z.nextEntry ?: break; files[e.name]=z.readBytes() }
+         }
+         return files
+     }
+-    @Test fun targetsAreExplicitAndDoNotCaptureOtherColumns() {
+-        assertTrue(OcrInputEvidence.selected("hours", 3))
+-        assertTrue(OcrInputEvidence.selected("date", 39))
+-        assertFalse(OcrInputEvidence.selected("hours", 2))
+-        assertFalse(OcrInputEvidence.selected("origin", 3))
+-        assertFalse(OcrInputEvidence.selected("km", 3))
++    private fun Map<String,ByteArray>.at(suffix: String) = entries.single { it.key.endsWith(suffix) }.value
++    @Test fun allColumnsAndRowsAreSelected() {
++        for (key in listOf("hours","km","date","origin","destination")) for (row in 1..40)
++            assertTrue(OcrInputEvidence.selected(key,row))
+     }
+-    @Test fun binaryFloatsAreExactBigEndianAndInputsStayUntouched() {
+-        val values = floatArrayOf(0f, 1f, .5f, -2f)
+-        val copy = values.copyOf()
+-        val bytes = OcrInputEvidence.floats(values)
+-        assertArrayEquals(byteArrayOf(0x3f, 0x80.toByte(), 0, 0), bytes.sliceArray(4..7))
+-        DataInputStream(ByteArrayInputStream(bytes)).use { input ->
+-            for (v in values) assertEquals(v, input.readFloat(), 0f)
+-        }
+-        assertArrayEquals(copy, values, 0f)
++    @Test fun binaryFloatsAreExactBigEndianAndUnchanged() {
++        val a=floatArrayOf(0f,1f,.5f,-2f); val copy=a.copyOf()
++        DataInputStream(ByteArrayInputStream(OcrInputEvidence.floats(a))).use { d -> for(v in a) assertEquals(v,d.readFloat(),0f) }
++        assertArrayEquals(copy,a,0f)
+     }
+     @Test fun jsonEscapesControlCharacters() {
+-        assertEquals("\"a\\n\\t\\r\\\"\\\\\\u0001\"", OcrInputEvidence.quote("a\n\t\r\"\\\u0001"))
++        assertEquals("\"a\\n\\t\\r\\\"\\\\\\u0001\"",OcrInputEvidence.quote("a\n\t\r\"\\\u0001"))
+     }
+-    @Test fun unarmedCaptureDoesNotCreateFiles() {
+-        OcrInputEvidence.clear()
+-        OcrInputEvidence.beginPage(100, 100)
+-        OcrInputEvidence.beginCell("hours", 3, Gray.of(10, 10))
+-        OcrInputEvidence.model(FloatArray(4096), arrayOf(FloatArray(11)), null)
+-        OcrInputEvidence.endCell(null)
++    @Test fun automaticCaptureWithoutArmingContainsPreviouslyMissingKmAndHour20() {
++        start()
++        val g=Gray.of(4,3,255);g[1,1]=0;val before=g.data.copyOf()
++        for(key in listOf("hours","km")) {
++            OcrInputEvidence.beginCell(key,20,g)
++            val tensor=FloatArray(4096){it/4096f};val copy=tensor.copyOf()
++            val id=OcrInputEvidence.input("fixture",image=g,tensor=tensor,shape="1,1,32,128")
++            OcrInputEvidence.output(id,"۹","0.8",arrayOf(FloatArray(11)))
++            OcrInputEvidence.endCell(null)
++            assertArrayEquals(copy,tensor,0f)
++        }
+         OcrInputEvidence.finishPage()
+-        try { entries(); fail("must not export an unarmed capture") } catch (_: IllegalStateException) { }
++        val files=entries()
++        assertArrayEquals("P5\n4 3\n255\n".toByteArray()+g.data,files.at("hours_20/crop.pgm"))
++        assertEquals(16384,files.at("km_20/call_2.input.f32be").size)
++        assertArrayEquals(before,g.data)
++        assertTrue(files.at("capture.json").toString(Charsets.UTF_8).contains("\"complete\":\"true\""))
+     }
+-    @Test fun onePageCaptureContainsExactCropTensorLogitsAndChecksumManifest() {
+-        val root = Files.createTempDirectory("ocr-evidence-test").toFile()
+-        try {
+-            OcrInputEvidence.arm(root)
+-            OcrInputEvidence.beginPage(100, 200, "test SHA-256=fixture")
+-            val image = Gray.of(4, 3, 255)
+-            image[1, 1] = 0
+-            OcrInputEvidence.beginCell("hours", 3, image)
+-            val tensor = FloatArray(4096) { it / 4096f }
+-            val before = tensor.copyOf()
+-            val frames = arrayOf(FloatArray(11) { it.toFloat() })
+-            OcrInputEvidence.model(tensor, frames, DigitRecognizer.Reading("۹", .8f, floatArrayOf(.8f)))
+-            OcrInputEvidence.endCell(null)
+-            OcrInputEvidence.finishPage()
+-            val files = entries()
+-            assertArrayEquals(before, tensor, 0f)
+-            assertArrayEquals(OcrInputEvidence.floats(tensor), files["hours_3/call_1.input.f32be"])
+-            assertArrayEquals(OcrInputEvidence.floats(frames[0]), files["hours_3/call_1.logits.f32be"])
+-            assertArrayEquals("P5\n4 3\n255\n".toByteArray() + image.data, files["hours_3/crop.pgm"])
+-            assertTrue(files["SHA256SUMS"]!!.toString(Charsets.UTF_8).contains("hours_3/call_1.input.f32be"))
+-            // Without rearming, another page cannot append or replace evidence.
+-            OcrInputEvidence.beginPage(999,999)
+-            OcrInputEvidence.beginCell("hours", 3, Gray.of(8,8))
+-            OcrInputEvidence.finishPage()
+-            assertArrayEquals(files["page.json"], entries()["page.json"])
+-        } finally { OcrInputEvidence.clear(); root.deleteRecursively() }
++    @Test fun inputsAreRecordedBeforeEngineFailure() {
++        start();val id=OcrInputEvidence.input("tesseract",image=Gray.of(2,2),settings=mapOf("psm" to "10"))
++        OcrInputEvidence.output(id,null,error="fixture failure");OcrInputEvidence.finishPage("error","fixture")
++        val f=entries();assertNotNull(f.at("page/call_1.input.pgm"))
++        assertTrue(f.at("page/call_1.result.json").toString(Charsets.UTF_8).contains("fixture failure"))
++        assertTrue(f.at("capture.json").toString(Charsets.UTF_8).contains("\"complete\":\"false\""))
+     }
+-    @Test fun exportBeforeProcessingIsRejectedAndClearCancelsArm() {
+-        val root = Files.createTempDirectory("ocr-evidence-pending").toFile()
+-        try {
+-            OcrInputEvidence.arm(root)
+-            try { entries(); fail("must wait for recognition") } catch (_: IllegalStateException) { }
+-            OcrInputEvidence.clear()
+-            assertFalse(root.resolve("ocr-input-evidence").exists())
+-        } finally { OcrInputEvidence.clear(); root.deleteRecursively() }
++    @Test fun anotherThreadCannotContaminateCurrentCell() {
++        start();OcrInputEvidence.beginCell("hours",20,Gray.of(2,2))
++        Thread { OcrInputEvidence.input("other",tensor=FloatArray(4096)) }.apply{start();join()}
++        OcrInputEvidence.endCell(null);OcrInputEvidence.finishPage()
++        assertFalse(entries().keys.any{it.contains(".input.")})
+     }
+-    @Test fun otherThreadsCannotAttachModelCallsToCurrentCell() {
+-        val root = Files.createTempDirectory("ocr-evidence-thread").toFile()
+-        try {
+-            OcrInputEvidence.arm(root); OcrInputEvidence.beginPage(100,100)
+-            OcrInputEvidence.beginCell("hours", 3, Gray.of(4,4))
+-            Thread { OcrInputEvidence.model(FloatArray(4096), arrayOf(FloatArray(11)), null) }.apply { start(); join() }
+-            OcrInputEvidence.endCell(null); OcrInputEvidence.finishPage()
+-            assertFalse(entries().keys.any { it.contains(".input.") })
+-        } finally { OcrInputEvidence.clear(); root.deleteRecursively() }
++    @Test fun exportWhileRunningIsRejected() {
++        start();try { entries();fail("active export") }catch(_:IllegalStateException){}
++    }
++    @Test fun clearRemovesHistoryButNextScanStillAutomaticallyRecords() {
++        start();OcrInputEvidence.finishPage();OcrInputEvidence.clear()
++        OcrInputEvidence.beginPage(99,88);OcrInputEvidence.finishPage()
++        assertTrue(entries().at("page.json").toString(Charsets.UTF_8).contains("99"))
++    }
++    @Test fun separatePagesAreNotOverwritten() {
++        start();OcrInputEvidence.finishPage()
++        OcrInputEvidence.beginPage(20,30);OcrInputEvidence.finishPage()
++        assertEquals(2,entries().keys.count{it.endsWith("/capture.json")})
++    }
++    @Test fun historyIsBoundedToTenRuns() {
++        OcrInputEvidence.initialize(root)
++        repeat(12){OcrInputEvidence.beginPage(10,10);OcrInputEvidence.finishPage()}
++        assertEquals(10,entries().keys.count{it.endsWith("/capture.json")})
++    }
++    @Test fun checksumManifestMatchesEveryPayload() {
++        start();OcrInputEvidence.stage("input",Gray.of(3,4));OcrInputEvidence.finishPage()
++        val f=entries()
++        for(line in f["SHA256SUMS"]!!.toString(Charsets.UTF_8).lineSequence().filter{it.isNotBlank()}) {
++            val parts=line.split("  ",limit=2)
++            val sha=MessageDigest.getInstance("SHA-256").digest(f[parts[1]]!!).joinToString(""){"%02x".format(it.toInt() and 255)}
++            assertEquals(parts[0],sha)
++        }
++    }
++    @Test fun diskHistoryCanBeExportedAfterReinitialization() {
++        start();OcrInputEvidence.finishPage();val before=entries()
++        OcrInputEvidence.initialize(root)
++        assertArrayEquals(before.at("capture.json"),entries().at("capture.json"))
++    }
++    @Test fun sourceWitnessExistsEvenWithoutRecognition() {
++        val original=File(root,"fixture.bin").apply{writeBytes(byteArrayOf(1,2,3))}
++        OcrInputEvidence.source(root,"gallery",original,mapOf("mime" to "image/jpeg"))
++        OcrInputEvidence.sourceStage("decoded",Gray.of(2,2))
++        val f=entries();assertArrayEquals(original.readBytes(),f.at("original.bin"));assertNotNull(f.at("decoded.pgm"))
++    }
++    @Test fun finalFieldsAreAfterReconciliationAndRetainRawConfidenceAndReview() {
++        start()
++        val v=FieldValue(TableColumn.of(Column.HOURS),20,"۱","9",.7f,true,note="fixture")
++        OcrInputEvidence.document(FormDocument(100,200,FormHeader(),listOf(FormRow(20,mapOf(v.column to v))),FormTotals(),
++            FormGeometry(0,100,0,200,listOf(0,100),listOf(v.column),listOf(0,200)),
++            OcrMeta("fixture","fixture","fixture",1f,1,1,0)))
++        OcrInputEvidence.finishPage()
++        val text=entries().at("final/hours_20.json").toString(Charsets.UTF_8)
++        assertTrue(text.contains("\"normalized\":\"9\""));assertTrue(text.contains("\"raw\":\"۱\""))
++    }
++    @Test fun sourceIoFailureLeavesAnExplicitFailureWitness() {
++        OcrInputEvidence.source(root,"camera",null)
++        OcrInputEvidence.sourcePayload("fixture.bin") { throw IOException("fixture IO failure") }
++        assertTrue(entries().at("fixture_bin-failure.txt").toString(Charsets.UTF_8).contains("fixture IO failure"))
++    }
++    @Test fun deletingHistoryDuringRecognitionIsRejected() {
++        start();try { OcrInputEvidence.clear();fail("must not delete active evidence") }catch(_:IllegalStateException){}
++        OcrInputEvidence.finishPage();assertNotNull(entries().at("capture.json"))
+     }
+ }
