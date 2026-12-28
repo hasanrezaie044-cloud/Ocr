@@ -1,5 +1,7 @@
 package ir.atieh.formocr.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -472,6 +474,38 @@ fun DiagnosticsV5(onBack: () -> Unit) {
     var toast by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
 
+    var pendingPdfReport by remember { mutableStateOf<String?>(null) }
+    var pdfExportBusy by remember { mutableStateOf(false) }
+    val pdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val snapshot = pendingPdfReport
+        pendingPdfReport = null
+        if (uri == null) {
+            pdfExportBusy = false
+        } else if (snapshot == null) {
+            pdfExportBusy = false
+            toast = "گزارش در دسترس نیست؛ دوباره ذخیرهٔ PDF را بزنید"
+        } else {
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        ctx.contentResolver.openOutputStream(uri, "w")?.use { output ->
+                            ir.atieh.formocr.export.DiagnosticReportPdf.write(snapshot, output)
+                        } ?: error("Cannot open selected PDF destination")
+                    }
+                    toast = "PDF گزارش ذخیره شد؛ می‌توانید آن را از محل انتخاب‌شده ارسال کنید"
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    toast = "ذخیرهٔ PDF ناموفق بود؛ فایل مقصد ممکن است ناقص باشد. کپی گزارش همچنان در دسترس است"
+                } finally {
+                    pdfExportBusy = false
+                }
+            }
+        }
+    }
+
     val env = remember { environment(ctx) }
 
     fun refresh() {
@@ -552,6 +586,25 @@ fun DiagnosticsV5(onBack: () -> Unit) {
                         icon = Icons.Default.Refresh,
                         modifier = Modifier.weight(1f)
                     ) { refresh() }
+                }
+                Spacer(Modifier.height(8.dp))
+                ActionChip(
+                    label = if (pdfExportBusy) "در حال ذخیرهٔ PDF…" else "ذخیره PDF گزارش",
+                    icon = Icons.Default.ContentCopy,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (!pdfExportBusy) {
+                        // Freeze the same report text as Copy before opening the system picker.
+                        pendingPdfReport = report
+                        pdfExportBusy = true
+                        try {
+                            pdfLauncher.launch("FormOCR_diagnostics_${System.currentTimeMillis()}.pdf")
+                        } catch (_: Exception) {
+                            pendingPdfReport = null
+                            pdfExportBusy = false
+                            toast = "انتخاب محل ذخیره باز نشد؛ کپی گزارش همچنان در دسترس است"
+                        }
+                    }
                 }
                 if (toast != null) {
                     Spacer(Modifier.height(8.dp))
