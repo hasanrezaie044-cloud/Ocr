@@ -293,7 +293,7 @@
      internal fun quote(s: String): String = "\"" + buildString {
          for (c in s) when (c) {
              '\\' -> append("\\\\")
-@@ -41,100 +40,249 @@
+@@ -41,100 +40,257 @@
      private fun json(values: Map<String, String>) = values.entries.joinToString(",", "{", "}") {
          quote(it.key) + ":" + quote(it.value)
      }.toByteArray(Charsets.UTF_8)
@@ -505,13 +505,13 @@
 +        return stem
 +    }
 +    @Synchronized fun output(stem: String?, text: String?, confidence: String = "", frames: Array<FloatArray>? = null,
-+        error: String = "") {
++        error: String = "", raw: String? = text) {
 +        if (owner.get() != true || stem == null) return
 +        observe {
 +            frames?.let { a -> write("$stem.output.f32be", a.sumOf { it.size.toLong() }*4) { out ->
 +                val d = DataOutputStream(out); for (frame in a) for (f in frame) d.writeFloat(f)
 +            } }
-+            put("$stem.result.json", json(mapOf("text" to text.orEmpty(), "confidence" to confidence,
++            put("$stem.result.json", json(mapOf("text" to text.orEmpty(), "raw" to raw.orEmpty(), "confidence" to confidence,
 +                "frames" to "${frames?.size ?: 0}", "classes" to "${frames?.firstOrNull()?.size ?: 0}",
 +                "finishedEpochMs" to "${System.currentTimeMillis()}", "status" to if (error.isNotEmpty()) "error" else if (text == null) "empty" else "ok", "error" to error)))
 +        }
@@ -546,6 +546,12 @@
 -        if (owner.get() != true) return
 -        try { observe { put("capture.json", json(mapOf("calls" to "$calls", "limitedOrIoFailure" to "$limited"))) } }
 -        finally { owner.remove(); cell.remove(); active = false }
+-    }
+-    @Synchronized fun export(output: OutputStream) {
+-        check(!active && armed == null) { "First import the image and wait for OCR to finish" }
+-        val dir = checkNotNull(folder) { "No capture is available" }
+-        val files = dir.walkTopDown().filter { it.isFile }.sortedBy { it.relativeTo(dir).path }.toList()
+-        check(files.any { it.name == "capture.json" }) { "Capture has not completed" }
 +    @Synchronized fun document(document: FormDocument) {
 +        if (owner.get() != true) return
 +        for (row in document.rows) for ((col, value) in row.values) observe {
@@ -563,12 +569,8 @@
 +                "elapsedMs" to "${System.currentTimeMillis()-started}", "bytes" to "$bytes")), true)
 +            prune()
 +        } } finally { owner.remove(); cell.remove(); active = false }
-     }
-     @Synchronized fun export(output: OutputStream) {
--        check(!active && armed == null) { "First import the image and wait for OCR to finish" }
--        val dir = checkNotNull(folder) { "No capture is available" }
--        val files = dir.walkTopDown().filter { it.isFile }.sortedBy { it.relativeTo(dir).path }.toList()
--        check(files.any { it.name == "capture.json" }) { "Capture has not completed" }
++    }
++    @Synchronized fun export(output: OutputStream, reports: Map<String,String> = emptyMap()) {
 +        check(!active) { "Wait for OCR to finish" }
 +        val dir = checkNotNull(root) { "No evidence storage" }
 +        val files = dir.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }.sortedBy { it.relativeTo(dir).path }.toList()
@@ -586,6 +588,7 @@
 +Engine .json precedes inference; .result.json records output/error. Missing result = interrupted attempt.
 +All columns/rows are observed. final/* is after page reconciliation; cell value.json is before.
 +Resource limits/IO errors do not alter OCR decisions. See omittedFiles/ioFailures in each capture.
++diagnostics/* contains export-time app/device/engine status and bounded rolling app/crash/stall logs; older entries are possible.
 +No raw camera sensor/YUV frames, live preview, model weights or signing keys are collected.
 +SHA256SUMS covers payload files, not this explanatory README. Export is an explicit user action.
 +""".toByteArray()); zip.closeEntry()
@@ -593,9 +596,6 @@
              for (file in files) {
                  val name = file.relativeTo(dir).invariantSeparatorsPath
 -                val data = file.readBytes()
--                val hash = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it.toInt() and 255) }
--                hashes.append(hash).append("  ").append(name).append('\n')
--                zip.putNextEntry(ZipEntry(name)); zip.write(data); zip.closeEntry()
 +                val digest = MessageDigest.getInstance("SHA-256")
 +                zip.putNextEntry(ZipEntry(name))
 +                file.inputStream().buffered().use { input ->
@@ -604,6 +604,13 @@
 +                }
 +                zip.closeEntry()
 +                hashes.append(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }).append("  ").append(name).append('\n')
++            }
++            for ((key, text) in reports) {
++                val name = "diagnostics/${safe(key)}.txt"
++                val data = text.take(256*1024).toByteArray(Charsets.UTF_8)
+                 val hash = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it.toInt() and 255) }
+                 hashes.append(hash).append("  ").append(name).append('\n')
+                 zip.putNextEntry(ZipEntry(name)); zip.write(data); zip.closeEntry()
              }
 -            zip.putNextEntry(ZipEntry("SHA256SUMS")); zip.write(hashes.toString().toByteArray(Charsets.UTF_8)); zip.closeEntry()
 +            zip.putNextEntry(ZipEntry("SHA256SUMS")); zip.write(hashes.toString().toByteArray()); zip.closeEntry()
@@ -743,7 +750,7 @@
                      if (char) charCached = e else if (single) cached = e else sparseCached = e
                      return e
                  } catch (t: Throwable) {
-@@ -156,6 +166,10 @@
+@@ -156,22 +166,30 @@
       */
      @Synchronized
      fun readScored(gray: Gray): LineReader.Scored? {
@@ -754,11 +761,15 @@
          var stage = "set-image"
          return try {
              // Tesseract needs 8-bit greyscale with one byte per pixel, which is
-@@ -165,13 +179,16 @@
-             val text = api.getUTF8Text()?.trim()?.ifEmpty { null }
+             // exactly what Gray holds.  Width is the stride.
+             api.setImage(gray.data, gray.w, gray.h, 1, gray.w)
+             stage = "read-text"
+-            val text = api.getUTF8Text()?.trim()?.ifEmpty { null }
++            val rawText = api.getUTF8Text()
++            val text = rawText?.trim()?.ifEmpty { null }
              stage = "read-confidence"
              val confidence = if (text == null) 0 else api.meanConfidence()
-+            OcrInputEvidence.output(evidence, text, "$confidence/100")
++            OcrInputEvidence.output(evidence, text, "$confidence/100", raw = rawText)
              stage = "clear"
              api.clear()
              if (text == null) null
@@ -820,7 +831,26 @@
      var evidenceBusy by remember { mutableStateOf(false) }
      val evidenceLauncher = rememberLauncherForActivityResult(
          ActivityResultContracts.CreateDocument("application/zip")
-@@ -492,7 +491,7 @@
+@@ -485,14 +484,25 @@
+                 try {
+                     withContext(Dispatchers.IO) {
+                         ctx.contentResolver.openOutputStream(uri, "w")?.use {
+-                            ir.atieh.formocr.pipeline.OcrInputEvidence.export(it)
++                            ir.atieh.formocr.pipeline.OcrInputEvidence.export(it, mapOf(
++                                "app-log" to AppLog.snapshot().joinToString("\n"),
++                                "crash-log" to CrashLog.recent(),
++                                "stall-log" to MainThreadGuard.recent(),
++                                "device-and-engines" to (listOf(
++                                    "version=${versionLabel(ctx)}", "package=${ctx.packageName}",
++                                    "android=${android.os.Build.VERSION.RELEASE} API=${android.os.Build.VERSION.SDK_INT}",
++                                    "device=${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
++                                    "abi=${android.os.Build.SUPPORTED_ABIS.joinToString()}",
++                                    "scope=export-time snapshots; rolling logs may include older runs"
++                                ) + engineStatus(app).map { (k,v) -> "$k: $v" }).joinToString("\n")
++                            ))
+                         } ?: error("Cannot open evidence destination")
+                     }
+                     toast = "ZIP شواهد ذخیره شد؛ فایل حاوی بخش‌هایی از فرم خصوصی شماست"
                  } catch (cancelled: kotlinx.coroutines.CancellationException) {
                      throw cancelled
                  } catch (_: Exception) {
@@ -829,7 +859,7 @@
                  } finally { evidenceBusy = false }
              }
          }
-@@ -631,10 +630,7 @@
+@@ -631,10 +641,7 @@
                      }
                  }
                  Spacer(Modifier.height(8.dp))
@@ -841,7 +871,7 @@
                  ActionChip(if (evidenceBusy) "در حال ذخیره…" else "ذخیره ZIP شواهد OCR", Icons.Default.ContentCopy, Modifier.fillMaxWidth()) {
                      if (!evidenceBusy) evidenceLauncher.launch("FormOCR_input_evidence_${System.currentTimeMillis()}.zip")
                  }
-@@ -643,7 +639,7 @@
+@@ -643,7 +650,7 @@
                          evidenceBusy = true
                          try {
                              withContext(Dispatchers.IO) { ir.atieh.formocr.pipeline.OcrInputEvidence.clear() }
@@ -850,7 +880,7 @@
                          } catch (_: Exception) { toast = "ثبت شواهد در حال اجراست؛ پس از پایان دوباره تلاش کنید" }
                          finally { evidenceBusy = false }
                      }
-@@ -819,23 +815,6 @@
+@@ -819,23 +826,6 @@
          }
      }
  
@@ -876,7 +906,7 @@
              onDismissRequest = { confirmClear = false },
 --- a/app/src/test/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidenceTest.kt
 +++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidenceTest.kt
-@@ -1,101 +1,126 @@
+@@ -1,101 +1,136 @@
  package ir.atieh.formocr.pipeline
  
 -import java.io.ByteArrayInputStream
@@ -1080,5 +1110,15 @@
 +    @Test fun deletingHistoryDuringRecognitionIsRejected() {
 +        start();try { OcrInputEvidence.clear();fail("must not delete active evidence") }catch(_:IllegalStateException){}
 +        OcrInputEvidence.finishPage();assertNotNull(entries().at("capture.json"))
++    }
++    @Test fun supplementaryCrashReportIsIncludedAndChecksummed() {
++        start();OcrInputEvidence.finishPage()
++        val out=ByteArrayOutputStream();OcrInputEvidence.export(out,mapOf("crash-log" to "fixture crash"))
++        val files=linkedMapOf<String,ByteArray>()
++        ZipInputStream(ByteArrayInputStream(out.toByteArray())).use { z ->
++            while(true) { val e=z.nextEntry ?: break; files[e.name]=z.readBytes() }
++        }
++        assertEquals("fixture crash",files["diagnostics/crash-log.txt"]!!.toString(Charsets.UTF_8))
++        assertTrue(files["SHA256SUMS"]!!.toString(Charsets.UTF_8).contains("diagnostics/crash-log.txt"))
      }
  }

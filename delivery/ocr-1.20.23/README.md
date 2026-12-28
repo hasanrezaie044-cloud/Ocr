@@ -19,6 +19,7 @@ Capture with the scanner or import from Gallery, wait for OCR, open Settings / d
 - Actual Tesseract image before setImage; language, linked version, PSM, whitelist, confidence, output and failure stage.
 - Actual digit CRNN, Paddle and installed user-text tensors before inference; tensor shape/type/normalization, engine/model identity, timestamps, raw outputs, selected text/confidence, errors. Digit per-character confidence retained. Binary floats are IEEE754 big-endian.
 - Date glyph arbitration witnesses and per-cell raw/normalized/review/confidence before page reconciliation. Separate final fields and geometry/meta after reconciliation.
+- Export-time device/engine status plus bounded rolling app, crash and UI-stall logs (explicitly marked as potentially including earlier runs).
 - Run status, logs, exceptions/cancellation, IO-failure and omitted-file counters, explicit completeness flag. Interrupted attempts remain identifiable by started-without-result files and interrupted runs by running-or-interrupted status.
 - Export streams files into ZIP and includes SHA256SUMS; no whole-archive memory allocation. Stored under Android noBackupFilesDir (not cloud Auto Backup), survives process restart.
 

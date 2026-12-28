@@ -124,7 +124,7 @@ jobs:
             for k in counts: counts[k]+=int(suite.get(k,0))
           target=ET.parse(folder/'TEST-ir.atieh.formocr.export.DiagnosticReportPaginationTest.xml').getroot()
           assert {k:int(target.get(k,0)) for k in counts}==dict(tests=6,failures=0,errors=0,skipped=0)
-          for cls, minimum in [('NumericCellParserTest',5),('WholeCellDateFallbackTest',8),('OcrInputEvidenceTest',16),('NumericBorderRulesTest',5),('DateThreeConflictTest',4)]:
+          for cls, minimum in [('NumericCellParserTest',5),('WholeCellDateFallbackTest',8),('OcrInputEvidenceTest',17),('NumericBorderRulesTest',5),('DateThreeConflictTest',4)]:
             suite=ET.parse(folder/('TEST-ir.atieh.formocr.pipeline.'+cls+'.xml')).getroot()
             assert int(suite.get('tests',0)) >= minimum
             assert all(int(suite.get(k,0))==0 for k in ['failures','errors','skipped'])
