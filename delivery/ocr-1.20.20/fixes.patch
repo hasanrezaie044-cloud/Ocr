@@ -1,0 +1,258 @@
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
+@@ -218,97 +218,26 @@
+                 null
+             )
+         }
+-        // Failed skeleton: run the existing digit CRNN on the WHOLE cell,
+-        // then a genuine 2x crop retry. A '?' is never removed to fabricate a date.
++        // Both fallbacks retain raw attempts and require review; no inferred digits.
+         val digitModel = recognizer?.takeIf { it.available }
+-        if(digitModel != null) {
+-            val fallback = WholeCellDateFallback.read(cell) { crop ->
+-                CellPreparer.toModelInput(crop)?.let { digitModel.recognize(it)?.text }
++        val digitRead: ((Gray) -> String?)? = if (digitModel == null) null else { crop ->
++            CellPreparer.toModelInput(crop)?.let { digitModel.recognize(it)?.text }
++        }
++        val lineRead: (() -> String?)? = if (engine == null) null else {
++            {
++                val factor = (40.0 / maxOf(8, cell.h)).coerceIn(1.0, 4.0)
++                val bin = ImageOps.binariseCell(cell)
++                engine.readLine(ImageOps.padWhite(ImageOps.resizeIfNeeded(bin, factor), 24))
+             }
+-            AppLog.add("تاریخ ردیف $row: CRNN کل خانه، دوبرابر=${fallback.doubled}؛ خوانش‌ها=${fallback.attempts}; نتیجه=${fallback.canonical ?: "نامشخص"}")
+-            return Result(FieldValue(column = column, row = row, raw = fallback.raw,
++        }
++        val fallback = WholeCellDateFallback.readChain(cell, digitRead, lineRead)
++        AppLog.add("تاریخ ردیف $row: ${fallback.source}; attempts=${fallback.attempts}; result=${fallback.canonical ?: "نامشخص"}")
++        return Result(
++            FieldValue(column = column, row = row, raw = fallback.raw,
+                 normalized = fallback.canonical.orEmpty(), confidence = Confidence.LOW.threshold,
+                 uncertain = true, corrected = false,
+-                note = "whole-cell digit CRNN after failed skeleton; attempts=${fallback.attempts}; 2x=${fallback.doubled}"),
+-                if(fallback.canonical == null) "ambiguous date after whole-cell and 2x retries" else null)
+-        }
+-        val eng = engine ?: return Result(
+-            FieldValue(
+-                column = column, row = row, raw = "", normalized = "",
+-                confidence = Confidence.LOW.threshold, uncertain = true, corrected = false,
+-                note = "text engine unavailable: " + (TextEngine.error ?: "libtesseract not found")
+-            ),
+-            "no text engine"
+-        )
+-
+-        // Same upscale and binarise as the text reader: Tesseract wants
+-        // roughly 30 px cap height, and reads a clean two-level image better
+-        // than a grey one with a shadow.
+-        val factor = (40.0 / maxOf(8, cell.h)).coerceIn(1.0, 4.0)
+-        val bin = ImageOps.binariseCell(cell)
+-        val big = ImageOps.resizeIfNeeded(bin, factor)
+-        val padded = ImageOps.padWhite(big, 24)
+-        val raw = eng.readLine(padded)?.trim().orEmpty()
+-        if (raw.isEmpty()) {
+-            return Result(
+-                FieldValue(
+-                    column = column, row = row, raw = "", normalized = "",
+-                    confidence = Confidence.LOW.threshold, uncertain = true, corrected = false,
+-                    note = "no text recognised in the date cell"
+-                ),
+-                "empty reading"
+-            )
+-        }
+-
+-        // Digits only, in one script.  Persian/Arabic digits are folded to Latin
+-        // so the arithmetic below is over 0-9 regardless of what Tesseract chose.
+-        val latin = PersianText.digitsToLatin(PersianText.normalize(raw))
+-        val digits = latin.filter { it in '0'..'9' }
+-        if (digits.length != 8) {
+-            return Result(
+-                FieldValue(
+-                    column = column, row = row, raw = raw, normalized = "",
+-                    confidence = Confidence.LOW.threshold, uncertain = true, corrected = false,
+-                    note = "date reading \"%s\" did not yield 8 digits".format(raw)
+-                ),
+-                "wrong digit count ${digits.length}"
+-            )
+-        }
+-        val y = digits.substring(0, 4).toInt()
+-        val mo = digits.substring(4, 6).toInt()
+-        val d = digits.substring(6, 8).toInt()
+-        // A Jalali year is 13xx–14xx on any form printed this century; the
+-        // check is deliberately wide enough to survive a misread decade but
+-        // narrow enough to reject a total misread (e.g. a kilometre value
+-        // landing in this column).
+-        if (y !in 1300..1450 || mo !in 1..12 || d !in 1..31) {
+-            return Result(
+-                FieldValue(
+-                    column = column, row = row, raw = raw, normalized = "",
+-                    confidence = Confidence.LOW.threshold, uncertain = true, corrected = false,
+-                    note = "date out of range: %d/%02d/%02d".format(y, mo, d)
+-                ),
+-                "out of range"
+-            )
+-        }
+-        val canonical = "%04d/%02d/%02d".format(y, mo, d)
+-        // The separators were discarded, so confidence describes the digits
+-        // only.  A reading is flagged for review when the raw text held anything
+-        // that is not a digit or a common date separator: that is the signature
+-        // of Tesseract misreading a stroke, and the reviewer should see it even
+-        // though the eight digits happened to come out right.
+-        val messy = raw.any { ch ->
+-            ch !in '\u06F0'..'\u06F9' && ch !in '0'..'9' &&
+-                ch != '/' && ch != '-' && ch != '.' && ch != ' '
+-        }
+-        return Result(
+-            FieldValue(
+-                column = column, row = row, raw = raw, normalized = canonical,
+-                confidence = if (messy) Confidence.MEDIUM.threshold else Confidence.HIGH.threshold,
+-                uncertain = messy, corrected = false,
+-                note = if (messy) "separators were dropped from \"%s\"".format(raw) else null
+-            ),
+-            null
++                note = "${fallback.source}; attempts=${fallback.attempts}; verify against the image"),
++            if (fallback.canonical == null) "ambiguous date after available fallbacks" else null
+         )
+     }
+ }
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericCellParser.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericCellParser.kt
+@@ -2,7 +2,7 @@
+ 
+ /** Column-scoped zero recovery. A genuinely blank cell is not an OCR zero. */
+ internal object NumericCellParser {
+-    private val forceEmptyZero = setOf("serial", "toll", "food", "km")
++    private val forceEmptyZero = setOf("serial", "toll", "food")
+     fun parse(raw: String, confidence: Float, column: TableColumn, row: Int, hasInk: Boolean): FieldValue? {
+         if (!column.isNumeric) return null
+         val text = PersianText.digitsToLatin(raw.trim())
+@@ -10,7 +10,7 @@
+         val forcedEmpty = column.key in forceEmptyZero && text.isEmpty() && confidence.isFinite() && confidence < .60f
+         if (!hasInk && !forcedEmpty) return null
+         val zeroAlias = text in setOf(".", "٠", "o", "O", "0") ||
+-            (text.isEmpty() && confidence.isFinite() && confidence < 0.60f)
++            (column.key !in setOf("km", "hours") && text.isEmpty() && confidence.isFinite() && confidence < 0.60f)
+         val threshold = if (text.length == 1) 0.30f else 0.40f
+         val inferred = zeroAlias && text != "0"
+         val accepted = zeroAlias || (validConfidence && confidence >= threshold && text.toLongOrNull() != null)
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt
+@@ -14,4 +14,22 @@
+         val second = recognize(ImageOps.resizeIfNeeded(cell, 2.0)).orEmpty()
+         return Result(second.ifEmpty { first }, canonical(second), listOf(first, second), true)
+     }
++    data class ChainResult(val raw: String, val canonical: String?, val attempts: List<String>, val source: String)
++
++    /** A failed digit model must not suppress the independent line reader.
++     * Never drop unknown characters to manufacture eight digits.
++     */
++    fun readChain(cell: Gray, recognize: ((Gray) -> String?)?, readLine: (() -> String?)?): ChainResult {
++        val digit = recognize?.let { read(cell, it) }
++        if (digit?.canonical != null)
++            return ChainResult(digit.raw, digit.canonical, digit.attempts, "digit CRNN")
++        val line = readLine?.invoke().orEmpty().trim()
++        val ascii = PersianText.toAsciiDigits(line)
++        val compact = if (ascii.all { it in '0'..'9' || it in "/-. " })
++            ascii.filter { it in '0'..'9' } else ""
++        val attempts = digit?.attempts.orEmpty() + if (readLine != null) listOf(line) else emptyList()
++        return ChainResult(line.ifEmpty { digit?.raw.orEmpty() }, canonical(compact), attempts,
++            if (readLine != null) "line Tesseract after digit fallback" else "digit fallback; line engine unavailable")
++    }
++
+ }
+--- a/app/src/test/kotlin/ir/atieh/formocr/pipeline/NumericCellParserTest.kt
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/NumericCellParserTest.kt
+@@ -5,7 +5,7 @@
+ 
+ class NumericCellParserTest {
+     @Test fun zeroAliasesAndEmptyLowConfidenceAreRetainedOnlyInNumericCellsWithInk() {
+-        for (key in listOf("km", "toll", "serial", "hours")) for (raw in listOf(".", "٠", "۰", "0", "o", "O", "")) {
++        for (key in listOf("km", "toll", "serial", "hours")) for (raw in listOf(".", "٠", "۰", "0", "o", "O")) {
+             val v = NumericCellParser.parse(raw, .39f, TableColumn.fromKey(key), 1, true)!!
+             assertEquals("0", v.normalized)
+             assertEquals(raw, v.raw)
+@@ -14,7 +14,7 @@
+         for (key in listOf("origin", "dest", "date")) {
+             assertNull(NumericCellParser.parse(".", .39f, TableColumn.fromKey(key), 1, true))
+         }
+-        assertEquals("0", NumericCellParser.parse("", .1f, TableColumn.fromKey("km"), 1, false)!!.normalized)
++        assertNull(NumericCellParser.parse("", .1f, TableColumn.fromKey("km"), 1, false))
+         assertNull(NumericCellParser.parse("", .1f, TableColumn.fromKey("hours"), 1, false))
+     }
+     @Test fun singleDigitsUsePoint30ThresholdWhileMultiDigitsDoNot() {
+@@ -32,7 +32,7 @@
+         assertFalse(CellPreparer.hasMeaningfulInk(Gray.of(100, 60), allowNumericZeroMarks = true))
+     }
+     @Test fun requestedNumericColumnsRecoverZeroEvenIfBlankGateRemovedTinyDot() {
+-        for (key in listOf("serial", "toll", "food", "km")) {
++        for (key in listOf("serial", "toll", "food")) {
+             val value = NumericCellParser.parse("", 0f, TableColumn.fromKey(key), 1, false)!!
+             assertEquals("0", value.normalized)
+             assertEquals("", value.raw)
+@@ -40,4 +40,16 @@
+         }
+         assertNull(NumericCellParser.parse("", 0f, TableColumn.fromKey("date"), 1, false))
+     }
++    @Test fun failedKmAndHoursReadingsNeverBecomeInventedZeros() {
++        for (key in listOf("km", "hours")) {
++            val col = TableColumn.fromKey(key)
++            assertNull(NumericCellParser.parse("", 0f, col, 1, false))
++            val failed = NumericCellParser.parse("", 0f, col, 1, true)!!
++            assertEquals("", failed.normalized)
++            assertEquals("", failed.raw)
++            assertTrue(failed.uncertain)
++            assertEquals("0", NumericCellParser.parse("0", .9f, col, 1, true)!!.normalized)
++        }
++    }
++
+ }
+--- a/app/src/test/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallbackTest.kt
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallbackTest.kt
+@@ -34,4 +34,35 @@
+         assertNull(result.canonical)
+         assertEquals("140506?2", result.raw)
+     }
++    @Test fun failedDigitAttemptsReachLineEngineAndRetainEvidence() {
++        var digitCalls = 0
++        var lineCalls = 0
++        val result = WholeCellDateFallback.readChain(Gray.of(100, 40),
++            { digitCalls++; "1450701" }, { lineCalls++; "۱۴۰۵/۰۷/۰۱" })
++        assertEquals(2, digitCalls)
++        assertEquals(1, lineCalls)
++        assertEquals("1405/07/01", result.canonical)
++        assertEquals(listOf("1450701", "1450701", "۱۴۰۵/۰۷/۰۱"), result.attempts)
++    }
++    @Test fun successfulDigitReadDoesNotInvokeLineEngine() {
++        val result = WholeCellDateFallback.readChain(Gray.of(100, 40),
++            { "14050701" }, { fail("line engine must not run"); null })
++        assertEquals("1405/07/01", result.canonical)
++    }
++    @Test fun unknownCharactersAndInvalidDatesCannotBeRepairedByDroppingThem() {
++        for (raw in listOf("?14050701", "1405/07/84", "1450701", "1405x07x01", "")) {
++            val result = WholeCellDateFallback.readChain(Gray.of(100,40), { "1450701" }, { raw })
++            assertNull(raw, result.canonical)
++            assertTrue(result.attempts.contains(raw))
++        }
++    }
++    @Test fun unavailableEnginesRemainEmptyWithoutInventingDate() {
++        assertNull(WholeCellDateFallback.readChain(Gray.of(100,40), null, null).canonical)
++        val lineOnly = WholeCellDateFallback.readChain(Gray.of(100,40), null, { "1405/07/01" })
++        assertEquals("1405/07/01", lineOnly.canonical)
++        val digitOnly = WholeCellDateFallback.readChain(Gray.of(100,40), { "1450701" }, null)
++        assertNull(digitOnly.canonical)
++        assertEquals("1450701", digitOnly.raw)
++    }
++
+ }
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -13,8 +13,8 @@
+         applicationId = "ir.atieh.formocr"
+         minSdk = 26
+         targetSdk = 35
+-        versionCode = 85
+-        versionName = "1.20.19"
++        versionCode = 86
++        versionName = "1.20.20"
+ 
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         ndk {
