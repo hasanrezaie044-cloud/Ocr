@@ -1,0 +1,250 @@
+--- /dev/null
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericBorderRules.kt
+@@ -0,0 +1,35 @@
++package ir.atieh.formocr.pipeline
++
++/** Geometry-only challenger for integer hours. No fixed margin is cut and no OCR label is used.
++ * Only long, near-edge rule evidence is erased, with the original image retained.
++ */
++internal object NumericBorderRules {
++    fun clean(cell: Gray): Gray {
++        if (cell.w < 12 || cell.h < 12) return cell
++        val ink = CellPreparer.inkMap(cell)
++        val threshold = maxOf(14f, .28f * (ink.maxOrNull() ?: 0f))
++        val rows = ArrayList<Int>()
++        val cols = ArrayList<Int>()
++        for (y in 0 until cell.h) {
++            if (!(y < .16f * cell.h || y > .84f * cell.h)) continue
++            var count = 0; var first = -1; var last = -1
++            for (x in 0 until cell.w) if (ink[y * cell.w + x] >= threshold) {
++                count++; if (first < 0) first = x; last = x
++            }
++            if (count >= .45f * cell.w && last - first + 1 >= .70f * cell.w) rows.add(y)
++        }
++        for (x in 0 until cell.w) {
++            if (!(x < .08f * cell.w || x > .92f * cell.w)) continue
++            var count = 0; var first = -1; var last = -1
++            for (y in 0 until cell.h) if (ink[y * cell.w + x] >= threshold) {
++                count++; if (first < 0) first = y; last = y
++            }
++            if (count >= .45f * cell.h && last - first + 1 >= .65f * cell.h) cols.add(x)
++        }
++        if (rows.isEmpty() && cols.isEmpty()) return cell
++        val out = cell.copy()
++        for (y in rows) for (x in 0 until out.w) out[x,y] = 255
++        for (x in cols) for (y in 0 until out.h) out[x,y] = 255
++        return out
++    }
++}
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
+@@ -53,7 +53,12 @@
+             )
+         }
+         val input = CellPreparer.toModelInput(cell)
+-        val reading = input?.let { recognizer.recognize(it) }
++        val originalReading = input?.let { recognizer.recognize(it) }
++        // Hours only: keep km, other numeric columns and all date inputs unchanged.
++        val clean = if (column.key == "hours") NumericBorderRules.clean(cell) else cell
++        val cleanedReading = if (clean !== cell)
++            CellPreparer.toModelInput(clean)?.let { recognizer.recognize(it) } else null
++        val reading = cleanedReading ?: originalReading
+         if (CellPreparer.isolatedNumericZero(cell)) {
+             val zero = NumericCellParser.parse("0", minOf(reading?.confidence ?: 0f, 0.60f),
+                 column, row, hasInk = true)?.copy(
+@@ -66,7 +71,10 @@
+             raw = reading?.text.orEmpty(), confidence = reading?.confidence ?: 0f,
+             column = column, row = row, hasInk = true
+         )
+-        val reviewed = NumericReadingEvidence.apply(value, reading?.text, reading?.perCharConfidence)
++        val evidence = NumericReadingEvidence.apply(value, reading?.text, reading?.perCharConfidence)
++        val reviewed = if (clean !== cell) evidence?.copy(uncertain = true,
++            note = listOfNotNull(evidence.note,
++                "edge-rule challenger; original=${originalReading?.text.orEmpty()}; cleaned=${cleanedReading?.text.orEmpty()}; verify image").joinToString("; ")) else evidence
+         return Result(value = reviewed, blank = false, note = reviewed?.note)
+ 
+     }
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
+@@ -362,8 +362,10 @@
+                         readBoxCrnn(s.component, ink, cell.w, recognizer) else Crnn(null, 0f)
+                     val confirmed = confirmedGlyph(crnn.digit, observedTess,
+                         alternate.digit, alternate.confidence)
+-                    val decision = confirmed?.let { Decision(it, flagged = true) }
+-                        ?: decide(crnn, tess)
++                    // Do not turn a real 3-vs-2/4 conflict into a plausible wrong day.
++                    // No digit is substituted without the existing confirmation evidence.
++                    val decision = if (unconfirmedThreeConflict(crnn.digit, observedTess, confirmed)) null
++                        else confirmed?.let { Decision(it, flagged = true) } ?: decide(crnn, tess)
+                     OcrInputEvidence.glyph(pos, crnn.digit, observedTess, alternate.digit, decision?.digit)
+                     if (decision == null) {
+                         AppLog.add("تاریخ: ساختار ۴-۲-۲ موجود است ولی شاهد رقم در جایگاه $pos کافی نیست؛ CRNN=${crnn.digit ?: "-"}، Tesseract=${observedTess ?: "-"}، تأیید=${alternate.digit ?: "-"}")
+@@ -672,6 +674,9 @@
+     }
+ 
+     /** Only glyph-level evidence; no row, year, month or neighbouring values. */
++    internal fun unconfirmedThreeConflict(primary: Char?, tess: Char?, confirmed: Char?): Boolean =
++        tess == '3' && primary != '3' && confirmed == null
++
+     internal fun needsGlyphConfirmation(primary: Char?, tess: Char?): Boolean =
+         tess != null && tess in '1'..'9' &&
+             (if (tess == '3') primary == '3' else primary != tess)
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt
+@@ -16,6 +16,18 @@
+     }
+     data class ChainResult(val raw: String, val canonical: String?, val attempts: List<String>, val source: String)
+ 
++    /** Only boundary brackets around an already complete, explicitly separated date.
++     * Never discard letters, question marks, extra digits or internal unknowns.
++     */
++    internal fun lineCanonical(raw: String): String? {
++        val ascii = PersianText.toAsciiDigits(raw.trim())
++        val bracketed = Regex("""[\[\](){}]?\s*([0-9]{4}/[0-9]{2}/[0-9]{2})\s*[\[\](){}]?""").matchEntire(ascii)
++        if (bracketed != null) return canonical(bracketed.groupValues[1].replace("/", ""))
++        val compact = if (ascii.all { it in '0'..'9' || it in "/-. " })
++            ascii.filter { it in '0'..'9' } else ""
++        return canonical(compact)
++    }
++
+     /** A failed digit model must not suppress the independent line reader.
+      * Never drop unknown characters to manufacture eight digits.
+      */
+@@ -24,11 +36,8 @@
+         if (digit?.canonical != null)
+             return ChainResult(digit.raw, digit.canonical, digit.attempts, "digit CRNN")
+         val line = readLine?.invoke().orEmpty().trim()
+-        val ascii = PersianText.toAsciiDigits(line)
+-        val compact = if (ascii.all { it in '0'..'9' || it in "/-. " })
+-            ascii.filter { it in '0'..'9' } else ""
+         val attempts = digit?.attempts.orEmpty() + if (readLine != null) listOf(line) else emptyList()
+-        return ChainResult(line.ifEmpty { digit?.raw.orEmpty() }, canonical(compact), attempts,
++        return ChainResult(line.ifEmpty { digit?.raw.orEmpty() }, lineCanonical(line), attempts,
+             if (readLine != null) "line Tesseract after digit fallback" else "digit fallback; line engine unavailable")
+     }
+ 
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt
+@@ -71,7 +71,7 @@
+         if (armed == null || active) return
+         armed = null; active = true; owner.set(true)
+         observe { put("page.json", json(mapOf("schema" to "1", "frameWidth" to "$width",
+-            "frameHeight" to "$height", "modelIdentity" to model, "version" to "1.20.21 (87)",
++            "frameHeight" to "$height", "modelIdentity" to model, "version" to "1.20.22 (88)",
+             "tensor" to "float32 big-endian [1,1,32,128], ink-positive",
+             "scope" to "one recognition page; selected hours/date cells only; no OCR changes"))) }
+     }
+--- /dev/null
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/NumericBorderRulesTest.kt
+@@ -0,0 +1,46 @@
++package ir.atieh.formocr.pipeline
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class NumericBorderRulesTest {
++    @Test fun whiteImageAndCompactZeroAreNotChanged() {
++        val white = Gray.of(100,60)
++        assertSame(white, NumericBorderRules.clean(white))
++        val dot = Gray.of(100,60)
++        for (y in 28..31) for (x in 48..51) dot[x,y] = 0
++        assertSame(dot, NumericBorderRules.clean(dot))
++    }
++    @Test fun longBorderRemovedWithoutChangingInteriorOrSource() {
++        val src = Gray.of(100,60)
++        for (x in 0 until 100) src[x,0] = 0
++        for (y in 0 until 60) src[99,y] = 0
++        for (y in 15..35) for (x in 72..77) src[x,y] = 0
++        val before = src.data.copyOf()
++        val clean = NumericBorderRules.clean(src)
++        assertNotSame(src,clean)
++        assertArrayEquals(before,src.data)
++        assertEquals(src.w,clean.w); assertEquals(src.h,clean.h)
++        for (x in 0 until 100) assertEquals(255,clean[x,0])
++        for (y in 0 until 60) assertEquals(255,clean[99,y])
++        for (y in 15..35) for (x in 72..77) assertEquals(0,clean[x,y])
++    }
++    @Test fun brokenLongRuleUsesCoverageNotSingleContinuousRun() {
++        val src = Gray.of(100,60)
++        for (x in 0 until 100) if (x % 10 < 7) src[x,1] = 0
++        val clean = NumericBorderRules.clean(src)
++        for (x in 0 until 100) assertEquals(255,clean[x,1])
++    }
++    @Test fun longInteriorStrokeIsNotMistakenForBorder() {
++        val src = Gray.of(100,60)
++        for (x in 10..90) src[x,30] = 0
++        assertSame(src,NumericBorderRules.clean(src))
++    }
++    @Test fun shortEdgeZeroAndSmallImagesArePreserved() {
++        val src = Gray.of(100,60)
++        for (x in 94..97) for (y in 28..31) src[x,y] = 0
++        assertSame(src,NumericBorderRules.clean(src))
++        val tiny = Gray.of(4,4,0)
++        assertSame(tiny,NumericBorderRules.clean(tiny))
++    }
++}
+--- /dev/null
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/DateThreeConflictTest.kt
+@@ -0,0 +1,25 @@
++package ir.atieh.formocr.pipeline
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class DateThreeConflictTest {
++    @Test fun highConfidenceTwoDoesNotSilentlyWinOverObservedThree() {
++        assertTrue(DateSkeleton.unconfirmedThreeConflict('2','3',null))
++        assertTrue(DateSkeleton.unconfirmedThreeConflict('4','3',null))
++    }
++    @Test fun missingPrimaryAlsoNeedsEvidenceNotAnInventedThree() {
++        assertTrue(DateSkeleton.unconfirmedThreeConflict(null,'3',null))
++        assertNull(DateSkeleton.confirmedGlyph('2','3','3',.99f))
++    }
++    @Test fun existingConfirmedAgreementRemainsAvailable() {
++        val confirmed = DateSkeleton.confirmedGlyph('3','3','3',.9f)
++        assertEquals('3',confirmed)
++        assertFalse(DateSkeleton.unconfirmedThreeConflict('3','3',confirmed))
++    }
++    @Test fun otherDigitsAndAbstentionsKeepTheirExistingPolicy() {
++        assertFalse(DateSkeleton.unconfirmedThreeConflict('2',null,null))
++        assertFalse(DateSkeleton.unconfirmedThreeConflict('2','2',null))
++        assertFalse(DateSkeleton.unconfirmedThreeConflict('2','7','7'))
++    }
++}
+--- a/app/src/test/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallbackTest.kt
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallbackTest.kt
+@@ -65,4 +65,21 @@
+         assertEquals("1450701", digitOnly.raw)
+     }
+ 
++    @Test fun completeExplicitDateAllowsOnlyBoundaryBracketNoiseAndRetainsRaw() {
++        for (raw in listOf("۱۴۰۵/۰۸/۱۶ [", "[1405/08/16]", "(1405/08/16)")) {
++            val result = WholeCellDateFallback.readChain(Gray.of(100,40), { "145860" }, { raw })
++            assertEquals("1405/08/16",result.canonical)
++            assertEquals(raw,result.raw)
++            assertTrue(result.attempts.contains(raw))
++        }
++    }
++    @Test fun boundaryNoiseCannotHideUnknownDigitsExtraNumbersOrLetters() {
++        for (raw in listOf("1405/08/1? [", "1405/08/[16", "1405/08/16 7 [", "1405/08/16 أ", "1205/08/16 [", "1405/13/16 [", "1405/08/84 [", "[14050816]", "[[1405/08/16]]"))
++            assertNull(raw,WholeCellDateFallback.lineCanonical(raw))
++    }
++    @Test fun existingCleanLineReadingsKeepTheirBehavior() {
++        for (raw in listOf("14050816", "1405/08/16", "1405-08-16", "۱۴۰۵/۰۸/۱۶"))
++            assertEquals("1405/08/16",WholeCellDateFallback.lineCanonical(raw))
++    }
++
+ }
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -13,8 +13,8 @@
+         applicationId = "ir.atieh.formocr"
+         minSdk = 26
+         targetSdk = 35
+-        versionCode = 87
+-        versionName = "1.20.21"
++        versionCode = 88
++        versionName = "1.20.22"
+ 
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         ndk {
