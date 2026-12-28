@@ -411,6 +411,33 @@ index 4e9c37f..c23f752 100644
          assertEquals(5, summary.corrected)
          assertTrue(rows.all { value(it).normalized == "1405/06/11" })
      }
+diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidenceTest.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidenceTest.kt
+index 1236312..8e02af9 100644
+--- a/app/src/test/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidenceTest.kt
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidenceTest.kt
+@@ -133,4 +133,22 @@ class OcrInputEvidenceTest {
+         assertEquals("fixture crash",files["diagnostics/crash-log.txt"]!!.toString(Charsets.UTF_8))
+         assertTrue(files["SHA256SUMS"]!!.toString(Charsets.UTF_8).contains("diagnostics/crash-log.txt"))
+     }
++    @Test fun sourceArtifactsAreAppendOnlyAndUnscopedReadsCannotWrite() {
++        OcrInputEvidence.source(root,"gallery",null)
++        val id = SourceEvidenceScope.current()
++        OcrInputEvidence.sourcePayload("original.bin") { it.write(byteArrayOf(1,2,3)) }
++        OcrInputEvidence.sourceStage("decoded",Gray.of(2,2,123))
++        val before = entries()
++        SourceEvidenceScope.withSource(null) {
++            OcrInputEvidence.sourceStage("decoded",Gray.of(2,2,0))
++            OcrInputEvidence.sourceInfo("decode",mapOf("headerWidth" to "999"))
++        }
++        assertEquals(before.keys, entries().keys)
++        OcrInputEvidence.sourceStage("decoded",Gray.of(2,2,0),id)
++        val after = entries()
++        for ((name,bytes) in before) if (name != "SHA256SUMS") assertArrayEquals(name,bytes,after[name])
++        assertTrue(after.keys.any { it.endsWith("2-decoded.pgm") })
++        assertTrue(after.at("original.bin-status.json").toString(Charsets.UTF_8).contains("\"captured\":\"true\""))
++    }
++
+ }
 diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/Priority90Test.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/Priority90Test.kt
 new file mode 100644
 index 0000000..83c4c2f
@@ -460,3 +487,16 @@ index 0000000..83c4c2f
 +        assertNull(HeaderYearCorrection.context("آبان آذر سال ۱۴۰۵"))
 +    }
 +}
+diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/StrictFormRegressionTest.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/StrictFormRegressionTest.kt
+index d4719a6..caa3128 100644
+--- a/app/src/test/kotlin/ir/atieh/formocr/pipeline/StrictFormRegressionTest.kt
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/StrictFormRegressionTest.kt
+@@ -71,7 +71,7 @@ class StrictFormRegressionTest {
+     }
+     @Test fun headerYearForcesNearbyWrongYearOnlyInMatchingMonthAndPreservesRaw() {
+         val rows = mutableListOf(row(1409), row(1404), row(1409, "09"))
+-        assertEquals(2, HeaderYearCorrection.apply(rows, "تاریخ گزارش ۱۴۰۵/۰۸"))
++        assertEquals(2, HeaderYearCorrection.apply(rows, "سال ۱۴۰۵ ماه آبان"))
+         val value = rows.first().fields.values.single()
+         assertEquals("1405/08/02", value.normalized)
+         assertEquals("1409/08/02", value.raw)

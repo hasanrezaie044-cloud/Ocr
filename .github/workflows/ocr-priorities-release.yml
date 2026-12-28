@@ -107,7 +107,12 @@ jobs:
             python3 - <<'PY'
           import os
           from pathlib import Path
-          text='\n'.join((Path(os.environ['RUNNER_TEMP'])/'ocr-evidence-fixes-release-tests.log').read_text().splitlines()[-65:])
+          import re,xml.etree.ElementTree as ET
+          lines=(Path(os.environ['RUNNER_TEMP'])/'ocr-evidence-fixes-release-tests.log').read_text().splitlines()
+          selected=[line for line in lines if re.search(r'(^e: |FAILED|^FAILURE:|^\* What went wrong|^> |[Ee]xception|[Ee]xpected|[Uu]nresolved reference)',line)]
+          for p in (Path(os.environ['BUILD_SOURCE'])/'app/build/test-results/testReleaseUnitTest').glob('*.xml'):
+            for failure in ET.parse(p).getroot().iter('failure'): selected.append(str(p.name)+': '+failure.get('message',''))
+          text='\n'.join(selected[:45] or lines[-35:])
           print('::error title=release-tests::'+text.replace('%','%25').replace('\r','%0D').replace('\n','%0A'))
           PY
           fi
