@@ -91,7 +91,20 @@ jobs:
         run: |
           set -euo pipefail
           cd "$BUILD_SOURCE"
-          gradle --no-daemon --console=plain :app:testReleaseUnitTest
+          set +e
+          gradle --no-daemon --console=plain :app:testReleaseUnitTest > "$RUNNER_TEMP/version85-release-tests.log" 2>&1
+          STATUS=$?
+          set -e
+          tail -n 90 "$RUNNER_TEMP/version85-release-tests.log"
+          if [ "$STATUS" -ne 0 ]; then
+            python3 - <<'PY'
+          import os
+          from pathlib import Path
+          text='\n'.join((Path(os.environ['RUNNER_TEMP'])/'version85-release-tests.log').read_text().splitlines()[-65:])
+          print('::error title=release-tests::'+text.replace('%','%25').replace('\r','%0D').replace('\n','%0A'))
+          PY
+          fi
+          exit "$STATUS"
       - name: Require pagination tests and passing suite
         shell: bash
         run: |
@@ -108,7 +121,7 @@ jobs:
           assert {k:int(target.get(k,0)) for k in counts}==dict(tests=6,failures=0,errors=0,skipped=0)
           assert counts['tests']>0 and counts['failures']==counts['errors']==0
           Path('ci-evidence/tests.json').write_text(json.dumps(counts,indent=2)+'\n')
-          print(json.dumps(counts))
+          print('::notice title=Release test counts::'+json.dumps(counts))
           PY
       - name: Build release with supplied signing secrets only
         shell: bash
@@ -160,7 +173,7 @@ jobs:
           info=dict(package=package[1],versionCode=85,versionName='1.20.19',buildType='release',signatureVerified=True,suppliedSecretKeyVerified=True,certificateSha256=expected,sameCertificateAsHistoricalVersion85=expected==old,sha256=hashlib.sha256(apk.read_bytes()).hexdigest(),bytes=apk.stat().st_size,publishedRelease=False,deviceTested=False)
           Path('ci-evidence/apk.json').write_text(json.dumps(info,indent=2)+'\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f: f.write('## Version85 PDF report release build\n\n'+json.dumps(info,indent=2)+'\n\nArtifact only, not a GitHub Release. A different certificate cannot update the old installation; do not uninstall or clear data to force installation.\n')
-          print(json.dumps(info))
+          print('::notice title=Verified signed version85 APK::'+json.dumps(info))
           PY
           cp "$APK" ci-evidence/FormOCR-1.20.19-report-pdf-release.apk
       - name: Upload signed APK artifact, not a Release
