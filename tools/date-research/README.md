@@ -8,11 +8,11 @@
 - The Android adapter and test now exist under `app/src/androidTest/kotlin/ir/atieh/formocr/research/`. `androidTest` alone includes these portable sources via its Gradle source set. The app's `main` source set and production OCR call sites are unchanged.
 - Test-only frozen assets are under `app/src/androidTest/assets/date-research/`:127 cases (105 observed glyphs,1 synthetic tie regression,5 uniform images,16 two-level images), expected32x32 frames,324 HOG features, SVM margins, and numeric model. These are NOT deployed main assets. Closed-set predictions on arbitrary inputs have no recognition meaning.
 
-## Native Android gate — PENDING
+## Native Android gate — x86_64 PASS; physical arm64 PENDING
 
 The adapter explicitly sets OpenCV4.10 HOG parameters:32x32 window,16x16 blocks,8x8 stride/cells,9bins, derivative1, sigma-1, L2Hys0.2, gammaCorrection=false,64levels, unsigned gradient. It uses `INTER_LINEAR` resize, releases per-call Mats, and retains input bytes.
 
-**The Android adapter and instrumentation test have NOT been built or executed here.** No SDK is installed, and a GitHub Android SDK release download was blocked at its release-asset host. Python-host checks do not verify Java bindings, Android native execution, or app packaging.
+**Update:** isolated Android harness run52347933150 successfully built and executed all127 fixture cases on an API35 x86_64 emulator in GitHub Actions. The sandbox itself has no SDK; CI removed that build blocker. This is real Android binding/native validation, but NOT a physical arm64 phone test. Version93 full-app instrumentation also compiled and683 JVM tests passed in signed-release run52349274979. See delivery/ocr-1.20.27/verification.json. Original research source is isolated; version93 production candidate changes are delivered as a reviewed patch on exact92, not broad working-tree edits.
 
 On a configured Android SDK/JDK17 workstation with an arm64 device connected (the app packages arm64 only):
 
@@ -37,7 +37,7 @@ The first validates frozen asset hashes/format and reference values; the second 
 
 ## Before any production integration
 
-Native Android parity must pass first. Additional independently labelled full forms, four remaining other-form baseline errors, Android pipeline regression, hours/km regression, runtime/latency and physical phone evidence remain outstanding. Classifier has only39 inherited-labelled training glyphs from two forms; target excluded from training but used for development; model and gate are uncalibrated. Geometric retry and gate were selected on inspected controls. Do not claim an all-forms fix or ship as default based on these results.
+The127-case native Android x86_64 gate has passed. A subsequent reviewed group witness corrected the four other-form baseline errors in host replays (target40/40 and other forms71/71); final linear group-mode perturbations328correct5blank0wrong. Independent labelled forms, arm64 native/full-date phone validation, hours/km end-to-end regression and latency evidence remain outstanding. A signed experimental93 build is available; it is not an all-issues-resolved release. Classifier has only39 inherited-labelled training glyphs from two forms; target excluded from training but used for development; model and gate are uncalibrated. Geometric retry and gate were selected on inspected controls. Do not claim an all-forms fix or ship as default based on these results.
 
 ## Otsu reproducibility correction
 

@@ -1,0 +1,52 @@
+{
+  "runId": 52349274979,
+  "commit": "dafe68ae6af6a145aa5727c52468ff98695c8418",
+  "conclusion": "success",
+  "runUrl": "https://github.com/hasanrezaie044-cloud/Ocr/actions/runs/52349274979",
+  "apkArtifactId": 18072951815,
+  "apkArtifactUrl": "https://github.com/hasanrezaie044-cloud/Ocr/actions/runs/52349274979/artifacts/18072951815",
+  "evidenceArtifactId": 18071244220,
+  "apk": {
+    "package": "ir.atieh.formocr",
+    "versionCode": 93,
+    "versionName": "1.20.27",
+    "buildType": "release",
+    "signatureVerified": true,
+    "suppliedSecretKeyVerified": true,
+    "certificateSha256": "1b31533605d80feddd13d5a72c9436342d82fa9d2ca0e336bedaa44f849c8594",
+    "sameCertificateAsHistoricalVersion85": false,
+    "sha256": "d63618c0d5e50c11624d3e435831349b0879a3d77e52ed3919e3f888c6c1745d",
+    "bytes": 73345311,
+    "publishedRelease": false,
+    "deviceTested": false
+  },
+  "tests": {
+    "tests": 683,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "androidInstrumentationCompiled": true,
+  "nativeFeatureParityRun": 52347933150,
+  "nativeFeatureParityArchitecture": "Android x86_64 emulator",
+  "nativeFeatureParityCases": 127,
+  "physicalPhoneTested": false,
+  "hostDateDevelopmentCounts": {
+    "target": {
+      "correct": 40,
+      "blank": 0,
+      "wrong": 0
+    },
+    "otherForms": {
+      "correct": 71,
+      "blank": 0,
+      "wrong": 0
+    },
+    "correlatedPerturbations": {
+      "correct": 328,
+      "blank": 5,
+      "wrong": 0
+    }
+  },
+  "hoursKm40RowPhoneRerun": false
+}

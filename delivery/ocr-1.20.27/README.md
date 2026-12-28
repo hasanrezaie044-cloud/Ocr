@@ -14,3 +14,7 @@ Measured host evidence (inspected development data, not blind accuracy):
 Build/testing scope: new7 group policy tests and8 geometric assertions in1JUnit test, existing release regression tests, full release compile/signature verification and Android-test compilation. Native full-date Tesseract behavior and hours/km40-row outputs still need physical-phone evidence. A successful build is NOT proof all dates on arbitrary forms are fixed. Do not claim40/40 on the phone before testing the produced APK.
 
 No known numeric response errors remain on the111 original development dates; five blanks in a derived earlier perturbation experiment remain a robustness limitation, and independent real-form coverage remains outstanding. This is a REVIEW-REQUIRED TEST BUILD, not a final all-issues-resolved release.
+
+## Completed build verification
+
+CI52349274979 succeeded at dafe68ae6af6a145aa5727c52468ff98695c8418:683 release JVM tests,0 failures/errors/skips; full app Android instrumentation compiled; signed release APK verified. Package ir.atieh.formocr, versionCode93, versionName1.20.27;73,345,311 bytes; SHA256 d63618c0d5e50c11624d3e435831349b0879a3d77e52ed3919e3f888c6c1745d. Certificate1b31533605d80feddd13d5a72c9436342d82fa9d2ca0e336bedaa44f849c8594 matches delivered92. APK artifact18072951815, evidence18071244220. No GitHub Release published, no physical phone or end-to-end hours/km rerun. Exact evidence in verification.json. Sandbox artifact download is network-restricted; use the GitHub Actions artifact link.
