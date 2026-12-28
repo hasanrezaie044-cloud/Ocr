@@ -14,25 +14,20 @@ index 70b0853..7efcfb4 100644
          testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
          ndk {
 diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
-index 65d4e46..d58018b 100644
+index 65d4e46..16d240a 100644
 --- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
 +++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
-@@ -58,7 +58,13 @@ class NumericReader(private val recognizer: DigitRecognizer) {
+@@ -58,7 +58,8 @@ class NumericReader(private val recognizer: DigitRecognizer) {
          val clean = if (column.key == "hours") NumericBorderRules.clean(cell) else cell
          val cleanedReading = if (clean !== cell)
              CellPreparer.toModelInput(clean)?.let { recognizer.recognize(it) } else null
 -        val reading = cleanedReading ?: originalReading
-+        val promoteCleaned = cleanedReading != null && (
-+            cleanedReading.text == originalReading?.text ||
-+            (cleanedReading.confidence >= .90f &&
-+                cleanedReading.confidence >= (originalReading?.confidence ?: 0f) + .15f &&
-+                cleanedReading.perCharConfidence.isNotEmpty() &&
-+                cleanedReading.perCharConfidence.all { it >= .80f }))
++        val promoteCleaned = HoursCandidatePolicy.promote(originalReading, cleanedReading)
 +        val reading = if (promoteCleaned) cleanedReading else originalReading
          if (CellPreparer.isolatedNumericZero(cell)) {
              val zero = NumericCellParser.parse("0", minOf(reading?.confidence ?: 0f, 0.60f),
                  column, row, hasInk = true)?.copy(
-@@ -74,7 +80,7 @@ class NumericReader(private val recognizer: DigitRecognizer) {
+@@ -74,7 +75,7 @@ class NumericReader(private val recognizer: DigitRecognizer) {
          val evidence = NumericReadingEvidence.apply(value, reading?.text, reading?.perCharConfidence)
          val reviewed = if (clean !== cell) evidence?.copy(uncertain = true,
              note = listOfNotNull(evidence.note,
@@ -108,6 +103,25 @@ index eb39d6b..0efac19 100644
          val ranked = contexts.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
          if (ranked.isEmpty() || (ranked.size > 1 && ranked[0].value <= contexts.size / 2)) return null
          return ranked.first().key
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/HoursCandidatePolicy.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/HoursCandidatePolicy.kt
+new file mode 100644
+index 0000000..5bd96e4
+--- /dev/null
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/HoursCandidatePolicy.kt
+@@ -0,0 +1,13 @@
++package ir.atieh.formocr.pipeline
++
++/** Only called after a measured edge rule produced a challenger; never for km. */
++internal object HoursCandidatePolicy {
++    fun promote(original: DigitRecognizer.Reading?, cleaned: DigitRecognizer.Reading?): Boolean {
++        if (cleaned == null) return false
++        if (cleaned.text == original?.text) return true
++        return cleaned.confidence >= .90f &&
++            cleaned.confidence >= (original?.confidence ?: 0f) + .10f &&
++            cleaned.perCharConfidence.isNotEmpty() &&
++            cleaned.perCharConfidence.all { it >= .80f }
++    }
++}
 diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/ImageLoader.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/ImageLoader.kt
 index 8d3ffb9..b269e8b 100644
 --- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/ImageLoader.kt
@@ -440,10 +454,10 @@ index 1236312..8e02af9 100644
  }
 diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/Priority90Test.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/Priority90Test.kt
 new file mode 100644
-index 0000000..83c4c2f
+index 0000000..40580a2
 --- /dev/null
 +++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/Priority90Test.kt
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,54 @@
 +package ir.atieh.formocr.pipeline
 +
 +import org.junit.Assert.*
@@ -486,6 +500,17 @@ index 0000000..83c4c2f
 +        assertEquals(1405 to 6, HeaderYearCorrection.context("۱۴۰۵/۰۶"))
 +        assertNull(HeaderYearCorrection.context("آبان آذر سال ۱۴۰۵"))
 +    }
++    private fun reading(text: String, confidence: Float, vararg chars: Float) =
++        DigitRecognizer.Reading(text,confidence,chars)
++    @Test fun cleanerIsAChallengerNotAnUnconditionalReplacement() {
++        assertFalse(HoursCandidatePolicy.promote(reading("8",.37f,.37f),reading("1",.46f,.46f)))
++        assertFalse(HoursCandidatePolicy.promote(reading("1",.66f,.66f),reading("01",.81f,.72f,.90f)))
++        assertTrue(HoursCandidatePolicy.promote(reading("1",.8726f,.8726f),reading("9",.997f,.997f)))
++        assertFalse(HoursCandidatePolicy.promote(reading("9",.96f,.96f),reading("1",.97f,.97f)))
++        assertFalse(HoursCandidatePolicy.promote(null,reading("10",.95f,.99f,.70f)))
++        assertFalse(HoursCandidatePolicy.promote(null,null))
++    }
++
 +}
 diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/StrictFormRegressionTest.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/StrictFormRegressionTest.kt
 index d4719a6..caa3128 100644
