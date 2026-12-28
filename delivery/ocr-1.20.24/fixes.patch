@@ -1,0 +1,462 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 70b0853..7efcfb4 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "ir.atieh.formocr"
+         minSdk = 26
+         targetSdk = 35
+-        versionCode = 89
+-        versionName = "1.20.23"
++        versionCode = 90
++        versionName = "1.20.24"
+ 
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         ndk {
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
+index 65d4e46..d58018b 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
+@@ -58,7 +58,13 @@ class NumericReader(private val recognizer: DigitRecognizer) {
+         val clean = if (column.key == "hours") NumericBorderRules.clean(cell) else cell
+         val cleanedReading = if (clean !== cell)
+             CellPreparer.toModelInput(clean)?.let { recognizer.recognize(it) } else null
+-        val reading = cleanedReading ?: originalReading
++        val promoteCleaned = cleanedReading != null && (
++            cleanedReading.text == originalReading?.text ||
++            (cleanedReading.confidence >= .90f &&
++                cleanedReading.confidence >= (originalReading?.confidence ?: 0f) + .15f &&
++                cleanedReading.perCharConfidence.isNotEmpty() &&
++                cleanedReading.perCharConfidence.all { it >= .80f }))
++        val reading = if (promoteCleaned) cleanedReading else originalReading
+         if (CellPreparer.isolatedNumericZero(cell)) {
+             val zero = NumericCellParser.parse("0", minOf(reading?.confidence ?: 0f, 0.60f),
+                 column, row, hasInk = true)?.copy(
+@@ -74,7 +80,7 @@ class NumericReader(private val recognizer: DigitRecognizer) {
+         val evidence = NumericReadingEvidence.apply(value, reading?.text, reading?.perCharConfidence)
+         val reviewed = if (clean !== cell) evidence?.copy(uncertain = true,
+             note = listOfNotNull(evidence.note,
+-                "edge-rule challenger; original=${originalReading?.text.orEmpty()}; cleaned=${cleanedReading?.text.orEmpty()}; verify image").joinToString("; ")) else evidence
++                "edge-rule challenger; original=${originalReading?.text.orEmpty()}; cleaned=${cleanedReading?.text.orEmpty()}; promoted=$promoteCleaned; verify image").joinToString("; ")) else evidence
+         return Result(value = reviewed, blank = false, note = reviewed?.note)
+ 
+     }
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
+index c2a9061..48ecd0e 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
+@@ -48,7 +48,7 @@ import kotlin.math.roundToInt
+  *     | «۸» caret      | «۰» or «۸۰»   | «۸»              |
+  *     Tesseract's «۳» is never accepted: it is what the engine says for the
+  *     F-shape «۴», the hook «۲» and the spiral «۶» (measured 30 times out of
+- *     30).  A spurious leading «۳» in a two-digit answer is dropped, which is
++ *     30).  Multi-digit glyph answers are rejected rather than trimmed; this is
+  *     the same bias at the segmenter level.
+  *  4. The eight digits are re-grouped 4-2-2 and must form a plausible Persian
+  *     date (1300-1450 / 1-12 / 1-31).  A cell that fails any of this returns
+@@ -709,7 +709,7 @@ object DateSkeleton {
+      * The engine is opened in PSM_SINGLE_CHAR with a Persian-digit whitelist,
+      * so its output is Persian digits, optionally several of them.  Two
+      * measured biases are removed here rather than downstream:
+-     *  * a spurious leading «۳» on ۲/۴/۶ shapes (`۳۲` for a hook), dropped;
++     *  * multi-digit glyph output is retained in diagnostics and rejected, never trimmed;
+      *  * «۳» on its own, which is the engine's answer for the F-shape «۴», the
+      *    hook «۲» and the spiral «۶». It is normally suppressed; allowThree
+      *    exposes it only to the three-way confirmation gate for a real «۳».
+@@ -743,7 +743,8 @@ object DateSkeleton {
+             if (a in '0'..'9') seen.add(a)
+         }
+         if (seen.isEmpty()) { witness("no-digit", input, raw); return null }
+-        if (seen.size > 1 && seen[0] == '3') seen.removeAt(0)
++        // Multi-digit output is not independent evidence for its suffix.
++        // In particular 32 must never become a fabricated agreement on 2.
+         if (seen.size != 1) { witness("multiple-digits", input, raw); return null }
+         val a = seen[0]
+         if (a == '3' && !allowThree) { witness("three-disallowed", input, raw); return null }
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/HeaderYearCorrection.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/HeaderYearCorrection.kt
+index eb39d6b..0efac19 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/HeaderYearCorrection.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/HeaderYearCorrection.kt
+@@ -6,14 +6,22 @@ internal object HeaderYearCorrection {
+     fun context(headerText: String): Pair<Int, Int>? {
+         val ascii = PersianText.toAsciiDigits(PersianText.normalize(headerText))
+             .replace('／', '/').replace('٫', '/')
+-        val contexts = monthShape.findAll(ascii)
+-            .map { it.groupValues[1].toInt() to it.groupValues[2].toInt() }.toMutableList()
+-        // Printed headers may separate year/month into labelled fields rather than yyyy/mm.
+-        val labelledYear = Regex("سال\\s*[:：]?\\s*(1[34]\\d{2})").find(ascii)?.groupValues?.get(1)?.toIntOrNull()
+-        val labelledMonth = Regex("ماه\\s*[:：]?\\s*(0?[1-9]|1[0-2])(?!\\d)").find(ascii)?.groupValues?.get(1)?.toIntOrNull()
+-            ?: listOf("فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند")
+-                .indexOfFirst { Regex("(?:^|[^\\p{L}])" + it + "(?:$|[^\\p{L}])").containsMatchIn(ascii) }.takeIf { it >= 0 }?.plus(1)
+-        if (labelledYear != null && labelledMonth != null) contexts += labelledYear to labelledMonth
++        // Issue/report dates are not work-month evidence. Strip explicitly labelled
++        // full dates before considering month-only legacy headers.
++        val withoutIssueDates = ascii.replace(Regex("(?:تاریخ|صدور)\\s*(?:گزارش|صدور)?\\s*[:：]?\\s*1[34]\\d{2}\\s*[/.-]\\s*\\d{1,2}(?:\\s*[/.-]\\s*\\d{1,2})?"), " ")
++        val labelledYear = Regex("سال\\s*[:：]?\\s*(1[34]\\d{2})").find(withoutIssueDates)?.groupValues?.get(1)?.toIntOrNull()
++        val namedMonths = listOf("فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند")
++            .mapIndexedNotNull { index, name -> if (Regex("(?:^|[^\\p{L}])" + name + "(?:$|[^\\p{L}])").containsMatchIn(withoutIssueDates)) index + 1 else null }.distinct()
++        val labelledMonth = Regex("ماه\\s*[:：]?\\s*(0?[1-9]|1[0-2])(?!\\d)").find(withoutIssueDates)?.groupValues?.get(1)?.toIntOrNull()
++        val workMonths = (namedMonths + listOfNotNull(labelledMonth)).distinct()
++        if (workMonths.size > 1) return null
++        val years = Regex("(?<!\\d)1[34]\\d{2}(?!\\d)").findAll(withoutIssueDates).map { it.value.toInt() }.distinct().toList()
++        val year = labelledYear ?: years.singleOrNull()
++        if (workMonths.size == 1) return year?.let { it to workMonths.single() }
++        // Backward compatibility: yyyy/mm alone, NOT yyyy/mm/dd.
++        val contexts = monthShape.findAll(withoutIssueDates).filter { match ->
++            !Regex("^\\s*[/.-]\\s*\\d").containsMatchIn(withoutIssueDates.substring(match.range.last + 1))
++        }.map { it.groupValues[1].toInt() to it.groupValues[2].toInt() }.toList()
+         val ranked = contexts.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
+         if (ranked.isEmpty() || (ranked.size > 1 && ranked[0].value <= contexts.size / 2)) return null
+         return ranked.first().key
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/ImageLoader.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/ImageLoader.kt
+index 8d3ffb9..b269e8b 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/ImageLoader.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/ImageLoader.kt
+@@ -80,6 +80,7 @@ object ImageLoader {
+         pageIndex: Int = 0
+     ): Result<Loaded> {
+         val staging = File(context.cacheDir, "import-${System.nanoTime()}.bin")
++        val previousSource = SourceEvidenceScope.current()
+         OcrInputEvidence.source(context.noBackupFilesDir, "gallery-or-share", null,
+             mapOf("pageIndex" to "$pageIndex", "targetWidth" to "$targetWidth"))
+         var evidenceStatus = "decode-failed-or-empty"
+@@ -128,6 +129,7 @@ object ImageLoader {
+         } finally {
+             OcrInputEvidence.sourceInfo("decode-status", mapOf("status" to evidenceStatus))
+             staging.delete()
++            SourceEvidenceScope.context.set(previousSource)
+         }
+     }
+ 
+@@ -162,7 +164,10 @@ object ImageLoader {
+     fun fromUri(context: Context, uri: Uri, targetWidth: Int = TARGET_WIDTH): Loaded? =
+         fromUriDetailed(context, uri, targetWidth).getOrNull()
+ 
+-    fun fromFile(file: File, targetWidth: Int = TARGET_WIDTH): Loaded? {
++    fun fromFile(file: File, targetWidth: Int = TARGET_WIDTH): Loaded? =
++        SourceEvidenceScope.withSource(null) { fromFileWithoutEvidence(file, targetWidth) }
++
++    private fun fromFileWithoutEvidence(file: File, targetWidth: Int): Loaded? {
+         if (!file.exists() || file.length() == 0L) return null
+         if (looksLikePdf(file)) {
+             return renderPdfFirstPageFile(file, targetWidth)
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
+index 471e18d..a17f722 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
+@@ -247,6 +247,8 @@ class OcrEngine(context: Context) {
+         var error = ""
+         try {
+             OcrInputEvidence.stage("input", page)
++            OcrInputEvidence.metadata("source-link", mapOf("sourceId" to (SourceEvidenceScope.find(page) ?: "unresolved"),
++                "basis" to "exact pixel/dimension hash only; unresolved after restart or ambiguous aliases"))
+             OcrInputEvidence.metadata("engines", diagnostics().toMap() + mapOf(
+                 "alreadyRectified" to "$alreadyRectified", "geometrySnapshot" to geometrySnapshot.toString(),
+                 "androidSdk" to "${android.os.Build.VERSION.SDK_INT}", "device" to "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt
+index 7a0cf55..26df44a 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt
+@@ -74,6 +74,7 @@ internal object OcrInputEvidence {
+         check(!active) { "An evidence capture is running" }
+         root?.let { check(!it.exists() || it.deleteRecursively()) }
+         folder = null
++        SourceEvidenceScope.clear()
+     }
+     private fun prune() {
+         val dirs = root?.listFiles()?.filter { it.isDirectory && it.name.startsWith("run-") }
+@@ -95,7 +96,7 @@ internal object OcrInputEvidence {
+             folder = File(root, "run-$started-${java.util.UUID.randomUUID()}").also { if (!it.mkdirs()) throw IOException("mkdir") }
+             prune()
+             put("page.json", json(mapOf("schema" to "2", "frameWidth" to "$width", "frameHeight" to "$height",
+-                "modelIdentity" to model, "version" to "1.20.23 (89)", "startedEpochMs" to "$started",
++                "modelIdentity" to model, "version" to "1.20.24 (90)", "startedEpochMs" to "$started",
+                 "scope" to "all columns/rows, all instrumented engine attempts, preprocessing and final reconciliation")), true)
+             put("capture.json", json(mapOf("status" to "running-or-interrupted", "complete" to "false")), true)
+         }
+@@ -117,31 +118,26 @@ internal object OcrInputEvidence {
+         observe {
+             val dir = File(root, "source-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}")
+             dir.mkdirs()
++            SourceEvidenceScope.context.set(dir.name)
+             // Bounded separate source history, no paths/URIs or unrelated device files.
+             root?.listFiles()?.filter { it.name.startsWith("source-") }?.sortedByDescending { it.name }
+                 ?.drop(3)?.forEach { it.deleteRecursively() }
+             File(dir, "source.json").writeBytes(json(values + mapOf("kind" to kind,
+-                "originalBytes" to "${source?.length() ?: 0}", "originalCaptured" to (values["originalCaptured"] ?: "${source != null && source.length() <= 32L*1024*1024}"),
+-                "association" to "chronological source witness; compare image hashes, not an asserted OCR frame identity")))
++                "originalBytes" to "${source?.length() ?: 0}", "originalCaptured" to (if (source == null) "see-original.bin-status.json" else "${source.length() <= 32L*1024*1024}"),
++                "association" to "explicit source scope; run association requires exact frame hash, ambiguous aliases unresolved")))
+             if (source != null && source.length() <= 32L*1024*1024) source.copyTo(File(dir, "original.bin"))
+         }
+     }
+-    @Synchronized fun sourceImage(storage: File, image: Gray, values: Map<String, String>) {
+-        if (active) return
+-        initialize(storage)
+-        observe {
+-            val dir = root?.listFiles()?.filter { it.name.startsWith("source-") }?.maxByOrNull { it.name } ?: return
+-            val header = "P5\n${image.w} ${image.h}\n255\n".toByteArray(Charsets.US_ASCII)
+-            File(dir, "decoded-gray.pgm").outputStream().use { it.write(header); it.write(image.data) }
+-            File(dir, "decoded.json").writeBytes(json(values + mapOf("width" to "${image.w}", "height" to "${image.h}",
+-                "format" to "PGM P5 uint8 grayscale 0=black 255=white")))
+-        }
+-    }
+-    @Synchronized fun sourcePayload(name: String, write: (OutputStream) -> Unit) {
++    @Synchronized fun sourcePayload(name: String, sourceId: String? = SourceEvidenceScope.current(), write: (OutputStream) -> Unit) {
+         if (active) return
+         observe {
+-            val dir = root?.listFiles()?.filter { it.name.startsWith("source-") }?.maxByOrNull { it.name } ?: return
+-            val file = File(dir, name.replace(Regex("[^a-zA-Z0-9_.-]"), "_").replace("..", "_").take(120))
++            val id = sourceId?.takeIf { it.matches(Regex("source-[a-zA-Z0-9-]+")) } ?: return
++            val dir = root?.let { File(it, id) }?.takeIf { it.isDirectory } ?: return
++            val safeName = name.replace(Regex("[^a-zA-Z0-9_.-]"), "_").replace("..", "_").take(120)
++            var file = File(dir, safeName)
++            var suffix = 1
++            while (file.exists()) { file = File(dir, "${++suffix}-$safeName") }
++            // Witnesses are append-only: even an explicit retry cannot replace prior pixels.
+             val existing = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+             var size = 0L
+             try {
+@@ -153,19 +149,27 @@ internal object OcrInputEvidence {
+                     }
+                     write(bounded)
+                 }
++                if (name == "original.bin") {
++                    val sha = MessageDigest.getInstance("SHA-256")
++                    file.inputStream().use { input -> val b=ByteArray(65536); while(true) { val n=input.read(b); if(n<0)break;sha.update(b,0,n) } }
++                    File(dir,"${file.name}-status.json").writeBytes(json(mapOf("captured" to "true", "bytes" to "$size",
++                        "file" to file.name, "sha256" to sha.digest().joinToString("") { "%02x".format(it.toInt() and 255) })))
++                }
+             } catch (e: IOException) {
+                 file.delete()
+-                File(dir, "${safe(name)}-failure.txt").writeText(e.toString())
++                File(dir, "${safe(file.name)}-failure.txt").writeText(e.toString())
++                if(name == "original.bin") File(dir,"${file.name}-status.json").writeBytes(json(mapOf("captured" to "false", "error" to e.toString())))
+             }
+         }
+     }
+-    @Synchronized fun sourceStage(name: String, image: Gray) {
+-        sourcePayload("${safe(name)}.pgm") { out ->
++    @Synchronized fun sourceStage(name: String, image: Gray, sourceId: String? = SourceEvidenceScope.current()) {
++        SourceEvidenceScope.bind(sourceId,image)
++        sourcePayload("${safe(name)}.pgm", sourceId) { out ->
+             out.write("P5\n${image.w} ${image.h}\n255\n".toByteArray(Charsets.US_ASCII)); out.write(image.data)
+         }
+     }
+-    @Synchronized fun sourceInfo(name: String, values: Map<String,String>) {
+-        sourcePayload("${safe(name)}.json") { it.write(json(values)) }
++    @Synchronized fun sourceInfo(name: String, values: Map<String,String>, sourceId: String? = SourceEvidenceScope.current()) {
++        sourcePayload("${safe(name)}.json", sourceId) { it.write(json(values)) }
+     }
+     @Synchronized fun beginCell(key: String, row: Int, image: Gray, rect: CellRect? = null) {
+         if (owner.get() != true) return
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/PreviewOcrPolicy.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/PreviewOcrPolicy.kt
+new file mode 100644
+index 0000000..4e76e59
+--- /dev/null
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/PreviewOcrPolicy.kt
+@@ -0,0 +1,6 @@
++package ir.atieh.formocr.pipeline
++
++/** Display effects must never become recognition input. No transform, no guess. */
++internal object PreviewOcrPolicy {
++    fun recognitionInput(original: Gray): Gray = original
++}
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/ScanPipeline.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/ScanPipeline.kt
+index 21bff46..ac25aec 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/ScanPipeline.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/ScanPipeline.kt
+@@ -165,6 +165,14 @@ object ScanPipeline {
+         capturePage: PageLocator.Page? = null,
+         isoCapture: Boolean = false
+     ): Result {
++        return SourceEvidenceScope.withSource(SourceEvidenceScope.find(source) ?: SourceEvidenceScope.current()) {
++            runObserved(source,hint,allowExtent,requestedLongEdge,presentMode,deskew,capturePage,isoCapture)
++        }
++    }
++
++    private fun runObserved(source: Gray, hint: DocumentDetector.Quad?, allowExtent: Boolean,
++        requestedLongEdge: Int, presentMode: ScanMode, deskew: ((Gray) -> Gray)?,
++        capturePage: PageLocator.Page?, isoCapture: Boolean): Result {
+         OcrInputEvidence.sourceStage("preparation-input", source)
+         val t0 = System.currentTimeMillis()
+         val notes = ArrayList<String>(6)
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/ScannerBitmap.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/ScannerBitmap.kt
+index afc233f..168bc3f 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/ScannerBitmap.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/ScannerBitmap.kt
+@@ -11,9 +11,15 @@ import android.net.Uri
+  * Do not derive a target width/height from EXIF dimension tags or decoder metadata:
+  * Samsung may report different storage/upright dimensions. Only a uniform scale is allowed.
+  */
+-fun loadScannerBitmap(context: Context, uri: Uri): Bitmap {
++fun loadScannerBitmap(context: Context, uri: Uri, onEvidenceSource: (String?) -> Unit = {}): Bitmap {
++    val previous = SourceEvidenceScope.current()
++    try { return loadScannerBitmapObserved(context,uri,onEvidenceSource) }
++    finally { SourceEvidenceScope.context.set(previous) }
++}
++private fun loadScannerBitmapObserved(context: Context, uri: Uri, onEvidenceSource: (String?) -> Unit): Bitmap {
+     OcrInputEvidence.source(context.noBackupFilesDir, "camera-or-document-scanner", null,
+         mapOf("mime" to context.contentResolver.getType(uri).orEmpty(), "originalCaptured" to "see-original-file-or-failure"))
++    onEvidenceSource(SourceEvidenceScope.current())
+     OcrInputEvidence.sourcePayload("original.bin") { out ->
+         context.contentResolver.openInputStream(uri)?.use { it.copyTo(out, 65536) } ?: throw java.io.IOException("Cannot open source witness")
+     }
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/SourceEvidenceScope.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/SourceEvidenceScope.kt
+new file mode 100644
+index 0000000..22bee1b
+--- /dev/null
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/SourceEvidenceScope.kt
+@@ -0,0 +1,26 @@
++package ir.atieh.formocr.pipeline
++
++/** Diagnostic provenance only: never grants geometry or recognition authority. */
++internal object SourceEvidenceScope {
++    val context = ThreadLocal<String?>()
++    private val frames = linkedMapOf<String, MutableSet<String>>()
++    fun current(): String? = context.get()
++    fun <T> withSource(id: String?, block: () -> T): T {
++        val previous = context.get()
++        context.set(id)
++        try { return block() } finally { context.set(previous) }
++    }
++    private fun hash(image: Gray): String {
++        val digest = java.security.MessageDigest.getInstance("SHA-256")
++        digest.update("${image.w},${image.h}:".toByteArray(Charsets.US_ASCII)); digest.update(image.data)
++        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
++    }
++    @Synchronized fun bind(id: String?, image: Gray) {
++        if (id == null) return
++        frames.getOrPut(hash(image)) { linkedSetOf() }.add(id)
++        while (frames.size > 128) frames.remove(frames.keys.first())
++    }
++    /** Ambiguous aliases remain unresolved, never implicitly attach to latest import. */
++    @Synchronized fun find(image: Gray): String? = frames[hash(image)]?.singleOrNull()
++    @Synchronized fun clear() { frames.clear(); context.remove() }
++}
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/ui/AppState.kt b/app/src/main/kotlin/ir/atieh/formocr/ui/AppState.kt
+index ae4baf0..7f800fb 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/ui/AppState.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/ui/AppState.kt
+@@ -14,6 +14,7 @@ import ir.atieh.formocr.data.Record
+ import ir.atieh.formocr.pipeline.FormDocument
+ import ir.atieh.formocr.pipeline.Gray
+ import ir.atieh.formocr.pipeline.DocumentDetector
++import kotlinx.coroutines.asContextElement
+ import ir.atieh.formocr.pipeline.ImageLoader
+ import ir.atieh.formocr.pipeline.Enhancer
+ import ir.atieh.formocr.data.TableGeometryStore
+@@ -411,7 +412,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
+                 // Keep original evidence for storage; OcrEngine builds a separate
+                 // native adaptive-threshold copy immediately before cell extraction.
+                 val ocrPage = withContext(Dispatchers.Default) {
+-                    if (rotation == 0) scan.rectified else ImageOps.rotateRightAngle(scan.rectified, rotation)
++                    (if (rotation == 0) scan.rectified else ImageOps.rotateRightAngle(scan.rectified, rotation)).also { image ->
++                        ir.atieh.formocr.pipeline.OcrInputEvidence.sourceStage("accepted-ocr-page", image,
++                            ir.atieh.formocr.pipeline.SourceEvidenceScope.find(scan.rectified))
++                    }
+                 }
+                 // The page image kept for the session PDF: the corrected version,
+                 // which is what the user approved on screen.
+@@ -849,9 +853,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
+                     _progress.value = Progress(stage = "آماده‌سازی صفحه", index = i + 1, total = uris.size)
+                     val gray = withContext(Dispatchers.IO) {
+                         try {
+-                            val bitmap = loadScannerBitmap(appCtx, uri)
++                            var evidenceSource: String? = null
++                            val bitmap = loadScannerBitmap(appCtx, uri) { evidenceSource = it }
+                             try {
+-                                withContext(Dispatchers.Default) { ScanPipeline.run(bitmap) }
++                                withContext(Dispatchers.Default + ir.atieh.formocr.pipeline.SourceEvidenceScope.context.asContextElement(evidenceSource)) { ScanPipeline.run(bitmap) }
+                             } finally { bitmap.recycle() }
+                         } catch (cancelled: CancellationException) {
+                             throw cancelled
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/ui/ScanPreviewScreen.kt b/app/src/main/kotlin/ir/atieh/formocr/ui/ScanPreviewScreen.kt
+index 7234e0e..c3bd079 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/ui/ScanPreviewScreen.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/ui/ScanPreviewScreen.kt
+@@ -67,7 +67,7 @@ internal fun ScanPreviewScreen(page: Gray, onSend: (Gray) -> Unit, onDelete: ()
+     }
+     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+         Text("پیش‌نمایش اسکن", style = MaterialTheme.typography.titleLarge)
+-        Text("برای خواندن متن، حالت اسکن هوشمند را انتخاب کنید", style = MaterialTheme.typography.bodySmall)
++        Text("فیلتر فقط برای نمایش و ذخیره است؛ OCR همیشه تصویر اصلی این مرحله را می‌خواند", style = MaterialTheme.typography.bodySmall)
+         rendered?.let { Image(it, "تصویر اسکن با فیلتر انتخاب‌شده", Modifier.fillMaxWidth().weight(1f)) }
+             ?: Spacer(Modifier.weight(1f))
+         if(rendering || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+@@ -87,7 +87,12 @@ internal fun ScanPreviewScreen(page: Gray, onSend: (Gray) -> Unit, onDelete: ()
+             saving = true
+             scope.launch {
+                 try {
+-                    val fullPage = withContext(Dispatchers.Default) { Enhancer.present(page, selectedMode) }
++                    val fullPage = withContext(Dispatchers.Default) {
++                        val id = ir.atieh.formocr.pipeline.SourceEvidenceScope.find(page)
++                        ir.atieh.formocr.pipeline.OcrInputEvidence.sourceInfo("preview-selection", mapOf(
++                            "displayMode" to selectedMode.name, "ocrPolicy" to "unfiltered original; display mode ignored for OCR"), id)
++                        ir.atieh.formocr.pipeline.PreviewOcrPolicy.recognitionInput(page)
++                    }
+                     onSend(fullPage)
+                 } catch(error: CancellationException) { throw error }
+                   catch(error: Exception) { message = "فیلتر ناموفق: ${error.message}" }
+diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/DateReconcilerTest.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/DateReconcilerTest.kt
+index 4e9c37f..c23f752 100644
+--- a/app/src/test/kotlin/ir/atieh/formocr/pipeline/DateReconcilerTest.kt
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/DateReconcilerTest.kt
+@@ -33,7 +33,7 @@ class DateReconcilerTest {
+     }
+     @Test fun explicitHeaderWinsOverWrongMajority() {
+         val rows = (1..5).map { row(it, "1409/06/11") }.toMutableList()
+-        val summary = DateReconciler.run(rows, "تاریخ گزارش ۱۴۰۵/۰۶")
++        val summary = DateReconciler.run(rows, "سال ۱۴۰۵ ماه شهریور")
+         assertEquals(5, summary.corrected)
+         assertTrue(rows.all { value(it).normalized == "1405/06/11" })
+     }
+diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/Priority90Test.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/Priority90Test.kt
+new file mode 100644
+index 0000000..83c4c2f
+--- /dev/null
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/Priority90Test.kt
+@@ -0,0 +1,43 @@
++package ir.atieh.formocr.pipeline
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class Priority90Test {
++    @Test fun displayNeverChangesRecognitionPixels() {
++        val original = Gray(3, 2, byteArrayOf(0, 20, 40, 60, 80, -1))
++        for (mode in ScanMode.values()) {
++            assertSame(original, PreviewOcrPolicy.recognitionInput(original))
++            assertArrayEquals(byteArrayOf(0,20,40,60,80,-1), original.data)
++        }
++    }
++    @Test fun sourceIdentityIsExactAndAmbiguityIsUnresolved() {
++        SourceEvidenceScope.clear()
++        val image = Gray.of(2,2)
++        SourceEvidenceScope.bind("source-one",image)
++        assertEquals("source-one",SourceEvidenceScope.find(image.copy()))
++        val changed=image.copy();changed[0,0]=0
++        assertNull(SourceEvidenceScope.find(changed))
++        SourceEvidenceScope.bind("source-two",image)
++        assertNull(SourceEvidenceScope.find(image))
++        SourceEvidenceScope.clear()
++    }
++    @Test fun scopeRestoresOnFailureAndNestedStoredRead() {
++        SourceEvidenceScope.context.set("source-one")
++        try {
++            SourceEvidenceScope.withSource(null) {
++                assertNull(SourceEvidenceScope.current())
++                throw IllegalStateException("test")
++            }
++        } catch (_: IllegalStateException) { }
++        assertEquals("source-one", SourceEvidenceScope.current())
++        SourceEvidenceScope.clear()
++    }
++    @Test fun issueDateCannotBecomeWorkMonth() {
++        assertEquals(1405 to 8, HeaderYearCorrection.context("آبان ۱۴۰۵ تاریخ گزارش ۱۴۰۵/۰۹/۱۶"))
++        assertNull(HeaderYearCorrection.context("تاریخ گزارش ۱۴۰۵/۰۹/۱۶"))
++        assertNull(HeaderYearCorrection.context("۱۴۰۵/۰۹/۱۶"))
++        assertEquals(1405 to 6, HeaderYearCorrection.context("۱۴۰۵/۰۶"))
++        assertNull(HeaderYearCorrection.context("آبان آذر سال ۱۴۰۵"))
++    }
++}
