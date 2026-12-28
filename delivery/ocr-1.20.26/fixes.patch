@@ -1,0 +1,195 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 2245c59..92a8aae 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "ir.atieh.formocr"
+         minSdk = 26
+         targetSdk = 35
+-        versionCode = 91
+-        versionName = "1.20.25"
++        versionCode = 92
++        versionName = "1.20.26"
+ 
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         ndk {
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
+index 99832b2..d3eebe4 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
+@@ -210,7 +210,8 @@ class DateReader(
+             return Result(null, "empty cell")
+         }
+         // ---- structural decode first ------------------------------------
+-        val decoded = DateSkeleton.decode(cell, recognizer, singleChar)
++        var originalThreeConflict = false
++        val decoded = DateSkeleton.decode(cell, recognizer, singleChar) { originalThreeConflict = true }
+         if (decoded == null) {
+             // Keep the reason in the log: a cell that refuses the skeleton is
+             // the one a bug report needs to name, and "no date" on its own does
+@@ -252,6 +253,20 @@ class DateReader(
+         }
+         val fallback = WholeCellDateFallback.readChain(cell, digitRead, lineRead)
+         AppLog.add("تاریخ ردیف $row: ${fallback.source}; attempts=${fallback.attempts}; result=${fallback.canonical ?: "نامشخص"}")
++        val retry = DateBorderRetry.read(cell, fallback.canonical, originalThreeConflict) {
++            DateSkeleton.decode(it, recognizer, singleChar)
++        }
++        if (retry != null) {
++            AppLog.add("تاریخ ردیف $row: border-cleaned structural retry; ${retry.canonical}; ${retry.trace}")
++            return Result(
++                FieldValue(column = column, row = row, raw = retry.canonical,
++                    normalized = retry.canonical, confidence = Confidence.LOW.threshold,
++                    uncertain = true, corrected = false,
++                    note = "border-cleaned structural retry after ${fallback.source}; attempts=${fallback.attempts}; " +
++                        "trace=${retry.trace}; ${retry.detail}; verify against the image")
++            )
++        }
++        if (originalThreeConflict) AppLog.add("تاریخ ردیف $row: border retry blocked by original three conflict")
+         return Result(
+             FieldValue(column = column, row = row, raw = fallback.raw,
+                 normalized = fallback.canonical.orEmpty(), confidence = Confidence.LOW.threshold,
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateBorderRetry.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateBorderRetry.kt
+new file mode 100644
+index 0000000..24f77c4
+--- /dev/null
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateBorderRetry.kt
+@@ -0,0 +1,17 @@
++package ir.atieh.formocr.pipeline
++
++/** Last resort only: never overwrite an original result or erase an observed 2/3 conflict.
++ * Cleaning proves long near-edge lines geometrically; no calendar/row inference.
++ * A successful retry is still low confidence and must be reviewed by the caller.
++ */
++internal object DateBorderRetry {
++    fun read(cell: Gray, originalCanonical: String?, originalThreeConflict: Boolean,
++        decode: (Gray) -> DateSkeleton.Outcome?): DateSkeleton.Outcome? {
++        if (originalCanonical != null || originalThreeConflict) return null
++        val cleaned = NumericBorderRules.clean(cell)
++        if (cleaned.data.contentEquals(cell.data)) return null
++        // The supplied decoder must keep DateSkeleton's existing digit guards.
++        val result = decode(cleaned) ?: return null
++        return result
++    }
++}
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
+index 48ecd0e..1d8436f 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
+@@ -249,7 +249,8 @@ object DateSkeleton {
+      *         result is not a plausible date.  The caller must fall back, never
+      *         guess.
+      */
+-    fun decode(cell: Gray, recognizer: DigitRecognizer?, singleChar: TextEngine?): Outcome? {
++    fun decode(cell: Gray, recognizer: DigitRecognizer?, singleChar: TextEngine?,
++        onThreeConflict: (() -> Unit)? = null): Outcome? {
+         val primary = primaryPrep(cell)
+         /*
+          * The small-cell trap, and the reason this guard exists.
+@@ -286,7 +287,7 @@ object DateSkeleton {
+                     // Two independent preparations agree on a different layout
+                     // than the one the primary preparation proposed: that is the
+                     // dot-vs-glyph flip, and the agreed one wins.
+-                    decodePrepared(agreed, recognizer, singleChar)?.let { out ->
++                    decodePrepared(agreed, recognizer, singleChar, onThreeConflict)?.let { out ->
+                         return Outcome(
+                             out.canonical, needsReview = true,
+                             detail = out.detail + "؛ ساختار کوچک؛ دو آماده‌سازی هم‌داستان نبودند" +
+@@ -298,9 +299,9 @@ object DateSkeleton {
+                 }
+             }
+         }
+-        decodePrepared(primary, recognizer, singleChar)?.let { return it }
++        decodePrepared(primary, recognizer, singleChar, onThreeConflict)?.let { return it }
+         val agreed = consensus(cell) ?: return null
+-        return decodePrepared(agreed, recognizer, singleChar)
++        return decodePrepared(agreed, recognizer, singleChar, onThreeConflict)
+     }
+ 
+     /**
+@@ -335,7 +336,8 @@ object DateSkeleton {
+     private fun decodePrepared(
+         prep: Prepared,
+         recognizer: DigitRecognizer?,
+-        singleChar: TextEngine?
++        singleChar: TextEngine?,
++        onThreeConflict: (() -> Unit)?
+     ): Outcome? {
+         val cell = prep.cell
+         val ink = prep.ink
+@@ -364,7 +366,9 @@ object DateSkeleton {
+                         alternate.digit, alternate.confidence)
+                     // Do not turn a real 3-vs-2/4 conflict into a plausible wrong day.
+                     // No digit is substituted without the existing confirmation evidence.
+-                    val decision = if (unconfirmedThreeConflict(crnn.digit, observedTess, confirmed)) null
++                    val conflict = unconfirmedThreeConflict(crnn.digit, observedTess, confirmed)
++                    if (conflict) onThreeConflict?.invoke()
++                    val decision = if (conflict) null
+                         else confirmed?.let { Decision(it, flagged = true) } ?: decide(crnn, tess)
+                     OcrInputEvidence.glyph(pos, crnn.digit, observedTess, alternate.digit, decision?.digit)
+                     if (decision == null) {
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt
+index 1a27bef..85d2cf8 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt
+@@ -96,7 +96,7 @@ internal object OcrInputEvidence {
+             folder = File(root, "run-$started-${java.util.UUID.randomUUID()}").also { if (!it.mkdirs()) throw IOException("mkdir") }
+             prune()
+             put("page.json", json(mapOf("schema" to "2", "frameWidth" to "$width", "frameHeight" to "$height",
+-                "modelIdentity" to model, "version" to "1.20.25 (91)", "startedEpochMs" to "$started",
++                "modelIdentity" to model, "version" to "1.20.26 (92)", "startedEpochMs" to "$started",
+                 "scope" to "all columns/rows, all instrumented engine attempts, preprocessing and final reconciliation")), true)
+             put("capture.json", json(mapOf("status" to "running-or-interrupted", "complete" to "false")), true)
+         }
+diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/DateBorderRetryTest.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/DateBorderRetryTest.kt
+new file mode 100644
+index 0000000..8b77e5d
+--- /dev/null
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/DateBorderRetryTest.kt
+@@ -0,0 +1,47 @@
++package ir.atieh.formocr.pipeline
++
++import org.junit.Assert.*
++import org.junit.Test
++
++class DateBorderRetryTest {
++    private fun ruled(): Gray = Gray.of(100,40).also { g ->
++        for (x in 0 until g.w) g[x,0]=0
++        for (y in 15..25) for(x in 40..46) g[x,y]=0
++    }
++    private val answer = DateSkeleton.Outcome("1405/08/17",false,"","test evidence")
++
++    @Test fun originalValidAnswerSkipsCleaningAndDecoder() {
++        assertNull(DateBorderRetry.read(ruled(),"1405/08/16",false) { fail("must not run"); null })
++    }
++    @Test fun originalConflictBlocksOtherwiseSuccessfulRetry() {
++        assertNull(DateBorderRetry.read(ruled(),null,true) { fail("must not run"); answer })
++    }
++    @Test fun originalConflictAlsoBlocksWhenOldFallbackWasValid() {
++        assertNull(DateBorderRetry.read(ruled(),"1405/08/16",true) { fail("must not run"); answer })
++    }
++    @Test fun unchangedPixelsDoNotRepeatEngineCalls() {
++        val g=Gray.of(100,40)
++        for(y in 15..25)for(x in 40..46)g[x,y]=0
++        assertNull(DateBorderRetry.read(g,null,false) { fail("must not run"); null })
++    }
++    @Test fun changedImageIsPassedOnceAndOriginalRemainsUnmodified() {
++        val g=ruled();val before=g.data.copyOf();var calls=0
++        val result=DateBorderRetry.read(g,null,false) { cleaned ->
++            calls++; assertFalse(before.contentEquals(cleaned.data))
++            assertEquals(255,cleaned[50,0]); assertEquals(0,cleaned[43,20]); answer
++        }
++        assertEquals(1,calls);assertEquals(answer,result);assertArrayEquals(before,g.data)
++    }
++    @Test fun failedCleanedDecodeStaysEmptyWithoutGuessing() {
++        var calls=0
++        assertNull(DateBorderRetry.read(ruled(),null,false) { calls++; null })
++        assertEquals(1,calls)
++    }
++    @Test fun noEnginesCannotCreateDateFromRuleRemoval() {
++        assertNull(DateBorderRetry.read(ruled(),null,false) { DateSkeleton.decode(it,null,null) })
++    }
++    @Test fun singleCharConflictGuardRemainsStrict() {
++        assertNull(DateSkeleton.confirmedGlyph('2','3','3',.99f))
++        assertTrue(DateSkeleton.unconfirmedThreeConflict('2','3',null))
++    }
++}
