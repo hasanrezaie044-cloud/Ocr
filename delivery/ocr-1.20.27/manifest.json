@@ -1,0 +1,93 @@
+{
+  "base": "exact delivered92",
+  "experimental": true,
+  "deviceTested": false,
+  "files": [
+    {
+      "path": "app/build.gradle.kts",
+      "beforeSha256": "594c031457e0503af17d85a5529988508aa39b68e4ecbf87ad2fa04a772db6e9",
+      "afterSha256": "9f4d45f4c2a9a52d23016275b77910829c24296f2e6cafeb1df49ba5aa2505ea"
+    },
+    {
+      "path": "app/src/androidTest/assets/date-research/manifest.json",
+      "beforeSha256": null,
+      "afterSha256": "3bc804807b408dea92db058a4fa223e20270489bdbe37957933fbe49060e1a75"
+    },
+    {
+      "path": "app/src/androidTest/assets/date-research/parity.drp",
+      "beforeSha256": null,
+      "afterSha256": "4c8a6217e654f0ee8e2b6b148bf766d76b34b36a41a6e9aa34db5b25e010ae2e"
+    },
+    {
+      "path": "app/src/androidTest/assets/date-research/research-model.d23s",
+      "beforeSha256": null,
+      "afterSha256": "e2d8993060e2b249703f3e25de6a079c5c1447f63633085c1c7709d5c1a2d674"
+    },
+    {
+      "path": "app/src/androidTest/kotlin/ir/atieh/formocr/research/BinaryDateOpenCvParityTest.kt",
+      "beforeSha256": null,
+      "afterSha256": "839da0311bd6c9916665c936a0332cd939796e0fb9b0565e4abd277b23022474"
+    },
+    {
+      "path": "app/src/main/assets/models/date23-research.d23s",
+      "beforeSha256": null,
+      "afterSha256": "e2d8993060e2b249703f3e25de6a079c5c1447f63633085c1c7709d5c1a2d674"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/pipeline/BinaryWitness.kt",
+      "beforeSha256": null,
+      "afterSha256": "0a4ca00166740bb1af2744df6c5aa74a1ee8289f4ccba954fcb0af413c573d29"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/pipeline/DateBorderRetry.kt",
+      "beforeSha256": "abbf7b0b640aa4a15caac0faff37b428b0b9f82630c07f8d33969e3bc8085bb0",
+      "afterSha256": "e001fdb56ab0ecf272028b2a3b51361a4bcbad45f9cbd44ba0b279fd6e26db2c"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/pipeline/DateGroupWitness.kt",
+      "beforeSha256": null,
+      "afterSha256": "964d07bdb6c3c101e79593e0df403a6be5e1787b94aa9b0d44e73250efbcd44f"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt",
+      "beforeSha256": "0b62876ef17bab14d88fc77065f3dbc666d7de9f377567eb7aeb0c8287dbb409",
+      "afterSha256": "895403871a875339ce84f4dbf13bc2240d167a5b38b59560aa8895bf2fc7cc29"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/pipeline/DigitRecognizer.kt",
+      "beforeSha256": "f142224004cb44177c51554f76f0c671be8798a5dba0945df1967da3c3298a69",
+      "afterSha256": "ac23d1a796a058c91c5c7b59fbd3de6a2b04d135bdca0cc2f6ec32dcc41c2854"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/pipeline/TextEngine.kt",
+      "beforeSha256": "9f5f8d397e55705526697b2bb86d23ab39afed73471bef887fab318240a32425",
+      "afterSha256": "13604ae2715cd02d3856247e9234a8c4023263e431270aa36eacaac36ac0ba7d"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/research/AndroidBinaryGlyphFeatures.kt",
+      "beforeSha256": null,
+      "afterSha256": "8ba44d2b8a790da037c5b97943a286bb8619539cc53311a3681694ec4594b138"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/research/BinaryDateSvm.kt",
+      "beforeSha256": null,
+      "afterSha256": "08bda8e971229ea0bbf5b7fc5d6a60ca2c5a745783f6b9460473302ea2c572e4"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/research/BinaryGlyphFrame.kt",
+      "beforeSha256": null,
+      "afterSha256": "6955ba91e38953a03428571168777530554029eda828d75d2f2fcff4bd97eceb"
+    },
+    {
+      "path": "app/src/test/kotlin/ir/atieh/formocr/pipeline/DateGroupWitnessTest.kt",
+      "beforeSha256": null,
+      "afterSha256": "6876af5f85799fe3ef652b5f6e1695365ce8de7c2d546e45cdd34b01325a8531"
+    },
+    {
+      "path": "app/src/test/kotlin/ir/atieh/formocr/pipeline/DateResearchGeometryTest.kt",
+      "beforeSha256": null,
+      "afterSha256": "b392eb839ab4fd9a087d07ad30de624d24592947ad5ac0333eca8dde1c957be4"
+    }
+  ],
+  "patchSha256": "afa1a0638ec918dc093db1e91fb2a67ebb478a5fe62a840e6a32a707ac6210fb"
+}
