@@ -168,7 +168,7 @@ index 471e18d..a17f722 100644
                  "alreadyRectified" to "$alreadyRectified", "geometrySnapshot" to geometrySnapshot.toString(),
                  "androidSdk" to "${android.os.Build.VERSION.SDK_INT}", "device" to "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
 diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt
-index 7a0cf55..26df44a 100644
+index 7a0cf55..587f716 100644
 --- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt
 +++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidence.kt
 @@ -74,6 +74,7 @@ internal object OcrInputEvidence {
@@ -188,7 +188,13 @@ index 7a0cf55..26df44a 100644
                  "scope" to "all columns/rows, all instrumented engine attempts, preprocessing and final reconciliation")), true)
              put("capture.json", json(mapOf("status" to "running-or-interrupted", "complete" to "false")), true)
          }
-@@ -117,31 +118,26 @@ internal object OcrInputEvidence {
+@@ -112,36 +113,32 @@ internal object OcrInputEvidence {
+      * Each source has its own ID; no implicit pixel/frame matching is asserted.
+      */
+     @Synchronized fun source(storage: File, kind: String, source: File?, values: Map<String, String> = emptyMap()) {
++        SourceEvidenceScope.context.remove()
+         if (active) return
+         initialize(storage)
          observe {
              val dir = File(root, "source-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}")
              dir.mkdirs()
@@ -199,7 +205,7 @@ index 7a0cf55..26df44a 100644
              File(dir, "source.json").writeBytes(json(values + mapOf("kind" to kind,
 -                "originalBytes" to "${source?.length() ?: 0}", "originalCaptured" to (values["originalCaptured"] ?: "${source != null && source.length() <= 32L*1024*1024}"),
 -                "association" to "chronological source witness; compare image hashes, not an asserted OCR frame identity")))
-+                "originalBytes" to "${source?.length() ?: 0}", "originalCaptured" to (if (source == null) "see-original.bin-status.json" else "${source.length() <= 32L*1024*1024}"),
++                "originalBytes" to (source?.length()?.toString() ?: "see-original.bin-status.json"), "originalCaptured" to (if (source == null) "see-original.bin-status.json" else "${source.length() <= 32L*1024*1024}"),
 +                "association" to "explicit source scope; run association requires exact frame hash, ambiguous aliases unresolved")))
              if (source != null && source.length() <= 32L*1024*1024) source.copyTo(File(dir, "original.bin"))
          }
@@ -231,7 +237,7 @@ index 7a0cf55..26df44a 100644
              val existing = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
              var size = 0L
              try {
-@@ -153,19 +149,27 @@ internal object OcrInputEvidence {
+@@ -153,19 +150,27 @@ internal object OcrInputEvidence {
                      }
                      write(bounded)
                  }
