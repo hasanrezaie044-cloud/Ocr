@@ -26,7 +26,8 @@ object DiagnosticReportPdf {
             .build()
         val slices = DiagnosticReportPagination.slices(
             layout.lineCount, 730, layout::getLineTop, layout::getLineBottom)
-        PdfDocument().use { document ->
+        val document = PdfDocument()
+        try {
             for ((index, slice) in slices.withIndex()) {
                 val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, index + 1).create())
                 try {
@@ -46,6 +47,8 @@ object DiagnosticReportPdf {
                 }
             }
             document.writeTo(output)
+        } finally {
+            document.close()
         }
     }
 }
