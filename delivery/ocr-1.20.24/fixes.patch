@@ -154,6 +154,29 @@ index 8d3ffb9..b269e8b 100644
          if (!file.exists() || file.length() == 0L) return null
          if (looksLikePdf(file)) {
              return renderPdfFirstPageFile(file, targetWidth)
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericBorderRules.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericBorderRules.kt
+index 92647ed..58e8053 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericBorderRules.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericBorderRules.kt
+@@ -18,13 +18,16 @@ internal object NumericBorderRules {
+             }
+             if (count >= .45f * cell.w && last - first + 1 >= .70f * cell.w) rows.add(y)
+         }
++        // Search inset rules too, but require substantially stronger vertical
++        // support. No fixed strip/halo is erased: each removed column proves
++        // its own coverage and span. Short near-edge digit strokes survive.
+         for (x in 0 until cell.w) {
+-            if (!(x < .08f * cell.w || x > .92f * cell.w)) continue
++            if (!(x < .16f * cell.w || x > .84f * cell.w)) continue
+             var count = 0; var first = -1; var last = -1
+             for (y in 0 until cell.h) if (ink[y * cell.w + x] >= threshold) {
+                 count++; if (first < 0) first = y; last = y
+             }
+-            if (count >= .45f * cell.h && last - first + 1 >= .65f * cell.h) cols.add(x)
++            if (count >= .65f * cell.h && last - first + 1 >= .80f * cell.h) cols.add(x)
+         }
+         if (rows.isEmpty() && cols.isEmpty()) return cell
+         val out = cell.copy()
 diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
 index 471e18d..a17f722 100644
 --- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
@@ -431,6 +454,26 @@ index 4e9c37f..c23f752 100644
          assertEquals(5, summary.corrected)
          assertTrue(rows.all { value(it).normalized == "1405/06/11" })
      }
+diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/NumericBorderRulesTest.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/NumericBorderRulesTest.kt
+index c966f2b..9437370 100644
+--- a/app/src/test/kotlin/ir/atieh/formocr/pipeline/NumericBorderRulesTest.kt
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/NumericBorderRulesTest.kt
+@@ -43,4 +43,15 @@ class NumericBorderRulesTest {
+         val tiny = Gray.of(4,4,0)
+         assertSame(tiny,NumericBorderRules.clean(tiny))
+     }
++    @Test fun insetLongRuleRemovedButShortInsetDigitStrokeSurvives() {
++        val src = Gray.of(100,60)
++        for (y in 0 until 60) src[88,y] = 0
++        for (y in 20..35) src[85,y] = 0
++        val before=src.data.copyOf()
++        val cleaned=NumericBorderRules.clean(src)
++        for (y in 0 until 60) assertEquals(255,cleaned[88,y])
++        for (y in 20..35) assertEquals(0,cleaned[85,y])
++        assertArrayEquals(before,src.data)
++    }
++
+ }
 diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidenceTest.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidenceTest.kt
 index 1236312..8e02af9 100644
 --- a/app/src/test/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidenceTest.kt
