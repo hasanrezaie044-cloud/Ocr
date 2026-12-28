@@ -101,16 +101,54 @@
 +}
 --- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/ImageLoader.kt
 +++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/ImageLoader.kt
-@@ -93,6 +93,8 @@
+@@ -80,6 +80,9 @@
+         pageIndex: Int = 0
+     ): Result<Loaded> {
+         val staging = File(context.cacheDir, "import-${System.nanoTime()}.bin")
++        OcrInputEvidence.source(context.noBackupFilesDir, "gallery-or-share", null,
++            mapOf("pageIndex" to "$pageIndex", "targetWidth" to "$targetWidth"))
++        var evidenceStatus = "decode-failed-or-empty"
+         try {
+             val consumed = context.contentResolver.openInputStream(uri)?.use { input ->
+                 staging.outputStream().use { out -> input.copyTo(out, 64 * 1024) }
+@@ -93,6 +96,8 @@
                  )
              }
              val mime = context.contentResolver.getType(uri)
-+            OcrInputEvidence.source(context.noBackupFilesDir, "gallery-or-share", staging,
-+                mapOf("mime" to mime.orEmpty(), "pageIndex" to "$pageIndex", "targetWidth" to "$targetWidth"))
++            OcrInputEvidence.sourceInfo("encoded-source", mapOf("mime" to mime.orEmpty(), "bytes" to "${staging.length()}"))
++            OcrInputEvidence.sourcePayload("original.bin") { out -> staging.inputStream().use { it.copyTo(out,65536) } }
              val isPdf = mime == "application/pdf" || looksLikePdf(staging)
              if (isPdf) {
                  val rendered = renderPdfPage(context, staging, targetWidth, pageIndex)
-@@ -291,6 +293,8 @@
+@@ -102,10 +107,11 @@
+                                 "اگر فایل رمزدار یا بیش از ۱ صفحه با قفل است، از آن عکس بگیرید."
+                         )
+                     )
++                evidenceStatus = "decoded-pdf-page"
+                 return Result.success(rendered)
+             }
+             val decoded = decodeFile(staging, targetWidth)
+-            if (decoded != null) return Result.success(decoded)
++            if (decoded != null) { evidenceStatus = "decoded-image"; return Result.success(decoded) }
+             return Result.failure(
+                 IllegalStateException(
+                     "این فایل تصویری نیست یا فرمت آن پشتیبانی نمی‌شود (${describe(context, uri)}). " +
+@@ -113,12 +119,14 @@
+                 )
+             )
+         } catch (t: Throwable) {
++            OcrInputEvidence.sourceInfo("decode-failure", mapOf("error" to t.stackTraceToString()))
+             return Result.failure(
+                 IllegalStateException(
+                     "خواندن فایل ناموفق بود: ${t.message ?: t.javaClass.simpleName}"
+                 )
+             )
+         } finally {
++            OcrInputEvidence.sourceInfo("decode-status", mapOf("status" to evidenceStatus))
+             staging.delete()
+         }
+     }
+@@ -291,6 +299,8 @@
                  Runtime.getRuntime().maxMemory(), opts.outWidth, opts.outHeight, width
              )
          )
@@ -119,7 +157,7 @@
          val bmp = decodeToWidth(file, width, opts.outWidth, opts.outHeight) ?: return null
          val rotation = readExifRotationFile(file)
          return finish(bmp, rotation, width)
-@@ -400,6 +404,8 @@
+@@ -400,6 +410,8 @@
      }
  
      private fun finish(src: Bitmap, rotationDegrees: Int, targetWidth: Int): Loaded {
@@ -128,7 +166,7 @@
          var bmp = src
          if (rotationDegrees % 360 != 0) {
              val m = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
-@@ -416,13 +422,14 @@
+@@ -416,13 +428,14 @@
              if (scaled !== bmp) bmp.recycle()
              bmp = scaled
          }
@@ -160,7 +198,7 @@
 +                "androidSdk" to "${android.os.Build.VERSION.SDK_INT}", "device" to "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
 +                "abi" to android.os.Build.SUPPORTED_ABIS.joinToString(),
 +                "heapMaxBytes" to "${Runtime.getRuntime().maxMemory()}",
-+                "ort" to ai.onnxruntime.OrtEnvironment.getEnvironment().version))
++                "ort" to runCatching { ai.onnxruntime.OrtEnvironment.getEnvironment().version }.getOrDefault("unavailable")))
 +            val outcome = processObserved(page, alreadyRectified, confirmed, geometrySnapshot)
 +            outcome?.let { OcrInputEvidence.document(it.document) }
 +            status = if (outcome == null) "no-outcome" else "completed"
@@ -255,7 +293,7 @@
      internal fun quote(s: String): String = "\"" + buildString {
          for (c in s) when (c) {
              '\\' -> append("\\\\")
-@@ -41,100 +40,237 @@
+@@ -41,100 +40,249 @@
      private fun json(values: Map<String, String>) = values.entries.joinToString(",", "{", "}") {
          quote(it.key) + ":" + quote(it.value)
      }.toByteArray(Charsets.UTF_8)
@@ -315,7 +353,7 @@
 +    }
 +    private fun prune() {
 +        val dirs = root?.listFiles()?.filter { it.isDirectory && it.name.startsWith("run-") }
-+            ?.sortedByDescending { it.name }.orEmpty()
++            ?.sortedWith(compareByDescending<File> { it == folder }.thenByDescending { it.name }).orEmpty()
 +        var total = 0L
 +        for ((i, dir) in dirs.withIndex()) {
 +            val size = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
@@ -449,6 +487,18 @@
 +            tensor?.let { a -> write("$stem.input.f32be", a.size.toLong()*4) { out ->
 +                val d = DataOutputStream(out); for (f in a) d.writeFloat(f)
 +            } }
++            if (tensor != null) {
++                val dims = shape.split(",").mapNotNull { it.toIntOrNull() }
++                val h = dims.getOrNull(2) ?: 0; val w = dims.getOrNull(3) ?: 0
++                if (h > 0 && w > 0 && h.toLong()*w <= tensor.size && h.toLong()*w <= 1_000_000) {
++                    val preview = Gray.of(w,h)
++                    for (i in preview.data.indices) {
++                        val value = if (engine.startsWith("paddle")) (tensor[i]+1f)*127.5f else (1f-tensor[i])*255f
++                        preview.data[i] = value.toInt().coerceIn(0,255).toByte()
++                    }
++                    gray("$stem.tensor-preview.pgm", preview)
++                }
++            }
 +            put("$stem.json", json(settings + mapOf("engine" to engine, "shape" to shape,
 +                "tensorFormat" to "IEEE754 float32 big-endian row-major", "startedEpochMs" to "${System.currentTimeMillis()}", "status" to "started-or-interrupted")))
 +        }
@@ -665,37 +715,46 @@
      located.quad?.let { q ->
 --- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/TextEngine.kt
 +++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/TextEngine.kt
-@@ -20,7 +20,8 @@
+@@ -20,7 +20,9 @@
   */
  class TextEngine private constructor(
      private val api: TessBaseAPI,
 -    private val language: String
 +    private val language: String,
-+    private val segmentation: Int
++    private val segmentation: Int,
++    private val traineddataSha: String
  ) : AutoCloseable {
  
      companion object {
-@@ -126,7 +127,7 @@
+@@ -126,7 +128,15 @@
                          // exactly one glyph and must not get noise back.
                          api.setVariable(TessBaseAPI.VAR_CHAR_WHITELIST, "۰۱۲۳۴۵۶۷۸۹")
                      }
 -                    val e = TextEngine(api, lang)
-+                    val e = TextEngine(api, lang, psm)
++                    val sha = runCatching {
++                        val digest = java.security.MessageDigest.getInstance("SHA-256")
++                        java.io.File(datapath, "tessdata/$lang.traineddata").inputStream().use { input ->
++                            val b = ByteArray(65536)
++                            while (true) { val n=input.read(b); if(n<0) break; digest.update(b,0,n) }
++                        }
++                        digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
++                    }.getOrDefault("unavailable")
++                    val e = TextEngine(api, lang, psm, sha)
                      if (char) charCached = e else if (single) cached = e else sparseCached = e
                      return e
                  } catch (t: Throwable) {
-@@ -156,6 +157,10 @@
+@@ -156,6 +166,10 @@
       */
      @Synchronized
      fun readScored(gray: Gray): LineReader.Scored? {
 +        val evidence = OcrInputEvidence.input("tesseract", image = gray, settings = mapOf(
-+            "language" to language, "psm" to "$segmentation", "version" to version(),
++            "traineddataSha256" to traineddataSha, "language" to language, "psm" to "$segmentation", "version" to version(),
 +            "whitelist" to if (segmentation == PSM_SINGLE_CHAR) "۰۱۲۳۴۵۶۷۸۹" else "default",
 +            "pixelFormat" to "uint8 grayscale; bytesPerPixel=1; stride=width"))
          var stage = "set-image"
          return try {
              // Tesseract needs 8-bit greyscale with one byte per pixel, which is
-@@ -165,13 +170,16 @@
+@@ -165,13 +179,16 @@
              val text = api.getUTF8Text()?.trim()?.ifEmpty { null }
              stage = "read-confidence"
              val confidence = if (text == null) 0 else api.meanConfidence()
@@ -817,7 +876,7 @@
              onDismissRequest = { confirmClear = false },
 --- a/app/src/test/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidenceTest.kt
 +++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/OcrInputEvidenceTest.kt
-@@ -1,101 +1,124 @@
+@@ -1,101 +1,126 @@
  package ir.atieh.formocr.pipeline
  
 -import java.io.ByteArrayInputStream
@@ -904,6 +963,7 @@
 +        val files=entries()
 +        assertArrayEquals("P5\n4 3\n255\n".toByteArray()+g.data,files.at("hours_20/crop.pgm"))
 +        assertEquals(16384,files.at("km_20/call_2.input.f32be").size)
++        assertNotNull(files.at("km_20/call_2.tensor-preview.pgm"))
 +        assertArrayEquals(before,g.data)
 +        assertTrue(files.at("capture.json").toString(Charsets.UTF_8).contains("\"complete\":\"true\""))
      }
@@ -1009,6 +1069,7 @@
 +            OcrMeta("fixture","fixture","fixture",1f,1,1,0)))
 +        OcrInputEvidence.finishPage()
 +        val text=entries().at("final/hours_20.json").toString(Charsets.UTF_8)
++        assertTrue(text.contains("\"confidence\":\"0.7\""))
 +        assertTrue(text.contains("\"normalized\":\"9\""));assertTrue(text.contains("\"raw\":\"۱\""))
 +    }
 +    @Test fun sourceIoFailureLeavesAnExplicitFailureWitness() {
