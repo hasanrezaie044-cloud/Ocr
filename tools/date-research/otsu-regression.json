@@ -1,0 +1,9 @@
+{
+  "id": "seeded-noise-7229",
+  "seed": 20261213,
+  "expected_exact_threshold": 135,
+  "observed_opencv_4_10_host_ipp_threshold": 139,
+  "observed_opencv_4_10_host_non_ipp_threshold": 135,
+  "scope": "Synthetic numerical regression, not a digit-recognition example",
+  "pixels": [[143,99,9,218,107],[133,68,41,4,90],[210,14,209,206,224],[92,242,10,105,234],[178,225,81,239,203],[82,64,84,174,152],[211,235,161,9,39],[94,86,127,103,198],[17,161,247,190,222],[135,108,236,171,60],[99,49,247,203,181],[115,152,80,106,183],[86,209,236,139,200]]
+}
