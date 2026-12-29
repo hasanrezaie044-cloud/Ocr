@@ -1,0 +1,79 @@
+[
+  {
+    "form": "new40",
+    "column": "date",
+    "row": 5,
+    "before": "",
+    "after": "1404/02/07"
+  },
+  {
+    "form": "new40",
+    "column": "date",
+    "row": 6,
+    "before": "1404/07/07",
+    "after": ""
+  },
+  {
+    "form": "new40",
+    "column": "date",
+    "row": 15,
+    "before": "",
+    "after": "1404/02/13"
+  },
+  {
+    "form": "new40",
+    "column": "date",
+    "row": 17,
+    "before": "",
+    "after": "1404/02/14"
+  },
+  {
+    "form": "new40",
+    "column": "date",
+    "row": 20,
+    "before": "",
+    "after": "1404/02/15"
+  },
+  {
+    "form": "new40",
+    "column": "date",
+    "row": 22,
+    "before": "1401/02/16",
+    "after": "1404/02/16"
+  },
+  {
+    "form": "new40",
+    "column": "date",
+    "row": 39,
+    "before": "",
+    "after": "1404/02/28"
+  },
+  {
+    "form": "new40",
+    "column": "km",
+    "row": 2,
+    "before": "130",
+    "after": "140"
+  },
+  {
+    "form": "new40",
+    "column": "km",
+    "row": 7,
+    "before": "9120",
+    "after": "120"
+  },
+  {
+    "form": "new40",
+    "column": "km",
+    "row": 25,
+    "before": "40",
+    "after": ""
+  },
+  {
+    "form": "new40",
+    "column": "km",
+    "row": 27,
+    "before": "140",
+    "after": "120"
+  }
+]
