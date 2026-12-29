@@ -15,3 +15,9 @@ User authorized branch-only Push and experimental Actions build; no merge/releas
 - Artifact only, no GitHub Release. Native device/full-page accuracy not claimed.
 - Existing local app files remain edited and preserved; this delivery patch is
   used so that unrelated inherited dirty changes need not be committed/pushed.
+
+## Build-only dependency correction
+The first real Android compile found an inherited unresolved KmCropGuard reference.
+Its exact a89e62d committed implementation is restored in the isolated build only;
+the local deletion is preserved. This additional source is pinned in buildSupport.
+No new KM policy is designed or inferred, and Android tests will be rerun.

@@ -404,5 +404,14 @@
     "app/src/test/kotlin/ir/atieh/formocr/ui/TrainingPageImagesTest.kt": "bd1bea48b01abde3694c013ba7b832a7dfb8a3c9667b96aa132a4509edf3f39e",
     "app/src/test/resources/normalization_cases.json": "ee90d66c17e98f7eece82f329cd41b4e8889ab36cf68a69de287a79ffe02563c",
     "app/src/test/resources/forms/form_reference.pgm": "bbc0f77edf496aee236e7b9395762ec8baedeb3c37d53982367f470e35b26bb6"
-  }
+  },
+  "buildSupport": [
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/pipeline/KmCropGuard.kt",
+      "source": "tools/date-audit-build/support/KmCropGuard.kt",
+      "sha256": "f22989acecfd162d11f2215e9fee9fdcd7fb036bb63efff72e39bba763bf8ac0",
+      "origin": "a89e62dba87b043d690310d7aafee262e5b6ae1a",
+      "reason": "Existing CellExtractor reference unresolved because helper is locally deleted; restored only in isolated build"
+    }
+  ]
 }
