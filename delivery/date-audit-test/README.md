@@ -1,0 +1,17 @@
+# Experimental APK of the locally tested working-tree date fixes
+
+Not delivered93, not a production update. Known OCR errors remain.
+User authorized branch-only Push and experimental Actions build; no merge/release.
+
+- Exact working `app/` inputs reconstructed from d0b10ec plus source.patch; all
+  app inputs SHA-verified against manifest.json before packaging overrides.
+- The patch includes required inherited PDF/cell-source baseline differences,
+  not just the latest date edits. It does not publish unrelated local changes.
+- Packaging only: ir.atieh.formocr.dateaudit, code95, 1.20.29-date-audit,
+  label FormOCR Date Audit (Test), arm64-v8a. Runs alongside the production app,
+  with separate data. Does not migrate or replace the existing installed app.
+- Real Gradle release JUnit suite, Android instrumentation compilation, release
+  assembly, supplied-secret signing verification and asset byte checks required.
+- Artifact only, no GitHub Release. Native device/full-page accuracy not claimed.
+- Existing local app files remain edited and preserved; this delivery patch is
+  used so that unrelated inherited dirty changes need not be committed/pushed.

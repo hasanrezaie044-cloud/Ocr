@@ -1,0 +1,1183 @@
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/export/DiagnosticReportPagination.kt b/app/src/main/kotlin/ir/atieh/formocr/export/DiagnosticReportPagination.kt
+new file mode 100644
+index 0000000..e3ee6b2
+--- /dev/null
++++ b/app/src/main/kotlin/ir/atieh/formocr/export/DiagnosticReportPagination.kt
+@@ -0,0 +1,26 @@
++package ir.atieh.formocr.export
++
++/** End-exclusive line slices: never split or drop a wrapped line between pages. */
++internal object DiagnosticReportPagination {
++    data class Slice(val firstLine: Int, val endLine: Int)
++
++    fun slices(
++        lineCount: Int,
++        contentHeight: Int,
++        lineTop: (Int) -> Int,
++        lineBottom: (Int) -> Int
++    ): List<Slice> {
++        require(lineCount >= 0 && contentHeight > 0)
++        val result = ArrayList<Slice>()
++        var first = 0
++        while (first < lineCount) {
++            val top = lineTop(first)
++            require(lineBottom(first) - top <= contentHeight) { "Report line exceeds page height" }
++            var end = first + 1
++            while (end < lineCount && lineBottom(end) - top <= contentHeight) end++
++            result.add(Slice(first, end))
++            first = end
++        }
++        return result
++    }
++}
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/export/DiagnosticReportPdf.kt b/app/src/main/kotlin/ir/atieh/formocr/export/DiagnosticReportPdf.kt
+new file mode 100644
+index 0000000..b72a4a1
+--- /dev/null
++++ b/app/src/main/kotlin/ir/atieh/formocr/export/DiagnosticReportPdf.kt
+@@ -0,0 +1,54 @@
++package ir.atieh.formocr.export
++
++import android.graphics.Paint
++import android.graphics.Typeface
++import android.graphics.pdf.PdfDocument
++import android.text.Layout
++import android.text.StaticLayout
++import android.text.TextDirectionHeuristics
++import android.text.TextPaint
++import java.io.OutputStream
++
++/** Local, user-requested export of the same snapshot used by Copy report. No log collection. */
++object DiagnosticReportPdf {
++    fun write(report: String, output: OutputStream) {
++        val text = report.ifEmpty { "(گزارش خالی است)" }
++        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
++            color = android.graphics.Color.BLACK
++            textSize = 10f
++            typeface = Typeface.DEFAULT
++        }
++        val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, 523)
++            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
++            .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
++            .setIncludePad(true)
++            .setLineSpacing(2f, 1f)
++            .build()
++        val slices = DiagnosticReportPagination.slices(
++            layout.lineCount, 730, layout::getLineTop, layout::getLineBottom)
++        val document = PdfDocument()
++        try {
++            for ((index, slice) in slices.withIndex()) {
++                val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, index + 1).create())
++                try {
++                    val canvas = page.canvas
++                    canvas.save()
++                    canvas.clipRect(36f, 60f, 559f, 790f)
++                    canvas.translate(36f, 60f - layout.getLineTop(slice.firstLine))
++                    // Draw the immutable full layout through this page's exact line window.
++                    canvas.clipRect(0, layout.getLineTop(slice.firstLine), 523,
++                        layout.getLineBottom(slice.endLine - 1))
++                    layout.draw(canvas)
++                    canvas.restore()
++                    canvas.drawText("FormOCR - diagnostic report", 36f, 36f, paint)
++                    canvas.drawText("${index + 1} / ${slices.size}", 36f, 815f, paint)
++                } finally {
++                    document.finishPage(page)
++                }
++            }
++            document.writeTo(output)
++        } finally {
++            document.close()
++        }
++    }
++}
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellExtractor.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellExtractor.kt
+index 04fab21..5a8d8a7 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellExtractor.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellExtractor.kt
+@@ -27,8 +27,55 @@ object CellExtractor {
+     private const val INSET_X = 0.02
+     private const val INSET_Y = 0.10
+ 
++    /** Exact final sampling operation, including any clip-aware widening. No page is retained. */
++    class ExtractionTransform internal constructor(
++        private val sourceWidth: Int,
++        private val sourceHeight: Int,
++        quad: FloatArray?,
++        crop: IntArray?,
++        private val outputWidth: Int,
++        private val outputHeight: Int
++    ) {
++        private val quad = quad?.copyOf()
++        private val crop = crop?.copyOf()
++
++        fun render(page: Gray): Gray {
++            require(page.w == sourceWidth && page.h == sourceHeight) {
++                "Re-extraction must use the same page geometry"
++            }
++            val bounds = crop
++            return if (bounds != null) ImageOps.crop(page, bounds[0], bounds[1], bounds[2], bounds[3])
++            else ImageOps.warpQuad(page, requireNotNull(quad).copyOf(), outputWidth, outputHeight)
++        }
++    }
++
+     data class Cell(val column: TableColumn, val row: Int, val rect: CellRect, val image: Gray)
+ 
++    /** Stable, run-local identity; keep the entry when filtering/grouping, not a new list index. */
++    class Entry internal constructor(val index: Int, val cell: Cell)
++
++    /** Immutable associations only. Images retain the existing Gray ownership contract. */
++    class Extraction internal constructor(cells: List<Cell>, transforms: Map<Int, ExtractionTransform>) {
++        val entries: List<Entry> = java.util.Collections.unmodifiableList(
++            cells.mapIndexed { index, cell -> Entry(index, cell) })
++        val cells: List<Cell> = java.util.Collections.unmodifiableList(cells.toList())
++        private val transforms: Map<Int, ExtractionTransform> =
++            java.util.Collections.unmodifiableMap(transforms.toMap())
++
++        internal fun hasTransform(entry: Entry): Boolean {
++            require(entries.getOrNull(entry.index) === entry) { "Entry belongs to another extraction" }
++            return transforms.containsKey(entry.index)
++        }
++
++        fun promotedDateImage(entry: Entry, page: Gray, promotedFrom: TableColumn?): Gray {
++            require(entries.getOrNull(entry.index) === entry) { "Entry belongs to another extraction" }
++            val cell = entry.cell
++            return if (cell.column.isGeneric && cell.column == promotedFrom)
++                requireNotNull(transforms[entry.index]) { "Promoted date is missing its extraction transform" }.render(page)
++            else cell.image
++        }
++    }
++
+     /**
+      * @param rowTops   y coordinate of each horizontal rule, top to bottom,
+      *                  sampled at the horizontal centre of the table
+@@ -43,6 +90,27 @@ object CellExtractor {
+         strictCells: Boolean = false,
+         textPage: Gray? = null
+     ): List<Cell> {
++        return extractImpl(grid, page, structure, headerRows, dropEmptyBands, strictCells, textPage,
++            retainTransforms = false).cells
++    }
++
++    /** Same extraction and promotion evidence; retain recipes only for generic candidates. */
++    fun extractForRecognition(
++        grid: FormGridDetector.Grid,
++        page: Gray,
++        structure: TableStructure? = null,
++        headerRows: Int = 0,
++        dropEmptyBands: Boolean = true,
++        strictCells: Boolean = false,
++        textPage: Gray? = null
++    ): Extraction = extractImpl(grid, page, structure, headerRows, dropEmptyBands, strictCells,
++        textPage, retainTransforms = true)
++
++    private fun extractImpl(
++        grid: FormGridDetector.Grid, page: Gray, structure: TableStructure?, headerRows: Int,
++        dropEmptyBands: Boolean, strictCells: Boolean, textPage: Gray?, retainTransforms: Boolean
++    ): Extraction {
++        val transforms = LinkedHashMap<Int, ExtractionTransform>()
+         require(textPage == null || (textPage.w == page.w && textPage.h == page.h)) {
+             "Recognition alternatives must share the exact geometry frame"
+         }
+@@ -141,8 +209,18 @@ object CellExtractor {
+                 // digit scale. Text retains its existing Gaussian-C input; numbers
+                 // and dates use the original pixels in the SAME geometric frame.
+                 val recognitionPage = if (grid.columns[ci].kind == ColumnKind.TEXT) textPage ?: page else page
++                // Preserve the existing remote KM-only strict boundary recovery.
++                val strictRight = if (strictCells && grid.columns[ci].key == Column.KM.key)
++                    KmCropGuard.right(recognitionPage, x0, x1, grid.rowTops[ri], grid.rowTops[rowEnd])
++                else x1
++                var finalTransform: ExtractionTransform? = null
+                 fun cut(left: Float, right: Float): Gray {
+-                    if (strictCells) return ImageOps.crop(recognitionPage, x0, top.roundToInt(), x1, bot.roundToInt())
++                    if (strictCells) {
++                        val transform = ExtractionTransform(page.w, page.h, null,
++                            intArrayOf(x0, top.roundToInt(), strictRight, bot.roundToInt()), 0, 0)
++                        finalTransform = transform
++                        return transform.render(recognitionPage)
++                    }
+                     val ya0 = lerpAt(top, sTop, left, grid.centreX) - (bot - top) * INSET_Y.toFloat() * 0.5f
+                     val ya1 = lerpAt(bot, sBot, left, grid.centreX) + (bot - top) * INSET_Y.toFloat() * 0.5f
+                     val yb0 = lerpAt(top, sTop, right, grid.centreX) - (bot - top) * INSET_Y.toFloat() * 0.5f
+@@ -153,11 +231,11 @@ object CellExtractor {
+                     // sees text at a consistent scale
+                     val outW = minOf(600, w)
+                     val outH = minOf(220, h)
+-                    return ImageOps.warpQuad(
+-                        recognitionPage,
++                    val transform = ExtractionTransform(page.w, page.h,
+                         floatArrayOf(left, ya0, right, yb0, right, yb1, left, ya1),
+-                        outW, outH
+-                    )
++                        null, outW, outH)
++                    finalTransform = transform
++                    return transform.render(recognitionPage)
+                 }
+                 var img = cut(xa, xb)
+                 val (leftMass, rightMass) = CellPreparer.edgeInkMass(img)
+@@ -169,6 +247,8 @@ object CellExtractor {
+                         xb + if (widenRight) CellPreparer.EDGE_PAD_PX else 0f
+                     )
+                 }
++                if (retainTransforms && grid.columns[ci].isGeneric)
++                    transforms[out.size] = requireNotNull(finalTransform)
+                 out.add(
+                     Cell(
+                         column = grid.columns[ci],
+@@ -183,7 +263,7 @@ object CellExtractor {
+         lastHeaderRows = skippedHeader
+         lastEmptyBands = skippedEmpty
+         lastEmptyBandIndices = skippedEmptyRows
+-        return out
++        return Extraction(out, transforms)
+     }
+ 
+     /**
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
+index cee84d5..c6e9674 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
+@@ -183,14 +183,23 @@ class DateReader(
+     fun looksLikeDate(cell: Gray): Boolean =
+         DateSkeleton.outline(cell)?.let { it.length == 10 && it[4] == '/' && it[7] == '/' } == true
+ 
+-    data class Result(val value: FieldValue?, val note: String? = null)
++    enum class State { EMPTY, READABLE, NEEDS_REVIEW }
++    data class Result(val value: FieldValue?, val note: String? = null) {
++        val state: State get() = when {
++            value == null -> State.EMPTY
++            value.uncertain || value.normalized.isBlank() -> State.NEEDS_REVIEW
++            else -> State.READABLE
++        }
++    }
+ 
+     fun read(cell: Gray, column: TableColumn, row: Int): Result {
+-        if (!CellPreparer.hasMeaningfulInk(cell)) {
++        if (!DateInkEvidence.hasPossibleInk(cell)) {
+             return Result(null, "empty cell")
+         }
+         // ---- structural decode first ------------------------------------
+-        val decoded = DateSkeleton.decode(cell, recognizer, singleChar)
++        var conflictingGlyph = false
++        val decoded = DateSkeleton.decode(cell, recognizer, singleChar) { conflictingGlyph = true }
++            .takeUnless { conflictingGlyph }
+         if (decoded == null) {
+             // Keep the reason in the log: a cell that refuses the skeleton is
+             // the one a bug report needs to name, and "no date" on its own does
+@@ -218,97 +227,26 @@ class DateReader(
+                 null
+             )
+         }
+-        // Failed skeleton: run the existing digit CRNN on the WHOLE cell,
+-        // then a genuine 2x crop retry. A '?' is never removed to fabricate a date.
++        // Both fallbacks retain raw attempts and require review; no inferred digits.
+         val digitModel = recognizer?.takeIf { it.available }
+-        if(digitModel != null) {
+-            val fallback = WholeCellDateFallback.read(cell) { crop ->
+-                CellPreparer.toModelInput(crop)?.let { digitModel.recognize(it)?.text }
+-            }
+-            AppLog.add("تاریخ ردیف $row: CRNN کل خانه، دوبرابر=${fallback.doubled}؛ خوانش‌ها=${fallback.attempts}; نتیجه=${fallback.canonical ?: "نامشخص"}")
+-            return Result(FieldValue(column = column, row = row, raw = fallback.raw,
+-                normalized = fallback.canonical.orEmpty(), confidence = Confidence.LOW.threshold,
+-                uncertain = true, corrected = false,
+-                note = "whole-cell digit CRNN after failed skeleton; attempts=${fallback.attempts}; 2x=${fallback.doubled}"),
+-                if(fallback.canonical == null) "ambiguous date after whole-cell and 2x retries" else null)
+-        }
+-        val eng = engine ?: return Result(
+-            FieldValue(
+-                column = column, row = row, raw = "", normalized = "",
+-                confidence = Confidence.LOW.threshold, uncertain = true, corrected = false,
+-                note = "text engine unavailable: " + (TextEngine.error ?: "libtesseract not found")
+-            ),
+-            "no text engine"
+-        )
+-
+-        // Same upscale and binarise as the text reader: Tesseract wants
+-        // roughly 30 px cap height, and reads a clean two-level image better
+-        // than a grey one with a shadow.
+-        val factor = (40.0 / maxOf(8, cell.h)).coerceIn(1.0, 4.0)
+-        val bin = ImageOps.binariseCell(cell)
+-        val big = ImageOps.resizeIfNeeded(bin, factor)
+-        val padded = ImageOps.padWhite(big, 24)
+-        val raw = eng.readLine(padded)?.trim().orEmpty()
+-        if (raw.isEmpty()) {
+-            return Result(
+-                FieldValue(
+-                    column = column, row = row, raw = "", normalized = "",
+-                    confidence = Confidence.LOW.threshold, uncertain = true, corrected = false,
+-                    note = "no text recognised in the date cell"
+-                ),
+-                "empty reading"
+-            )
+-        }
+-
+-        // Digits only, in one script.  Persian/Arabic digits are folded to Latin
+-        // so the arithmetic below is over 0-9 regardless of what Tesseract chose.
+-        val latin = PersianText.digitsToLatin(PersianText.normalize(raw))
+-        val digits = latin.filter { it in '0'..'9' }
+-        if (digits.length != 8) {
+-            return Result(
+-                FieldValue(
+-                    column = column, row = row, raw = raw, normalized = "",
+-                    confidence = Confidence.LOW.threshold, uncertain = true, corrected = false,
+-                    note = "date reading \"%s\" did not yield 8 digits".format(raw)
+-                ),
+-                "wrong digit count ${digits.length}"
+-            )
++        val digitRead: ((Gray) -> String?)? = if (digitModel == null) null else { crop ->
++            CellPreparer.toModelInput(crop)?.let { digitModel.recognize(it)?.text }
+         }
+-        val y = digits.substring(0, 4).toInt()
+-        val mo = digits.substring(4, 6).toInt()
+-        val d = digits.substring(6, 8).toInt()
+-        // A Jalali year is 13xx–14xx on any form printed this century; the
+-        // check is deliberately wide enough to survive a misread decade but
+-        // narrow enough to reject a total misread (e.g. a kilometre value
+-        // landing in this column).
+-        if (y !in 1300..1450 || mo !in 1..12 || d !in 1..31) {
+-            return Result(
+-                FieldValue(
+-                    column = column, row = row, raw = raw, normalized = "",
+-                    confidence = Confidence.LOW.threshold, uncertain = true, corrected = false,
+-                    note = "date out of range: %d/%02d/%02d".format(y, mo, d)
+-                ),
+-                "out of range"
+-            )
+-        }
+-        val canonical = "%04d/%02d/%02d".format(y, mo, d)
+-        // The separators were discarded, so confidence describes the digits
+-        // only.  A reading is flagged for review when the raw text held anything
+-        // that is not a digit or a common date separator: that is the signature
+-        // of Tesseract misreading a stroke, and the reviewer should see it even
+-        // though the eight digits happened to come out right.
+-        val messy = raw.any { ch ->
+-            ch !in '\u06F0'..'\u06F9' && ch !in '0'..'9' &&
+-                ch != '/' && ch != '-' && ch != '.' && ch != ' '
++        val lineRead: (() -> String?)? = if (engine == null) null else {
++            {
++                val factor = (40.0 / maxOf(8, cell.h)).coerceIn(1.0, 4.0)
++                val bin = ImageOps.binariseCell(cell)
++                engine.readLine(ImageOps.padWhite(ImageOps.resizeIfNeeded(bin, factor), 24))
++            }
+         }
++        val fallback = WholeCellDateFallback.readChain(cell, digitRead, lineRead, requireAgreement = conflictingGlyph)
++        AppLog.add("تاریخ ردیف $row: ${fallback.source}; attempts=${fallback.attempts}; result=${fallback.canonical ?: "نامشخص"}")
+         return Result(
+-            FieldValue(
+-                column = column, row = row, raw = raw, normalized = canonical,
+-                confidence = if (messy) Confidence.MEDIUM.threshold else Confidence.HIGH.threshold,
+-                uncertain = messy, corrected = false,
+-                note = if (messy) "separators were dropped from \"%s\"".format(raw) else null
+-            ),
+-            null
++            FieldValue(column = column, row = row, raw = fallback.raw,
++                normalized = fallback.canonical.orEmpty(), confidence = Confidence.LOW.threshold,
++                uncertain = true, corrected = false,
++                note = "${fallback.source}; attempts=${fallback.attempts}; verify against the image"),
++            if (fallback.canonical == null) "ambiguous date after available fallbacks" else null
+         )
+     }
+ }
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateInkEvidence.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateInkEvidence.kt
+new file mode 100644
+index 0000000..a72de62
+--- /dev/null
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateInkEvidence.kt
+@@ -0,0 +1,26 @@
++package ir.atieh.formocr.pipeline
++
++/** Date-only empty/review gate. Not a recognizer; never names a digit.
++ * Small/faint interior components are insufficient to call a cell EMPTY.
++ * Ambiguous marks therefore go to the existing uncertain FieldValue path.
++ * Numeric and text empty-cell policies are intentionally unchanged.
++ */
++internal object DateInkEvidence {
++ fun hasPossibleInk(cell:Gray):Boolean {
++  if(CellPreparer.hasMeaningfulInk(cell))return true
++  val ink=CellPreparer.stripBorderRules(CellPreparer.inkMap(cell),cell.w,cell.h)
++  val peak=ink.maxOrNull()?:return false
++  if(peak<=1f)return false
++  val threshold=maxOf(2f,.28f*peak)
++  val mask=Gray.of(cell.w,cell.h,0)
++  val tx=(.04f*cell.w).toInt();val ty=(.06f*cell.h).toInt()
++  for(y in ty until cell.h-ty)for(x in tx until cell.w-tx)
++   if(ink[y*cell.w+x]>=threshold)mask[x,y]=255
++  return Components.labelled(mask,minArea=3).any {
++   val w=it.maxX-it.minX+1;val h=it.maxY-it.minY+1
++   // Long flat remnants are not evidence of date glyphs. A tiny non-flat
++   // mark may be noise: retain for review, but do not recognize it as zero.
++   !(h<=.11f*cell.h && w>=2*h)
++  }
++ }
++}
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
+index 8760b37..0e59f91 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
+@@ -249,7 +249,7 @@ object DateSkeleton {
+      *         result is not a plausible date.  The caller must fall back, never
+      *         guess.
+      */
+-    fun decode(cell: Gray, recognizer: DigitRecognizer?, singleChar: TextEngine?): Outcome? {
++    fun decode(cell: Gray, recognizer: DigitRecognizer?, singleChar: TextEngine?, onConflict: (() -> Unit)? = null): Outcome? {
+         val primary = primaryPrep(cell)
+         /*
+          * The small-cell trap, and the reason this guard exists.
+@@ -286,7 +286,7 @@ object DateSkeleton {
+                     // Two independent preparations agree on a different layout
+                     // than the one the primary preparation proposed: that is the
+                     // dot-vs-glyph flip, and the agreed one wins.
+-                    decodePrepared(agreed, recognizer, singleChar)?.let { out ->
++                    decodePrepared(agreed, recognizer, singleChar, onConflict)?.let { out ->
+                         return Outcome(
+                             out.canonical, needsReview = true,
+                             detail = out.detail + "؛ ساختار کوچک؛ دو آماده‌سازی هم‌داستان نبودند" +
+@@ -298,9 +298,9 @@ object DateSkeleton {
+                 }
+             }
+         }
+-        decodePrepared(primary, recognizer, singleChar)?.let { return it }
++        decodePrepared(primary, recognizer, singleChar, onConflict)?.let { return it }
+         val agreed = consensus(cell) ?: return null
+-        return decodePrepared(agreed, recognizer, singleChar)
++        return decodePrepared(agreed, recognizer, singleChar, onConflict)
+     }
+ 
+     /**
+@@ -335,7 +335,8 @@ object DateSkeleton {
+     private fun decodePrepared(
+         prep: Prepared,
+         recognizer: DigitRecognizer?,
+-        singleChar: TextEngine?
++        singleChar: TextEngine?,
++        onConflict: (() -> Unit)?
+     ): Outcome? {
+         val cell = prep.cell
+         val ink = prep.ink
+@@ -358,12 +359,13 @@ object DateSkeleton {
+                     // Preserve the original trust table unless a second CRNN
+                     // preparation corroborates Tesseract on this SAME glyph.
+                     val tess = observedTess?.takeUnless { it == '3' }
+-                    val alternate = if (needsGlyphConfirmation(crnn.digit, observedTess))
++                    val alternate = if (!unresolvedPair(crnn.digit, observedTess) && needsGlyphConfirmation(crnn.digit, observedTess))
+                         readBoxCrnn(s.component, ink, cell.w, recognizer) else Crnn(null, 0f)
+                     val confirmed = confirmedGlyph(crnn.digit, observedTess,
+                         alternate.digit, alternate.confidence)
+-                    val decision = confirmed?.let { Decision(it, flagged = true) }
+-                        ?: decide(crnn, tess)
++                    if (unresolvedPair(crnn.digit, observedTess)) onConflict?.invoke()
++                    val decision = if (unresolvedPair(crnn.digit, observedTess)) null else
++                        confirmed?.let { Decision(it, flagged = true) } ?: decide(crnn, tess)
+                     if (decision == null) {
+                         AppLog.add("تاریخ: ساختار ۴-۲-۲ موجود است ولی شاهد رقم در جایگاه $pos کافی نیست؛ CRNN=${crnn.digit ?: "-"}، Tesseract=${observedTess ?: "-"}، تأیید=${alternate.digit ?: "-"}")
+                         return null
+@@ -394,7 +396,8 @@ object DateSkeleton {
+             (digits[2] - '0') * 10 + (digits[3] - '0')
+         val mon = (digits[5] - '0') * 10 + (digits[6] - '0')
+         val day = (digits[8] - '0') * 10 + (digits[9] - '0')
+-        if (y !in 1300..1450 || mon !in 1..12 || day !in 1..31) return null
++        val maxDay = if (mon <= 6) 31 else 30
++        if (y !in 1300..1450 || mon !in 1..12 || day !in 1..maxDay) return null
+ 
+         val canonical = "%04d/%02d/%02d".format(y, mon, day)
+         val review = uncertainSlots.isNotEmpty()
+@@ -774,7 +777,16 @@ object DateSkeleton {
+      * decoded and correct (the cell it fixes is row 37, whose day is ۲۸; its
+      * «۲» is a CRNN ۰ at 0.95 and a Tesseract ۲).
+      */
++    /** Confidence is an uncalibrated posterior, not a tie breaker for the
++     * 1/4 confusion. Resampling the same CRNN is correlated evidence.
++     * Leave unresolved until an independent whole-cell reading can be tried.
++     */
++    internal fun unresolvedPair(a:Char?,b:Char?):Boolean =
++        a!=null && b!=null && a!=b &&
++            (a in "14" && b in "14")
++
+     private fun decide(crnn: Crnn, tess: Char?): Decision? {
++        if(unresolvedPair(crnn.digit,tess))return null
+         val c = crnn.digit
+         // «۰» and «۳» are checked before agreement, because agreement on them is
+         // not evidence: neither is a digit this writer puts in a date cell (the
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericCellParser.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericCellParser.kt
+index e9e3a7d..1a9ad4e 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericCellParser.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericCellParser.kt
+@@ -2,7 +2,7 @@ package ir.atieh.formocr.pipeline
+ 
+ /** Column-scoped zero recovery. A genuinely blank cell is not an OCR zero. */
+ internal object NumericCellParser {
+-    private val forceEmptyZero = setOf("serial", "toll", "food", "km")
++    private val forceEmptyZero = setOf("serial", "toll", "food")
+     fun parse(raw: String, confidence: Float, column: TableColumn, row: Int, hasInk: Boolean): FieldValue? {
+         if (!column.isNumeric) return null
+         val text = PersianText.digitsToLatin(raw.trim())
+@@ -10,7 +10,7 @@ internal object NumericCellParser {
+         val forcedEmpty = column.key in forceEmptyZero && text.isEmpty() && confidence.isFinite() && confidence < .60f
+         if (!hasInk && !forcedEmpty) return null
+         val zeroAlias = text in setOf(".", "٠", "o", "O", "0") ||
+-            (text.isEmpty() && confidence.isFinite() && confidence < 0.60f)
++            (column.key !in setOf("km", "hours") && text.isEmpty() && confidence.isFinite() && confidence < 0.60f)
+         val threshold = if (text.length == 1) 0.30f else 0.40f
+         val inferred = zeroAlias && text != "0"
+         val accepted = zeroAlias || (validConfidence && confidence >= threshold && text.toLongOrNull() != null)
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
+index b99cb1f..69e5009 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
+@@ -631,13 +631,14 @@ class OcrEngine(context: Context) {
+         val ocrChoice = OcrPrep.choose(deskewed, OpenCvMagicColor::apply)
+         AppLog.add(ocrChoice.describe())
+         AppLog.add("ورودی OCR: عدد و تاریخ از پیکسل اصلی؛ متن از نسخهٔ گوسی؛ هندسه یکسان است")
+-        val cells = CellExtractor.extract(
++        val extraction = CellExtractor.extractForRecognition(
+             grid, deskewed, structure,
+             headerRows = headerRows,
+             dropEmptyBands = false,
+             strictCells = strictForm,
+             textPage = ocrChoice.image
+         )
++        val cells = extraction.cells
+         if (CellExtractor.lastEmptyBands > 0) {
+             // The band indices are printed because "one row is missing" is
+             // otherwise unanswerable from a device log: which row went, and was
+@@ -659,7 +660,7 @@ class OcrEngine(context: Context) {
+         // see ColumnTyper for the measurement this is based on.
+         val promotion = ColumnTyper.promoteDateColumn(cells)
+         if (promotion != null) AppLog.add("ستون‌بندی: ${promotion.describeFa()}")
+-        val byRow = cells.groupBy { it.row }
++        val byRow = extraction.entries.groupBy { it.cell.row }
+ 
+         val rowsOut = ArrayList<FormRow>()
+         val geometryCells = LinkedHashMap<String, CellRect>()
+@@ -675,7 +676,8 @@ class OcrEngine(context: Context) {
+                 right, bottom - minOf(2f, (bottom - top - 1f) / 2f))
+             val rowCells = byRow[rowIndex].orEmpty()
+             val values = LinkedHashMap<TableColumn, FieldValue>()
+-            for (cell in rowCells) {
++            for (entry in rowCells) {
++                val cell = entry.cell
+                 // The re-typed view of a generic table's date column; the
+                 // column's key is unchanged, so geometry and export ordering
+                 // are untouched.
+@@ -726,8 +728,10 @@ class OcrEngine(context: Context) {
+                     // ever filled in.  Dates go to Tesseract, which can read the
+                     // printed separators, and are canonicalised afterwards.
+                     col.kind == ColumnKind.DATE ->
+-                        dateReader.read(cell.image, col, rowIndex).value
+-                            ?: blank(col, rowIndex)
++                        dateReader.read(
++                            extraction.promotedDateImage(entry, deskewed, promotion?.from),
++                            col, rowIndex
++                        ).value ?: blank(col, rowIndex)
+                     else -> {
+                         val r = numericReader.read(cell.image, col, rowIndex)
+                         r.value ?: blank(col, rowIndex, r.blank)
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt
+index 0e2041c..d6d0c47 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt
+@@ -6,6 +6,11 @@ internal object WholeCellDateFallback {
+     fun canonical(raw: String): String? {
+         val digits = PersianText.toAsciiDigits(raw.trim())
+         if(!Regex("[0-9]{8}").matches(digits)) return null
++        val month = digits.substring(4, 6).toInt()
++        val day = digits.takeLast(2).toInt()
++        // Months 7..12 never have day 31. This range guard does not infer
++        // leap years or repair a day/month by swapping digits.
++        if (month in 7..12 && day > 30) return null
+         return PersianText.parseJalaliDate(digits.take(4) + "/" + digits.substring(4,6) + "/" + digits.takeLast(2))?.let { PersianText.toAsciiDigits(it) }
+     }
+     fun read(cell: Gray, recognize: (Gray) -> String?): Result {
+@@ -14,4 +19,43 @@ internal object WholeCellDateFallback {
+         val second = recognize(ImageOps.resizeIfNeeded(cell, 2.0)).orEmpty()
+         return Result(second.ifEmpty { first }, canonical(second), listOf(first, second), true)
+     }
++    data class ChainResult(val raw: String, val canonical: String?, val attempts: List<String>, val source: String)
++
++    /** Strict grouping: never manufacture a date by deleting arbitrary separators. */
++    internal fun canonicalLine(raw:String):String? {
++        val text=PersianText.toAsciiDigits(raw.trim())
++        canonical(text)?.let{return it}
++        val match=Regex("([0-9]{4})\\s*[/.-]\\s*([0-9]{1,2})\\s*[/.-]\\s*([0-9]{1,2})").matchEntire(text)?:return null
++        return canonical(match.groupValues[1]+match.groupValues[2].padStart(2,'0')+match.groupValues[3].padStart(2,'0'))
++    }
++
++    /** Failed/ambiguous digit reads still reach the line reader. Even a valid
++     * digit result cannot suppress a contradictory complete line reading.
++     * Cost bounded at <=2 digit calls, <=1 line call; no OCR on structural success.
++     * Agreement across engines is corroboration, not calibrated certainty.
++     */
++    fun readChain(cell: Gray, recognize: ((Gray) -> String?)?, readLine: (() -> String?)?, requireAgreement: Boolean = false): ChainResult {
++        val digit = recognize?.let { read(cell, it) }
++        val line = readLine?.invoke().orEmpty().trim()
++        val lineDate=canonicalLine(line)
++        val attempts=digit?.attempts.orEmpty()+if(readLine!=null)listOf(line)else emptyList()
++        val conflict=digit?.canonical!=null && lineDate!=null && digit.canonical!=lineDate
++        val unconfirmedConflict=requireAgreement && (digit?.canonical==null || lineDate==null || digit.canonical!=lineDate)
++        val source=when {
++            unconfirmedConflict -> "unresolved glyph conflict; whole-cell agreement absent; review required"
++            conflict -> "conflicting complete date readings; review required"
++            digit?.canonical!=null && lineDate!=null -> "digit and line agreement; review required"
++            lineDate!=null -> "line Tesseract after digit fallback"
++            digit?.canonical!=null -> "digit CRNN; line unconfirmed; review required"
++            else -> "available fallbacks unreadable; review required"
++        }
++        val raw = when {
++            conflict || unconfirmedConflict -> line.ifEmpty { digit?.raw.orEmpty() }
++            lineDate != null -> line
++            digit?.canonical != null -> digit.raw
++            else -> line.ifEmpty { digit?.raw.orEmpty() }
++        }
++        return ChainResult(raw,
++            if(conflict || unconfirmedConflict)null else lineDate?:digit?.canonical,attempts,source)
++    }
+ }
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/ui/SettingsV5.kt b/app/src/main/kotlin/ir/atieh/formocr/ui/SettingsV5.kt
+index a854a41..6c1c625 100644
+--- a/app/src/main/kotlin/ir/atieh/formocr/ui/SettingsV5.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/ui/SettingsV5.kt
+@@ -1,5 +1,7 @@
+ package ir.atieh.formocr.ui
+ 
++import androidx.activity.compose.rememberLauncherForActivityResult
++import androidx.activity.result.contract.ActivityResultContracts
+ import androidx.compose.foundation.BorderStroke
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.clickable
+@@ -472,6 +474,38 @@ fun DiagnosticsV5(onBack: () -> Unit) {
+     var toast by remember { mutableStateOf<String?>(null) }
+     var confirmClear by remember { mutableStateOf(false) }
+ 
++    var pendingPdfReport by remember { mutableStateOf<String?>(null) }
++    var pdfExportBusy by remember { mutableStateOf(false) }
++    val pdfLauncher = rememberLauncherForActivityResult(
++        ActivityResultContracts.CreateDocument("application/pdf")
++    ) { uri ->
++        val snapshot = pendingPdfReport
++        pendingPdfReport = null
++        if (uri == null) {
++            pdfExportBusy = false
++        } else if (snapshot == null) {
++            pdfExportBusy = false
++            toast = "گزارش در دسترس نیست؛ دوباره ذخیرهٔ PDF را بزنید"
++        } else {
++            scope.launch {
++                try {
++                    withContext(Dispatchers.IO) {
++                        ctx.contentResolver.openOutputStream(uri, "w")?.use { output ->
++                            ir.atieh.formocr.export.DiagnosticReportPdf.write(snapshot, output)
++                        } ?: error("Cannot open selected PDF destination")
++                    }
++                    toast = "PDF گزارش ذخیره شد؛ می‌توانید آن را از محل انتخاب‌شده ارسال کنید"
++                } catch (cancelled: kotlinx.coroutines.CancellationException) {
++                    throw cancelled
++                } catch (_: Exception) {
++                    toast = "ذخیرهٔ PDF ناموفق بود؛ فایل مقصد ممکن است ناقص باشد. کپی گزارش همچنان در دسترس است"
++                } finally {
++                    pdfExportBusy = false
++                }
++            }
++        }
++    }
++
+     val env = remember { environment(ctx) }
+ 
+     fun refresh() {
+@@ -553,6 +587,25 @@ fun DiagnosticsV5(onBack: () -> Unit) {
+                         modifier = Modifier.weight(1f)
+                     ) { refresh() }
+                 }
++                Spacer(Modifier.height(8.dp))
++                ActionChip(
++                    label = if (pdfExportBusy) "در حال ذخیرهٔ PDF…" else "ذخیره PDF گزارش",
++                    icon = Icons.Default.ContentCopy,
++                    modifier = Modifier.fillMaxWidth()
++                ) {
++                    if (!pdfExportBusy) {
++                        // Freeze the same report text as Copy before opening the system picker.
++                        pendingPdfReport = report
++                        pdfExportBusy = true
++                        try {
++                            pdfLauncher.launch("FormOCR_diagnostics_${System.currentTimeMillis()}.pdf")
++                        } catch (_: Exception) {
++                            pendingPdfReport = null
++                            pdfExportBusy = false
++                            toast = "انتخاب محل ذخیره باز نشد؛ کپی گزارش همچنان در دسترس است"
++                        }
++                    }
++                }
+                 if (toast != null) {
+                     Spacer(Modifier.height(8.dp))
+                     Tag(
+diff --git a/app/src/test/kotlin/ir/atieh/formocr/export/DiagnosticReportPaginationTest.kt b/app/src/test/kotlin/ir/atieh/formocr/export/DiagnosticReportPaginationTest.kt
+new file mode 100644
+index 0000000..55da369
+--- /dev/null
++++ b/app/src/test/kotlin/ir/atieh/formocr/export/DiagnosticReportPaginationTest.kt
+@@ -0,0 +1,41 @@
++package ir.atieh.formocr.export
++
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class DiagnosticReportPaginationTest {
++    @Test fun emptyLayoutHasNoSlices() {
++        assertEquals(emptyList<DiagnosticReportPagination.Slice>(),
++            DiagnosticReportPagination.slices(0, 30, { it * 10 }, { (it + 1) * 10 }))
++    }
++
++    @Test fun exactPageBoundaryDoesNotDropOrDuplicateLines() {
++        val result = DiagnosticReportPagination.slices(6, 30, { it * 10 }, { (it + 1) * 10 })
++        assertEquals(listOf(DiagnosticReportPagination.Slice(0, 3),
++            DiagnosticReportPagination.Slice(3, 6)), result)
++    }
++
++    @Test fun lastPageKeepsItsPartialContent() {
++        val result = DiagnosticReportPagination.slices(7, 30, { it * 10 }, { (it + 1) * 10 })
++        assertEquals((0 until 7).toList(), result.flatMap { (it.firstLine until it.endLine).toList() })
++        assertEquals(DiagnosticReportPagination.Slice(6, 7), result.last())
++    }
++
++    @Test fun variableLineHeightsAndTopPaddingArePreserved() {
++        val tops = intArrayOf(5, 15, 35, 50)
++        val bottoms = intArrayOf(15, 35, 50, 60)
++        assertEquals(listOf(DiagnosticReportPagination.Slice(0, 2),
++            DiagnosticReportPagination.Slice(2, 4)),
++            DiagnosticReportPagination.slices(4, 30, { tops[it] }, { bottoms[it] }))
++    }
++
++    @Test(expected = IllegalArgumentException::class)
++    fun oversizedLineIsExplicitlyRejectedRatherThanSilentlyClipped() {
++        DiagnosticReportPagination.slices(1, 30, { 0 }, { 31 })
++    }
++
++    @Test(expected = IllegalArgumentException::class)
++    fun invalidPageHeightIsRejected() {
++        DiagnosticReportPagination.slices(1, 0, { 0 }, { 10 })
++    }
++}
+diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/DateFallbackRegressionTest.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/DateFallbackRegressionTest.kt
+new file mode 100644
+index 0000000..a2e40e0
+--- /dev/null
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/DateFallbackRegressionTest.kt
+@@ -0,0 +1,67 @@
++package ir.atieh.formocr.pipeline
++
++import org.junit.Assert.*
++import org.junit.Test
++
++/** Additional regression controls; these are not document-accuracy measurements. */
++class DateFallbackRegressionTest {
++    @Test fun acceptedDigitDateKeepsItsOwnRawWhenLineIsUnreadable() {
++        val result = WholeCellDateFallback.readChain(Gray.of(120, 48),
++            { "۱۴۰۴۰۲۱۶" }, { "unreadable line" })
++        assertEquals("1404/02/16", result.canonical)
++        assertEquals("۱۴۰۴۰۲۱۶", result.raw)
++        assertTrue(result.attempts.contains("unreadable line"))
++    }
++
++    @Test fun acceptedLineDateKeepsItsRawAndEveryFailedDigitAttempt() {
++        val result = WholeCellDateFallback.readChain(Gray.of(120, 48),
++            { "1404?216" }, { "۱۴۰۴ / ۲ / ۱۶" })
++        assertEquals("1404/02/16", result.canonical)
++        assertEquals("۱۴۰۴ / ۲ / ۱۶", result.raw)
++        assertEquals(listOf("1404?216", "1404?216", "۱۴۰۴ / ۲ / ۱۶"), result.attempts)
++    }
++
++    @Test fun thirtyFirstDayOfSecondHalfYearIsNotAValidFallback() {
++        for (month in 7..12) {
++            val digits = "1404%02d31".format(month)
++            assertNull(digits, WholeCellDateFallback.canonical(digits))
++            val line = "1404/%02d/31".format(month)
++            assertNull(line, WholeCellDateFallback.readChain(Gray.of(120, 48), null, { line }).canonical)
++        }
++        assertEquals("1404/06/31", WholeCellDateFallback.canonical("14040631"))
++        assertEquals("1404/07/30", WholeCellDateFallback.canonical("14040730"))
++    }
++
++    @Test fun absentEnginesDoNotTurnVisibleInkIntoAnEmptyCell() {
++        val cell = Gray.of(150, 60, 245)
++        for (y in 23..35) for (x in 55..62) cell[x, y] = 50
++        val result = DateReader(null).read(cell, TableColumn.fromKey("date"), 1)
++        assertEquals(DateReader.State.NEEDS_REVIEW, result.state)
++        assertNotNull(result.value)
++        assertEquals("", result.value!!.normalized)
++    }
++
++    @Test fun readableStateRequiresBothAValueAndNoReviewFlag() {
++        val date = FieldValue(TableColumn.fromKey("date"), 1, "1404/02/16", "1404/02/16", .9f)
++        assertEquals(DateReader.State.READABLE, DateReader.Result(date).state)
++        assertEquals(DateReader.State.NEEDS_REVIEW, DateReader.Result(date.copy(uncertain = true)).state)
++        assertEquals(DateReader.State.NEEDS_REVIEW, DateReader.Result(date.copy(normalized = "")).state)
++    }
++
++    @Test fun monthAndDayAreNotInterchangedToMakeCalendarValid() {
++        assertNull(WholeCellDateFallback.canonicalLine("1404/16/02"))
++        assertNull(WholeCellDateFallback.canonicalLine("1404/02/32"))
++        assertEquals("1404/02/16", WholeCellDateFallback.canonicalLine("۱۴۰۴-۰۲-۱۶"))
++    }
++
++    @Test fun fallbackBudgetIsAtMostTwoDigitAndOneLineCalls() {
++        for (digits in listOf("14040216", "invalid", "14040731")) {
++            var modelCalls = 0
++            var lineCalls = 0
++            WholeCellDateFallback.readChain(Gray.of(120, 48),
++                { modelCalls++; digits }, { lineCalls++; "1404/02/16" })
++            assertTrue(modelCalls in 1..2)
++            assertEquals(1, lineCalls)
++        }
++    }
++}
+diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/NumericCellParserTest.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/NumericCellParserTest.kt
+index cc41456..7f7bf28 100644
+--- a/app/src/test/kotlin/ir/atieh/formocr/pipeline/NumericCellParserTest.kt
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/NumericCellParserTest.kt
+@@ -5,7 +5,7 @@ import org.junit.Test
+ 
+ class NumericCellParserTest {
+     @Test fun zeroAliasesAndEmptyLowConfidenceAreRetainedOnlyInNumericCellsWithInk() {
+-        for (key in listOf("km", "toll", "serial", "hours")) for (raw in listOf(".", "٠", "۰", "0", "o", "O", "")) {
++        for (key in listOf("km", "toll", "serial", "hours")) for (raw in listOf(".", "٠", "۰", "0", "o", "O")) {
+             val v = NumericCellParser.parse(raw, .39f, TableColumn.fromKey(key), 1, true)!!
+             assertEquals("0", v.normalized)
+             assertEquals(raw, v.raw)
+@@ -14,7 +14,7 @@ class NumericCellParserTest {
+         for (key in listOf("origin", "dest", "date")) {
+             assertNull(NumericCellParser.parse(".", .39f, TableColumn.fromKey(key), 1, true))
+         }
+-        assertEquals("0", NumericCellParser.parse("", .1f, TableColumn.fromKey("km"), 1, false)!!.normalized)
++        assertNull(NumericCellParser.parse("", .1f, TableColumn.fromKey("km"), 1, false))
+         assertNull(NumericCellParser.parse("", .1f, TableColumn.fromKey("hours"), 1, false))
+     }
+     @Test fun singleDigitsUsePoint30ThresholdWhileMultiDigitsDoNot() {
+@@ -32,7 +32,7 @@ class NumericCellParserTest {
+         assertFalse(CellPreparer.hasMeaningfulInk(Gray.of(100, 60), allowNumericZeroMarks = true))
+     }
+     @Test fun requestedNumericColumnsRecoverZeroEvenIfBlankGateRemovedTinyDot() {
+-        for (key in listOf("serial", "toll", "food", "km")) {
++        for (key in listOf("serial", "toll", "food")) {
+             val value = NumericCellParser.parse("", 0f, TableColumn.fromKey(key), 1, false)!!
+             assertEquals("0", value.normalized)
+             assertEquals("", value.raw)
+@@ -40,4 +40,16 @@ class NumericCellParserTest {
+         }
+         assertNull(NumericCellParser.parse("", 0f, TableColumn.fromKey("date"), 1, false))
+     }
++    @Test fun failedKmAndHoursReadingsNeverBecomeInventedZeros() {
++        for (key in listOf("km", "hours")) {
++            val col = TableColumn.fromKey(key)
++            assertNull(NumericCellParser.parse("", 0f, col, 1, false))
++            val failed = NumericCellParser.parse("", 0f, col, 1, true)!!
++            assertEquals("", failed.normalized)
++            assertEquals("", failed.raw)
++            assertTrue(failed.uncertain)
++            assertEquals("0", NumericCellParser.parse("0", .9f, col, 1, true)!!.normalized)
++        }
++    }
++
+ }
+diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/PrintedDateAuditTest.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/PrintedDateAuditTest.kt
+new file mode 100644
+index 0000000..c3e2db9
+--- /dev/null
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/PrintedDateAuditTest.kt
+@@ -0,0 +1,75 @@
++package ir.atieh.formocr.pipeline
++import org.junit.Assert.*
++import org.junit.Test
++
++/** Control-flow and synthetic-ink tests, NOT printed-form recognition accuracy. */
++class PrintedDateAuditTest {
++ @Test fun oneFourConflictMustNotBeDecidedByConfidence() {
++  for((a,b) in listOf('1' to '4','4' to '1'))
++   for(conf in listOf(.1f,.71f,.99f,1f)) assertNull("$a/$b@$conf",DateSkeleton.fuse(a,conf,b))
++ }
++ @Test fun uncalibratedFiveSixPolicyIsIntentionallyNotClaimedFixed() {
++  assertEquals('6' to true,DateSkeleton.fuse('5',.99f,'6'))
++  assertEquals('5' to true,DateSkeleton.fuse('6',.99f,'5'))
++ }
++ @Test fun agreementStillWorksAndAmbiguousClassesStayFlagged() {
++  assertEquals('4' to false,DateSkeleton.fuse('4',.99f,'4'))
++  assertEquals('1' to false,DateSkeleton.fuse('1',.99f,'1'))
++  assertEquals('5' to true,DateSkeleton.fuse('5',.99f,'5'))
++ }
++ @Test fun validDigitDateCannotHideContradictoryYearMonthOrDay() {
++  for(line in listOf("1401/02/16","1404/07/16","1404/02/19")) {
++   var digits=0;var lines=0
++   val r=WholeCellDateFallback.readChain(Gray.of(130,48),{digits++;"14040216"},{lines++;line})
++   assertEquals(1,digits);assertEquals(1,lines);assertNull(r.canonical)
++   assertTrue(r.attempts.contains(line))
++  }
++ }
++ @Test fun validDigitDateAgreementHasNoUnnecessarySecondDigitRead() {
++  var digits=0;var lines=0
++  val r=WholeCellDateFallback.readChain(Gray.of(130,48),{digits++;"14040216"},{lines++;"۱۴۰۴/۰۲/۱۶"})
++  assertEquals("1404/02/16",r.canonical);assertEquals(1,digits);assertEquals(1,lines)
++ }
++ @Test fun invalidDigitDateStillGetsExactlyOneLineOpportunity() {
++  var digits=0;var lines=0
++  val r=WholeCellDateFallback.readChain(Gray.of(130,48),{digits++;"1404?216"},{lines++;"۱۴۰۴/۰۲/۱۶"})
++  assertEquals("1404/02/16",r.canonical);assertEquals(2,digits);assertEquals(1,lines)
++ }
++ @Test fun wrongSeparatorGroupingMustNotBecomeAValidDateByFlattening() {
++  for(raw in listOf("14/0402/16","1404//02/16","1404/0/216","1404-02","14040216?","1404/13/16","1404/02/00"))
++   assertNull(raw,WholeCellDateFallback.readChain(Gray.of(130,48),null,{raw}).canonical)
++ }
++ private fun tinyMarks(ink:Int=30):Gray {
++  val g=Gray.of(220,100,245)
++  for(i in 0..9)for(y in 48..52)for(x in (25+i*15)..(27+i*15))g[x,y]=ink
++  return g
++ }
++ @Test fun smallInkIsNotReportedAsAnEmptyDateCell() {
++  val g=tinyMarks();assertFalse(CellPreparer.hasMeaningfulInk(g))
++  val r=DateReader(null,null,null).read(g,TableColumn.fromKey("date"),1)
++  assertNotNull(r.value);assertTrue(r.value!!.uncertain);assertEquals("",r.value!!.normalized)
++ }
++ @Test fun faintInkGetsReviewWithoutInventingDigits() {
++  val g=tinyMarks(239)
++  val r=DateReader(null,null,null).read(g,TableColumn.fromKey("date"),1)
++  assertNotNull(r.value);assertTrue(r.value!!.uncertain);assertEquals("",r.value!!.normalized)
++ }
++ @Test fun rejectedGlyphCannotBeRecoveredByTheSameModelAlone() {
++  assertNull(WholeCellDateFallback.readChain(Gray.of(120,48),{"14040216"},null,requireAgreement=true).canonical)
++  assertNull(WholeCellDateFallback.readChain(Gray.of(120,48),null,{"1404/02/16"},requireAgreement=true).canonical)
++  assertEquals("1404/02/16",WholeCellDateFallback.readChain(Gray.of(120,48),{"14040216"},{"1404/02/16"},requireAgreement=true).canonical)
++ }
++ @Test fun stateDistinguishesBlankFromUnrecognizedInk() {
++  val c=TableColumn.fromKey("date")
++  assertEquals(DateReader.State.EMPTY,DateReader(null).read(Gray.of(220,100),c,1).state)
++  assertEquals(DateReader.State.NEEDS_REVIEW,DateReader(null).read(tinyMarks(),c,1).state)
++ }
++ @Test fun tableRuleResidueDoesNotManufactureADate() {
++  val g=Gray.of(220,100,245)
++  for(x in 0 until g.w)for(y in 0..1)g[x,y]=0
++  assertEquals(DateReader.State.EMPTY,DateReader(null).read(g,TableColumn.fromKey("date"),1).state)
++ }
++ @Test fun genuinelyBlankDateRemainsEmpty() {
++  assertNull(DateReader(null).read(Gray.of(220,100,245),TableColumn.fromKey("date"),1).value)
++ }
++}
+diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/PromotedDateImageSourceTest.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/PromotedDateImageSourceTest.kt
+new file mode 100644
+index 0000000..de1ca7b
+--- /dev/null
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/PromotedDateImageSourceTest.kt
+@@ -0,0 +1,178 @@
++package ir.atieh.formocr.pipeline
++
++import org.junit.Assert.assertArrayEquals
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertSame
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class PromotedDateImageSourceTest {
++    private val generic = TableColumn.generic(0)
++    private fun grid(columns: List<TableColumn> = listOf(generic), sloped: Boolean = false) =
++        FormGridDetector.Grid(
++            columnBounds = IntArray(columns.size + 1) { 20 + it * 100 }, columns = columns,
++            rowTops = intArrayOf(20, 80, 140), tableTop = 20, tableBottom = 140,
++            tableLeft = 20, tableRight = 20 + columns.size * 100, scale = 1.0, pitch = 60.0,
++            ruleHits = 0, firstVisibleColumn = 0, confidence = .5f,
++            rowSlopes = if (sloped) floatArrayOf(.07f, -.04f, .025f) else FloatArray(3),
++            templateMatched = false)
++    private fun pattern(binary: Boolean = false): Gray = Gray.of(360, 180).also { g ->
++        for (y in 0 until g.h) for (x in 0 until g.w)
++            g[x, y] = if (binary) { if ((x + y * 3) % 17 < 3) 0 else 255 }
++                else 40 + (x * 7 + y * 11) % 210
++    }
++    private fun samePixels(a: Gray, b: Gray) {
++        assertEquals(a.w, b.w); assertEquals(a.h, b.h); assertArrayEquals(a.data, b.data)
++    }
++
++    @Test fun fourFieldContractIncludesEqualityHashCopyDestructuringAndString() {
++        val image = pattern()
++        val cell = CellExtractor.Cell(generic, 1, CellRect(1f, 2f, 3f, 4f), image)
++        val equal = CellExtractor.Cell(cell.column, cell.row, cell.rect.copy(), image)
++        assertEquals(cell, equal); assertEquals(cell.hashCode(), equal.hashCode())
++        assertEquals(cell, cell.copy())
++        assertEquals(equal, cell.copy(column = generic, row = 1, rect = equal.rect, image = image))
++        assertEquals(2, cell.copy(row = 2).row)
++        val (column, row, rect, pixels) = cell
++        assertEquals(generic, column); assertEquals(1, row); assertEquals(cell.rect, rect); assertSame(image, pixels)
++        assertEquals("Cell(column=$column, row=$row, rect=$rect, image=$pixels)", cell.toString())
++        assertEquals(1, hashSetOf(cell, equal).size)
++        assertEquals(1, listOf(cell, equal).distinct().size)
++        assertEquals(0, listOf(cell).indexOf(equal)); assertTrue(listOf(cell).contains(equal))
++        assertEquals("found", mapOf(cell to "found")[equal])
++        assertEquals(setOf("column", "row", "rect", "image"),
++            CellExtractor.Cell::class.java.declaredFields.filterNot { it.isSynthetic }.map { it.name }.toSet())
++    }
++
++    @Test fun replayPreservesSlopesAndOriginalPixelsWithoutMutatingSources() {
++        val page = pattern(); val text = pattern(true)
++        val before = page.data.copyOf(); val textBefore = text.data.copyOf()
++        val result = CellExtractor.extractForRecognition(grid(sloped = true), page,
++            textPage = text, dropEmptyBands = false)
++        for (entry in result.entries) {
++            val old = entry.cell.image.data.copyOf()
++            samePixels(entry.cell.image, result.promotedDateImage(entry, text, generic))
++            val original = result.promotedDateImage(entry, page, generic)
++            assertEquals(entry.cell.image.w, original.w); assertEquals(entry.cell.image.h, original.h)
++            assertArrayEquals(old, entry.cell.image.data)
++        }
++        assertArrayEquals(before, page.data); assertArrayEquals(textBefore, text.data)
++    }
++
++    @Test fun onlyGenericCandidatesRetainMetadataAndOnlyPromotionUsesIt() {
++        val columns = listOf(generic, TableColumn.of(Column.KM), TableColumn.of(Column.ORIGIN))
++        val page = pattern(); val result = CellExtractor.extractForRecognition(grid(columns), page,
++            dropEmptyBands = false)
++        for (entry in result.entries) {
++            assertEquals(entry.cell.column.isGeneric, result.hasTransform(entry))
++            assertSame(entry.cell.image, result.promotedDateImage(entry, page, null))
++            assertSame(entry.cell.image, result.promotedDateImage(entry, page, TableColumn.generic(8)))
++        }
++    }
++
++    @Test fun typedTextKmHoursAndDateKeepImagesAndHaveNoMetadata() {
++        val page = pattern(); val text = pattern(true)
++        for (column in listOf(Column.DEST, Column.KM, Column.HOURS, Column.DATE).map { TableColumn.of(it) }) {
++            val result = CellExtractor.extractForRecognition(grid(listOf(column)).copy(templateMatched = true),
++                page, textPage = text, strictCells = true, dropEmptyBands = false)
++            val entry = result.entries.first()
++            assertEquals(false, result.hasTransform(entry))
++            assertSame(entry.cell.image, result.promotedDateImage(entry, page, column))
++            samePixels(ImageOps.crop(if (column.kind == ColumnKind.TEXT) text else page, 20, 22, 120, 78), entry.cell.image)
++        }
++    }
++
++    @Test fun groupedFilteredSortedEntriesKeepTheirOwnTransform() {
++        val page = pattern()
++        val result = CellExtractor.extractForRecognition(grid(listOf(generic, TableColumn.generic(1)), true),
++            page, dropEmptyBands = false)
++        val entries = result.entries.groupBy { it.cell.row }.values.flatten()
++            .filter { it.cell.column == generic }.sortedByDescending { it.cell.row }
++        assertEquals(2, entries.size)
++        for (entry in entries) samePixels(entry.cell.image, result.promotedDateImage(entry, page, generic))
++    }
++
++    @Test(expected = IllegalArgumentException::class)
++    fun anotherRunCannotSupplyAnEntryEvenWithSameIndexAndGeometry() {
++        val page = pattern()
++        val a = CellExtractor.extractForRecognition(grid(), page, dropEmptyBands = false)
++        val b = CellExtractor.extractForRecognition(grid(), page, dropEmptyBands = false)
++        a.promotedDateImage(b.entries.first(), page, generic)
++    }
++
++    @Test fun alreadyBinaryPageReplaysIdentically() {
++        val page = pattern(true)
++        val result = CellExtractor.extractForRecognition(grid(sloped = true), page, textPage = page,
++            dropEmptyBands = false)
++        for (entry in result.entries) samePixels(entry.cell.image, result.promotedDateImage(entry, page, generic))
++    }
++
++    @Test fun mergedCellsReplayOnceOverTheirUnion() {
++        val g = grid(listOf(generic, TableColumn.generic(1)), true)
++        val structure = TableStructure(g.rowTops, g.columnBounds,
++            listOf(TableCell(0, 0, rowSpan = 2, colSpan = 2)),
++            floatArrayOf(1f, 1f, 1f), floatArrayOf(1f, 1f, 1f), 0, 0)
++        val page = pattern()
++        val result = CellExtractor.extractForRecognition(g, page, structure, dropEmptyBands = false)
++        val entry = result.entries.single()
++        assertEquals(CellRect(20f, 20f, 220f, 140f), entry.cell.rect)
++        samePixels(entry.cell.image, result.promotedDateImage(entry, page, generic))
++    }
++
++    @Test fun wideningIsFrozenForLeftRightAndBoth() {
++        for ((left, right) in listOf(true to false, false to true, true to true)) {
++            val page = Gray.of(360, 180, 180); val text = Gray.of(360, 180)
++            for (y in 40..60) {
++                if (left) for (x in 21..24) text[x, y] = 0
++                if (right) for (x in 117..120) text[x, y] = 0
++            }
++            val result = CellExtractor.extractForRecognition(grid(), page, textPage = text, dropEmptyBands = false)
++            val entry = result.entries.first()
++            assertTrue(entry.cell.image.w > 96)
++            samePixels(entry.cell.image, result.promotedDateImage(entry, text, generic))
++            val image = result.promotedDateImage(entry, page, generic)
++            assertEquals(entry.cell.image.w, image.w); assertEquals(entry.cell.image.h, image.h)
++            assertTrue(image.data.all { (it.toInt() and 255) == 180 })
++        }
++    }
++
++    @Test fun transformDefensivelyCopiesCoordinatesAndHoldsNoPage() {
++        val quad = floatArrayOf(20f, 20f, 120f, 20f, 120f, 80f, 20f, 80f)
++        val page = pattern()
++        val transform = CellExtractor.ExtractionTransform(360, 180, quad, null, 100, 60)
++        val expected = transform.render(page); quad.fill(0f)
++        samePixels(expected, transform.render(page))
++        assertTrue(CellExtractor.ExtractionTransform::class.java.declaredFields.all {
++            it.type.isPrimitive || it.type == FloatArray::class.java || it.type == IntArray::class.java
++        })
++    }
++
++    @Test fun holderCopiesInputCollectionsAndSharesOnlyNecessaryCellImages() {
++        val page = pattern()
++        val cell = CellExtractor.Cell(generic, 1, CellRect(20f, 20f, 120f, 80f),
++            ImageOps.crop(page, 20, 20, 120, 80))
++        val cells = arrayListOf(cell)
++        val recipes = hashMapOf(0 to CellExtractor.ExtractionTransform(360, 180, null,
++            intArrayOf(20, 20, 120, 80), 0, 0))
++        val result = CellExtractor.Extraction(cells, recipes)
++        cells.clear(); recipes.clear()
++        assertEquals(1, result.cells.size)
++        assertSame(cell, result.cells.single())
++        samePixels(cell.image, result.promotedDateImage(result.entries.single(), page, generic))
++        assertTrue(CellExtractor.Extraction::class.java.declaredFields.all {
++            it.type == List::class.java || it.type == Map::class.java
++        })
++    }
++
++    @Test(expected = UnsupportedOperationException::class)
++    fun holderEntryListCannotBeMutated() {
++        val result = CellExtractor.extractForRecognition(grid(), pattern(), dropEmptyBands = false)
++        (result.entries as MutableList<CellExtractor.Entry>).clear()
++    }
++
++    @Test(expected = IllegalArgumentException::class)
++    fun differentPageDimensionsAreRejected() {
++        val result = CellExtractor.extractForRecognition(grid(), pattern(), dropEmptyBands = false)
++        result.promotedDateImage(result.entries.first(), Gray.of(359, 180), generic)
++    }
++}
+diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallbackTest.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallbackTest.kt
+index 42d36dc..a781d49 100644
+--- a/app/src/test/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallbackTest.kt
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallbackTest.kt
+@@ -34,4 +34,35 @@ class WholeCellDateFallbackTest {
+         assertNull(result.canonical)
+         assertEquals("140506?2", result.raw)
+     }
++    @Test fun failedDigitAttemptsReachLineEngineAndRetainEvidence() {
++        var digitCalls = 0
++        var lineCalls = 0
++        val result = WholeCellDateFallback.readChain(Gray.of(100, 40),
++            { digitCalls++; "1450701" }, { lineCalls++; "۱۴۰۵/۰۷/۰۱" })
++        assertEquals(2, digitCalls)
++        assertEquals(1, lineCalls)
++        assertEquals("1405/07/01", result.canonical)
++        assertEquals(listOf("1450701", "1450701", "۱۴۰۵/۰۷/۰۱"), result.attempts)
++    }
++    @Test fun successfulDigitReadStillChecksAvailableLineEngine() {
++        val result = WholeCellDateFallback.readChain(Gray.of(100, 40),
++            { "14050701" }, { "1405/07/01" })
++        assertEquals("1405/07/01", result.canonical)
++    }
++    @Test fun unknownCharactersAndInvalidDatesCannotBeRepairedByDroppingThem() {
++        for (raw in listOf("?14050701", "1405/07/84", "1450701", "1405x07x01", "")) {
++            val result = WholeCellDateFallback.readChain(Gray.of(100,40), { "1450701" }, { raw })
++            assertNull(raw, result.canonical)
++            assertTrue(result.attempts.contains(raw))
++        }
++    }
++    @Test fun unavailableEnginesRemainEmptyWithoutInventingDate() {
++        assertNull(WholeCellDateFallback.readChain(Gray.of(100,40), null, null).canonical)
++        val lineOnly = WholeCellDateFallback.readChain(Gray.of(100,40), null, { "1405/07/01" })
++        assertEquals("1405/07/01", lineOnly.canonical)
++        val digitOnly = WholeCellDateFallback.readChain(Gray.of(100,40), { "1450701" }, null)
++        assertNull(digitOnly.canonical)
++        assertEquals("1450701", digitOnly.raw)
++    }
++
+ }
