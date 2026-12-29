@@ -12,5 +12,5 @@ print('::error title=native-regression::'+Path('native-output.log').read_text()[
 PY
  exit "$STATUS"
 fi
-adb shell run-as ir.atieh.formocr.debug cat files/regression94.json > regression94-results.json
+adb shell run-as ir.atieh.formocr.debug cat files/regression94.json > regression94-results.json || { echo "::error::Native output absent after successful gradle exit"; exit 1; }
 python3 tools/ocr94-regression/summarize.py

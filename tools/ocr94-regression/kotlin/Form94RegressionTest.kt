@@ -12,6 +12,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class Form94RegressionTest {
  @Test fun replayBothPhysicalFormsWithActualNativeEngines() {
+  check(org.opencv.android.OpenCVLoader.initLocal())
   val inst=InstrumentationRegistry.getInstrumentation()
   val assets=inst.context.assets
   val target=inst.targetContext

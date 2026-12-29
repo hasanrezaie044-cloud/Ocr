@@ -1,7 +1,7 @@
-diff --git aapp/build.gradle.kts bapp/build.gradle.kts
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
 index 911e9fd..2603c0c 100644
---- aapp/build.gradle.kts
-+++ bapp/build.gradle.kts
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
 @@ -13,8 +13,8 @@ android {
          applicationId = "ir.atieh.formocr"
          minSdk = 26
@@ -13,11 +13,11 @@ index 911e9fd..2603c0c 100644
  
          testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
          ndk {
-diff --git aapp/src/main/kotlin/ir/atieh/formocr/data/DateDisplayPolicy.kt bapp/src/main/kotlin/ir/atieh/formocr/data/DateDisplayPolicy.kt
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/data/DateDisplayPolicy.kt b/app/src/main/kotlin/ir/atieh/formocr/data/DateDisplayPolicy.kt
 new file mode 100644
 index 0000000..e2bd747
 --- /dev/null
-+++ bapp/src/main/kotlin/ir/atieh/formocr/data/DateDisplayPolicy.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/data/DateDisplayPolicy.kt
 @@ -0,0 +1,13 @@
 +package ir.atieh.formocr.data
 +import ir.atieh.formocr.pipeline.PersianText
@@ -32,10 +32,10 @@ index 0000000..e2bd747
 +  return if(match!=null && match.groupValues[1]==normAscii && valid==normAscii) normalized else raw
 + }
 +}
-diff --git aapp/src/main/kotlin/ir/atieh/formocr/data/Entities.kt bapp/src/main/kotlin/ir/atieh/formocr/data/Entities.kt
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/data/Entities.kt b/app/src/main/kotlin/ir/atieh/formocr/data/Entities.kt
 index c359de7..06b2679 100644
---- aapp/src/main/kotlin/ir/atieh/formocr/data/Entities.kt
-+++ bapp/src/main/kotlin/ir/atieh/formocr/data/Entities.kt
+--- a/app/src/main/kotlin/ir/atieh/formocr/data/Entities.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/data/Entities.kt
 @@ -127,8 +127,8 @@ data class Cell(
      val gridRowIndex: Int? = null
  ) {
@@ -47,10 +47,10 @@ index c359de7..06b2679 100644
      val needsReview: Boolean get() = uncertain && !wasCorrected
      val wasCorrected: Boolean get() = correctedText != null
  }
-diff --git aapp/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt bapp/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
 index d3eebe4..6e4a9c7 100644
---- aapp/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
-+++ bapp/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
 @@ -11,6 +11,9 @@ package ir.atieh.formocr.pipeline
   * by the neighbouring cells.
   */
@@ -105,10 +105,10 @@ index d3eebe4..6e4a9c7 100644
          AppLog.add("تاریخ ردیف $row: ${fallback.source}; attempts=${fallback.attempts}; result=${fallback.canonical ?: "نامشخص"}")
          val retry = DateBorderRetry.read(cell, fallback.canonical, originalThreeConflict) {
              DateSkeleton.decode(it, recognizer, singleChar)
-diff --git aapp/src/main/kotlin/ir/atieh/formocr/pipeline/DateGroupWitness.kt bapp/src/main/kotlin/ir/atieh/formocr/pipeline/DateGroupWitness.kt
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateGroupWitness.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateGroupWitness.kt
 index 70a3cd4..296be90 100644
---- aapp/src/main/kotlin/ir/atieh/formocr/pipeline/DateGroupWitness.kt
-+++ bapp/src/main/kotlin/ir/atieh/formocr/pipeline/DateGroupWitness.kt
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateGroupWitness.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateGroupWitness.kt
 @@ -17,6 +17,15 @@ internal object DateGroupWitness {
          val minimum = if (name == "day") 4 else 6
          return valid.firstOrNull()?.takeIf { attempts.size == 6 && valid.size >= minimum && valid.distinct().size == 1 }
@@ -134,10 +134,10 @@ index 70a3cd4..296be90 100644
          } catch (e: java.util.concurrent.CancellationException) { throw e }
          catch (e: Exception) { AppLog.add("date-group-unavailable type=${e.javaClass.simpleName}"); null }
          catch (e: LinkageError) { AppLog.add("date-group-native-unavailable"); null }
-diff --git aapp/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt bapp/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
 index ed1c147..a392dfb 100644
---- aapp/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
-+++ bapp/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
 @@ -440,6 +440,7 @@ object DateSkeleton {
          // ---- glyphs through both engines ------------------------------
          val digits = CharArray(10)
@@ -171,11 +171,11 @@ index ed1c147..a392dfb 100644
          if (binarySlots.isNotEmpty() && unsupportedOtherGlyph.isNotEmpty()) {
              AppLog.add("experimental binary candidate rejected: another glyph lacks second-engine evidence")
              return null
-diff --git aapp/src/main/kotlin/ir/atieh/formocr/pipeline/NumericLineWitness.kt bapp/src/main/kotlin/ir/atieh/formocr/pipeline/NumericLineWitness.kt
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericLineWitness.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericLineWitness.kt
 new file mode 100644
 index 0000000..9e22db3
 --- /dev/null
-+++ bapp/src/main/kotlin/ir/atieh/formocr/pipeline/NumericLineWitness.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericLineWitness.kt
 @@ -0,0 +1,39 @@
 +package ir.atieh.formocr.pipeline
 +import org.opencv.android.OpenCVLoader
@@ -216,11 +216,11 @@ index 0000000..9e22db3
 +  catch(e:LinkageError){null}
 + }
 +}
-diff --git aapp/src/main/kotlin/ir/atieh/formocr/pipeline/NumericReviewPolicy.kt bapp/src/main/kotlin/ir/atieh/formocr/pipeline/NumericReviewPolicy.kt
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericReviewPolicy.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericReviewPolicy.kt
 new file mode 100644
 index 0000000..5d40201
 --- /dev/null
-+++ bapp/src/main/kotlin/ir/atieh/formocr/pipeline/NumericReviewPolicy.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericReviewPolicy.kt
 @@ -0,0 +1,19 @@
 +package ir.atieh.formocr.pipeline
 +
@@ -241,10 +241,10 @@ index 0000000..5d40201
 +  return if(digits(baseline)!=witness)Decision(null,false,true) else Decision(baseline,false,false)
 + }
 +}
-diff --git aapp/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt bapp/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
 index a17f722..20a3fab 100644
---- aapp/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
-+++ bapp/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
 @@ -29,10 +29,10 @@ import ir.atieh.formocr.pipeline.layout.LayoutScorer
  class OcrEngine(context: Context) {
  
@@ -257,10 +257,10 @@ index a17f722..20a3fab 100644
      /**
       * A text model the user trained and promoted, or null.
       *
-diff --git aapp/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt bapp/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt
+diff --git a/app/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt b/app/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt
 index 1ac0083..6476c66 100644
---- aapp/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt
-+++ bapp/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt
+--- a/app/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt
++++ b/app/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt
 @@ -41,4 +41,26 @@ internal object WholeCellDateFallback {
              if (readLine != null) "line Tesseract after digit fallback" else "digit fallback; line engine unavailable")
      }
@@ -288,11 +288,11 @@ index 1ac0083..6476c66 100644
 +    }
 +
  }
-diff --git aapp/src/test/kotlin/ir/atieh/formocr/data/DateDisplayPolicyTest.kt bapp/src/test/kotlin/ir/atieh/formocr/data/DateDisplayPolicyTest.kt
+diff --git a/app/src/test/kotlin/ir/atieh/formocr/data/DateDisplayPolicyTest.kt b/app/src/test/kotlin/ir/atieh/formocr/data/DateDisplayPolicyTest.kt
 new file mode 100644
 index 0000000..be193a6
 --- /dev/null
-+++ bapp/src/test/kotlin/ir/atieh/formocr/data/DateDisplayPolicyTest.kt
++++ b/app/src/test/kotlin/ir/atieh/formocr/data/DateDisplayPolicyTest.kt
 @@ -0,0 +1,10 @@
 +package ir.atieh.formocr.data
 +import org.junit.Assert.*
@@ -304,11 +304,11 @@ index 0000000..be193a6
 + @Test fun numericColumnsUnchanged(){assertEquals("705",DateDisplayPolicy.text("km","75","705",true))}
 + @Test fun invalidDateNotHidden(){assertEquals("1405/99/16 [",DateDisplayPolicy.text("date","1405/99/16 [","1405/99/16",true))}
 +}
-diff --git aapp/src/test/kotlin/ir/atieh/formocr/pipeline/Review94PolicyTest.kt bapp/src/test/kotlin/ir/atieh/formocr/pipeline/Review94PolicyTest.kt
+diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/Review94PolicyTest.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/Review94PolicyTest.kt
 new file mode 100644
 index 0000000..b062013
 --- /dev/null
-+++ bapp/src/test/kotlin/ir/atieh/formocr/pipeline/Review94PolicyTest.kt
++++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/Review94PolicyTest.kt
 @@ -0,0 +1,17 @@
 +package ir.atieh.formocr.pipeline
 +import org.junit.Assert.*
