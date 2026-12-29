@@ -1,0 +1,66 @@
+{
+  "base": "delivered93",
+  "files": [
+    {
+      "path": "app/build.gradle.kts",
+      "before": "9f4d45f4c2a9a52d23016275b77910829c24296f2e6cafeb1df49ba5aa2505ea",
+      "after": "fe1c7f3a5a20b0e7414ea6beede9ef7e7f7629bed972f79308b43cdc78295f25"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/data/DateDisplayPolicy.kt",
+      "before": null,
+      "after": "9031374f71f48126cbf563264ef4104b380f02443bd696d6f504b24d947796be"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/data/Entities.kt",
+      "before": "5cf2e2ab57883b23be922136f3a05aab97bddcb756dafa3abc113585f748f1cc",
+      "after": "19efba91aa522462e8d92a25bc6fd61a35765222f53f0e212efcee440361e6d3"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt",
+      "before": "2e8cb3ae2751cce0d436e4e66e55275cdcf9ee30b12b1a541a77d70b02a5b085",
+      "after": "4013fde6ef8c2e24c3857cdae6067efb509f1cb8a12be331cceb7916981b9bf7"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/pipeline/DateGroupWitness.kt",
+      "before": "964d07bdb6c3c101e79593e0df403a6be5e1787b94aa9b0d44e73250efbcd44f",
+      "after": "2a73ecf1ce2c2f1b1b1208c19273dc89b1015836c7f8d407c57e06cf0e656e4b"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt",
+      "before": "895403871a875339ce84f4dbf13bc2240d167a5b38b59560aa8895bf2fc7cc29",
+      "after": "410c69ce2109f5ad07264c07383c522e4482e5c6b6ba5d6eb3380bba1a150cd0"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericLineWitness.kt",
+      "before": null,
+      "after": "95ed951e595983a9c4058d3ddc069005c60e98aee57ac31eecf3c2d97374c87f"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/pipeline/NumericReviewPolicy.kt",
+      "before": null,
+      "after": "33710bb6e41e6b92d3d1f495c4129b02c32c9dd9a9436c88bef6293552b0e44f"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt",
+      "before": "85da5a2abbc146c5dd224014067f197ce9c9494505e030a7bd18a3294b81a708",
+      "after": "a6ce2d6340f4461866a970ac43cf5c8f3a17c76505d33986a2535c625604a229"
+    },
+    {
+      "path": "app/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt",
+      "before": "4eacc938019cdf78a11c89914ac8e208b7b3db42ae69b19ea4d3465575bd04b4",
+      "after": "4e66bca3dede23542b9a6c774d0263bd5e14c373194cee9ee5aeda28a7e7c5ce"
+    },
+    {
+      "path": "app/src/test/kotlin/ir/atieh/formocr/data/DateDisplayPolicyTest.kt",
+      "before": null,
+      "after": "efdb2cf075703901b21e3f7689ec2903bb0bdbba66f60c9144517f5d43aacb07"
+    },
+    {
+      "path": "app/src/test/kotlin/ir/atieh/formocr/pipeline/Review94PolicyTest.kt",
+      "before": null,
+      "after": "2a4710af8e646dc36d8a5052d26a03d1c20ac829aa9e05f43b677b8273a66acc"
+    }
+  ],
+  "sha256": "f8ae06cb89b0582a031aadc84c4769061506bb2106c37c05dda5760c5e578124"
+}

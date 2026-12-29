@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+set +e
+gradle -p "$BUILD_SOURCE" --no-daemon --console=plain :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=ir.atieh.formocr.pipeline.Form94RegressionTest > native-output.log 2>&1
+STATUS=$?
+set -e
+tail -n 60 native-output.log
+if [ "$STATUS" -ne 0 ]; then
+ python3 - <<'PY'
+from pathlib import Path
+print('::error title=native-regression::'+Path('native-output.log').read_text()[-6000:].replace('%','%25').replace('\n','%0A').replace('\r','%0D'))
+PY
+ exit "$STATUS"
+fi
+adb shell run-as ir.atieh.formocr.debug cat files/regression94.json > regression94-results.json
+python3 tools/ocr94-regression/summarize.py

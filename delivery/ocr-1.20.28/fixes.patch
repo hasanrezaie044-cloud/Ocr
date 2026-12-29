@@ -1,0 +1,329 @@
+diff --git aapp/build.gradle.kts bapp/build.gradle.kts
+index 911e9fd..2603c0c 100644
+--- aapp/build.gradle.kts
++++ bapp/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "ir.atieh.formocr"
+         minSdk = 26
+         targetSdk = 35
+-        versionCode = 93
+-        versionName = "1.20.27"
++        versionCode = 94
++        versionName = "1.20.28"
+ 
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         ndk {
+diff --git aapp/src/main/kotlin/ir/atieh/formocr/data/DateDisplayPolicy.kt bapp/src/main/kotlin/ir/atieh/formocr/data/DateDisplayPolicy.kt
+new file mode 100644
+index 0000000..e2bd747
+--- /dev/null
++++ bapp/src/main/kotlin/ir/atieh/formocr/data/DateDisplayPolicy.kt
+@@ -0,0 +1,13 @@
++package ir.atieh.formocr.data
++import ir.atieh.formocr.pipeline.PersianText
++/** Canonical display only when raw explicitly names that same complete date. Never hides a conflict. */
++internal object DateDisplayPolicy {
++ fun text(column:String,raw:String,normalized:String,lowConfidence:Boolean):String {
++  if(column!="date" || !lowConfidence || raw.isBlank() || normalized.isBlank())return normalized
++  val rawAscii=PersianText.toAsciiDigits(raw.trim())
++  val normAscii=PersianText.toAsciiDigits(normalized.trim())
++  val match=Regex("""[\[\](){}]?\s*([0-9]{4}/[0-9]{2}/[0-9]{2})\s*[\[\](){}]?""").matchEntire(rawAscii)
++  val valid=PersianText.parseJalaliDate(normAscii)?.let {PersianText.toAsciiDigits(it)}
++  return if(match!=null && match.groupValues[1]==normAscii && valid==normAscii) normalized else raw
++ }
++}
+diff --git aapp/src/main/kotlin/ir/atieh/formocr/data/Entities.kt bapp/src/main/kotlin/ir/atieh/formocr/data/Entities.kt
+index c359de7..06b2679 100644
+--- aapp/src/main/kotlin/ir/atieh/formocr/data/Entities.kt
++++ bapp/src/main/kotlin/ir/atieh/formocr/data/Entities.kt
+@@ -127,8 +127,8 @@ data class Cell(
+     val gridRowIndex: Int? = null
+ ) {
+     /** The value that should be displayed and exported. */
+-    val effectiveText: String get() = correctedText ?: if(columnKey == "date" &&
+-        normalizedText.isNotBlank() && rawText.isNotBlank() && (ocrConfidence ?: confidence) < .7f) rawText else normalizedText
++    val effectiveText: String get() = correctedText ?: DateDisplayPolicy.text(columnKey,rawText,
++        normalizedText,(ocrConfidence ?: confidence)<.7f)
+     val needsReview: Boolean get() = uncertain && !wasCorrected
+     val wasCorrected: Boolean get() = correctedText != null
+ }
+diff --git aapp/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt bapp/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
+index d3eebe4..6e4a9c7 100644
+--- aapp/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
++++ bapp/src/main/kotlin/ir/atieh/formocr/pipeline/CellReaders.kt
+@@ -11,6 +11,9 @@ package ir.atieh.formocr.pipeline
+  * by the neighbouring cells.
+  */
+ class NumericReader(private val recognizer: DigitRecognizer) {
++    private var witnessEngine:TextEngine?=null
++    constructor(recognizer:DigitRecognizer,engine:TextEngine?):this(recognizer){witnessEngine=engine}
++
+ 
+     data class Result(
+         val value: FieldValue?,
+@@ -55,7 +58,7 @@ class NumericReader(private val recognizer: DigitRecognizer) {
+         val input = CellPreparer.toModelInput(cell)
+         val originalReading = input?.let { recognizer.recognize(it) }
+         // Hours only: keep km, other numeric columns and all date inputs unchanged.
+-        val clean = if (column.key == "hours") NumericBorderRules.clean(cell) else cell
++        val clean = if (column.key in setOf("hours","km")) NumericBorderRules.clean(cell) else cell
+         val cleanedReading = if (clean !== cell)
+             CellPreparer.toModelInput(clean)?.let { recognizer.recognize(it) } else null
+         val promoteCleaned = HoursCandidatePolicy.promote(originalReading, cleanedReading)
+@@ -66,7 +69,14 @@ class NumericReader(private val recognizer: DigitRecognizer) {
+         }
+         val selection = HoursCandidatePolicy.select(originalReading, cleanedReading, isolatedReading,
+             glyph?.supportsNine == true)
+-        val reading = selection.reading
++        val resizedReading = if(column.key in setOf("hours","km") && witnessEngine!=null)
++            CellPreparer.toModelInput(ImageOps.scaleToHeight(clean,64))?.let{recognizer.recognize(it)} else null
++        val detachedReading = if(column.key=="hours" && glyph!=null && !glyph.supportsNine && witnessEngine!=null)
++            CellPreparer.toModelInput(glyph.image)?.let{recognizer.recognize(it)} else isolatedReading
++        val numericWitness=if(column.key in setOf("hours","km")) NumericLineWitness.read(clean,witnessEngine) else null
++        val numericReview=NumericReviewPolicy.select(selection.reading,
++            listOf(originalReading,cleanedReading,resizedReading,detachedReading),numericWitness)
++        val reading = numericReview.reading
+         if(column.key == "hours") OcrInputEvidence.metadata("hours-$row-selection", mapOf(
+             "original" to originalReading.toString(), "cleaned" to cleanedReading.toString(),
+             "isolated" to isolatedReading.toString(), "geometry" to (glyph?.detail ?: "abstain"),
+@@ -84,6 +94,9 @@ class NumericReader(private val recognizer: DigitRecognizer) {
+             column = column, row = row, hasInk = true
+         )
+         val evidence = NumericReadingEvidence.apply(value, reading?.text, reading?.perCharConfidence)
++            ?.let{ if(numericReview.conflict || numericReview.changed) it.copy(uncertain=true,
++                raw=if(numericReview.conflict) originalReading?.text.orEmpty() else it.raw,
++                note=listOfNotNull(it.note,"independent numeric witness=$numericWitness; changed=${numericReview.changed}; conflict=${numericReview.conflict}; review required").joinToString("; ")) else it }
+         val reviewed = if (clean !== cell || selection.shapeCorroborated) evidence?.copy(uncertain = true,
+             note = listOfNotNull(evidence.note,
+                 "edge-rule challenger; original=${originalReading?.text.orEmpty()}; cleaned=${cleanedReading?.text.orEmpty()}; baselinePromoted=$promoteCleaned; isolated=${isolatedReading?.text.orEmpty()}; upperLoopRightTail=${glyph?.supportsNine}; shapeCorroborated=${selection.shapeCorroborated}; verify image").joinToString("; ")) else evidence
+@@ -251,7 +264,7 @@ class DateReader(
+                 engine.readLine(ImageOps.padWhite(ImageOps.resizeIfNeeded(bin, factor), 24))
+             }
+         }
+-        val fallback = WholeCellDateFallback.readChain(cell, digitRead, lineRead)
++        val fallback = WholeCellDateFallback.readVerifiedChain(cell, digitRead, lineRead)
+         AppLog.add("تاریخ ردیف $row: ${fallback.source}; attempts=${fallback.attempts}; result=${fallback.canonical ?: "نامشخص"}")
+         val retry = DateBorderRetry.read(cell, fallback.canonical, originalThreeConflict) {
+             DateSkeleton.decode(it, recognizer, singleChar)
+diff --git aapp/src/main/kotlin/ir/atieh/formocr/pipeline/DateGroupWitness.kt bapp/src/main/kotlin/ir/atieh/formocr/pipeline/DateGroupWitness.kt
+index 70a3cd4..296be90 100644
+--- aapp/src/main/kotlin/ir/atieh/formocr/pipeline/DateGroupWitness.kt
++++ bapp/src/main/kotlin/ir/atieh/formocr/pipeline/DateGroupWitness.kt
+@@ -17,6 +17,15 @@ internal object DateGroupWitness {
+         val minimum = if (name == "day") 4 else 6
+         return valid.firstOrNull()?.takeIf { attempts.size == 6 && valid.size >= minimum && valid.distinct().size == 1 }
+     }
++    /** One malformed/abstaining observation is not a contradictory complete year/month. */
++    fun supportedConsensus(name: String, attempts: List<String>): String? {
++        require(name in setOf("year", "month", "day"))
++        val length = if (name == "year") 4 else 2
++        val valid = attempts.map { PersianText.toAsciiDigits(it.trim()) }
++            .filter { it.length == length && it.all { c -> c in '0'..'9' } }
++        val minimum = if (name == "day") 4 else 5
++        return valid.firstOrNull()?.takeIf { attempts.size == 6 && valid.size >= minimum && valid.distinct().size == 1 }
++    }
+     fun read(name: String, gray: Gray, engine: TextEngine?): String? {
+         if (engine == null) return null
+         return try {
+@@ -38,7 +47,7 @@ internal object DateGroupWitness {
+                     } finally { resized.release() }
+                 }
+             } finally { source.release() }
+-            consensus(name,attempts)
++            supportedConsensus(name,attempts)
+         } catch (e: java.util.concurrent.CancellationException) { throw e }
+         catch (e: Exception) { AppLog.add("date-group-unavailable type=${e.javaClass.simpleName}"); null }
+         catch (e: LinkageError) { AppLog.add("date-group-native-unavailable"); null }
+diff --git aapp/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt bapp/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
+index ed1c147..a392dfb 100644
+--- aapp/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
++++ bapp/src/main/kotlin/ir/atieh/formocr/pipeline/DateSkeleton.kt
+@@ -440,6 +440,7 @@ object DateSkeleton {
+         // ---- glyphs through both engines ------------------------------
+         val digits = CharArray(10)
+         val uncertainSlots = ArrayList<Int>()
++        val unresolved = mutableSetOf<Int>()
+                 val unsupportedOtherGlyph = mutableSetOf<Int>()
+         val binarySlots = mutableSetOf<Int>()
+         val trace = StringBuilder()
+@@ -480,7 +481,11 @@ object DateSkeleton {
+                     OcrInputEvidence.glyph(pos, crnn.digit, observedTess, alternate.digit, decision?.digit)
+                     if (decision == null) {
+                         AppLog.add("تاریخ: ساختار ۴-۲-۲ موجود است ولی شاهد رقم در جایگاه $pos کافی نیست؛ CRNN=${crnn.digit ?: "-"}، Tesseract=${observedTess ?: "-"}، تأیید=${alternate.digit ?: "-"}")
+-                        return null
++                        unresolved.add(pos)
++                        uncertainSlots.add(digitSlot(pos))
++                        digits[pos++] = '?'
++                        trace.append('?')
++                        continue
+                     }
+                     if (decision.flagged) uncertainSlots.add(digitSlot(pos))
+                     digits[pos++] = decision.digit
+@@ -510,9 +515,11 @@ object DateSkeleton {
+                 val changed = changes.single()
+                 digits[changed] = witness[changed-range.first]
+                 unsupportedOtherGlyph.remove(changed)
++                unresolved.remove(changed)
+                 trace.append(" group-confirmed-").append(name)
+             }
+         }
++        if (unresolved.isNotEmpty()) return null
+         if (binarySlots.isNotEmpty() && unsupportedOtherGlyph.isNotEmpty()) {
+             AppLog.add("experimental binary candidate rejected: another glyph lacks second-engine evidence")
+             return null
+diff --git aapp/src/main/kotlin/ir/atieh/formocr/pipeline/NumericLineWitness.kt bapp/src/main/kotlin/ir/atieh/formocr/pipeline/NumericLineWitness.kt
+new file mode 100644
+index 0000000..9e22db3
+--- /dev/null
++++ bapp/src/main/kotlin/ir/atieh/formocr/pipeline/NumericLineWitness.kt
+@@ -0,0 +1,39 @@
++package ir.atieh.formocr.pipeline
++import org.opencv.android.OpenCVLoader
++import org.opencv.core.CvType
++import org.opencv.core.Mat
++import org.opencv.core.Size
++import org.opencv.imgproc.Imgproc
++
++internal object NumericLineWitness {
++ private val ready by lazy{OpenCVLoader.initLocal()}
++ fun consensus(attempts:List<String>):String? {
++  if(attempts.size!=6)return null
++  val text=attempts.map{PersianText.toAsciiDigits(it.trim())}
++  return text.first().takeIf{Regex("[0-9]{1,8}").matches(it) && text.all{v->v==it}}
++ }
++ fun read(gray:Gray,engine:TextEngine?):String? {
++  if(engine==null)return null
++  return try {
++   check(ready)
++   val source=Mat(gray.h,gray.w,CvType.CV_8UC1)
++   val attempts=ArrayList<String>()
++   try {
++    source.put(0,0,gray.data)
++    for(h in listOf(32,48,64)) {
++     val w=maxOf(1,Math.rint(gray.w.toDouble()*h/gray.h).toInt())
++     val scaled=Mat()
++     try {
++      Imgproc.resize(source,scaled,Size(w.toDouble(),h.toDouble()),0.0,0.0,Imgproc.INTER_LINEAR)
++      val b=ByteArray(w*h);check(scaled.get(0,0,b)==b.size)
++      for(mode in listOf(TextEngine.PSM_SINGLE_LINE,TextEngine.PSM_RAW_LINE))
++       attempts.add(engine.readDateGroup(Gray(w,h,b),mode).orEmpty())
++     } finally {scaled.release()}
++    }
++   } finally {source.release()}
++   consensus(attempts)
++  }catch(e:java.util.concurrent.CancellationException){throw e}
++  catch(e:Exception){AppLog.add("numeric-witness-abstain type=${e.javaClass.simpleName}");null}
++  catch(e:LinkageError){null}
++ }
++}
+diff --git aapp/src/main/kotlin/ir/atieh/formocr/pipeline/NumericReviewPolicy.kt bapp/src/main/kotlin/ir/atieh/formocr/pipeline/NumericReviewPolicy.kt
+new file mode 100644
+index 0000000..5d40201
+--- /dev/null
++++ bapp/src/main/kotlin/ir/atieh/formocr/pipeline/NumericReviewPolicy.kt
+@@ -0,0 +1,19 @@
++package ir.atieh.formocr.pipeline
++
++/** Never pick a conflicting numeric candidate merely for its higher mean posterior. */
++internal object NumericReviewPolicy {
++ data class Decision(val reading:DigitRecognizer.Reading?,val changed:Boolean,val conflict:Boolean)
++ private fun digits(r:DigitRecognizer.Reading?)=r?.text?.let{PersianText.toAsciiDigits(it)}
++ fun select(baseline:DigitRecognizer.Reading?, alternatives:List<DigitRecognizer.Reading?>,
++            witness:String?):Decision {
++  if(witness==null || !Regex("[0-9]{1,8}").matches(witness))return Decision(baseline,false,false)
++  fun usable(r:DigitRecognizer.Reading?)=r!=null && r.confidence.isFinite() &&
++      r.confidence in 0f..1f && r.perCharConfidence.size==r.text.length &&
++      r.perCharConfidence.all{it.isFinite() && it in .50f..1f}
++  val agreed=(listOf(baseline)+alternatives).filter{digits(it)==witness && usable(it)}
++      .maxByOrNull{it!!.confidence}
++  if(agreed!=null)return Decision(agreed,digits(agreed)!=digits(baseline),false)
++  // Keep disagreement auditable, but do not export an unsupported numeric guess.
++  return if(digits(baseline)!=witness)Decision(null,false,true) else Decision(baseline,false,false)
++ }
++}
+diff --git aapp/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt bapp/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
+index a17f722..20a3fab 100644
+--- aapp/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
++++ bapp/src/main/kotlin/ir/atieh/formocr/pipeline/OcrEngine.kt
+@@ -29,10 +29,10 @@ import ir.atieh.formocr.pipeline.layout.LayoutScorer
+ class OcrEngine(context: Context) {
+ 
+     private val recognizer = DigitRecognizer(context)
+-    private val numericReader = NumericReader(recognizer)
+     private val tessdataDir: String? = installTraineddata(context)
+     private val textEngine: TextEngine? = tessdataDir?.let { TextEngine.open(it, "fas") }
+     private val singleCharEngine: TextEngine? = tessdataDir?.let { TextEngine.openSingleChar(it, "fas") }
++    private val numericReader = NumericReader(recognizer,singleCharEngine)
+     /**
+      * A text model the user trained and promoted, or null.
+      *
+diff --git aapp/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt bapp/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt
+index 1ac0083..6476c66 100644
+--- aapp/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt
++++ bapp/src/main/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallback.kt
+@@ -41,4 +41,26 @@ internal object WholeCellDateFallback {
+             if (readLine != null) "line Tesseract after digit fallback" else "digit fallback; line engine unavailable")
+     }
+ 
++    /** Production path: an isolated valid CRNN string cannot suppress the line witness. */
++    fun readVerifiedChain(cell: Gray, recognize: ((Gray) -> String?)?, readLine: (() -> String?)?): ChainResult {
++        val first=recognize?.invoke(cell).orEmpty()
++        val second=recognize?.invoke(ImageOps.resizeIfNeeded(cell,2.0)).orEmpty()
++        val line=readLine?.invoke().orEmpty().trim()
++        val a=canonical(first); val b=canonical(second); val c=lineCanonical(line)
++        val observed=listOfNotNull(a,b,c).distinct()
++        val accepted=if(observed.size != 1) null else when {
++            c!=null -> c
++            a!=null && a==b -> a
++            else -> null
++        }
++        val source=when {
++            observed.size>1 -> "conflicting complete date witnesses"
++            accepted==null -> "insufficient date corroboration"
++            c!=null -> "line date corroboration"
++            else -> "two date model preparations agree; review required"
++        }
++        return ChainResult(line.ifEmpty { second.ifEmpty { first } },accepted,
++            listOf(first,second)+if(readLine!=null)listOf(line)else emptyList(),source)
++    }
++
+ }
+diff --git aapp/src/test/kotlin/ir/atieh/formocr/data/DateDisplayPolicyTest.kt bapp/src/test/kotlin/ir/atieh/formocr/data/DateDisplayPolicyTest.kt
+new file mode 100644
+index 0000000..be193a6
+--- /dev/null
++++ bapp/src/test/kotlin/ir/atieh/formocr/data/DateDisplayPolicyTest.kt
+@@ -0,0 +1,10 @@
++package ir.atieh.formocr.data
++import org.junit.Assert.*
++import org.junit.Test
++class DateDisplayPolicyTest {
++ @Test fun boundaryBracketDoesNotLeakWhenRawAndCanonicalAgree(){assertEquals("1405/08/16",DateDisplayPolicy.text("date","۱۴۰۵/۰۸/۱۶ [","1405/08/16",true))}
++ @Test fun mismatchKeepsRawEvidence(){assertEquals("1405/08/12",DateDisplayPolicy.text("date","1405/08/12","1405/08/13",true))}
++ @Test fun unknownsAreNotDiscarded(){assertEquals("1405/08/?16",DateDisplayPolicy.text("date","1405/08/?16","1405/08/16",true))}
++ @Test fun numericColumnsUnchanged(){assertEquals("705",DateDisplayPolicy.text("km","75","705",true))}
++ @Test fun invalidDateNotHidden(){assertEquals("1405/99/16 [",DateDisplayPolicy.text("date","1405/99/16 [","1405/99/16",true))}
++}
+diff --git aapp/src/test/kotlin/ir/atieh/formocr/pipeline/Review94PolicyTest.kt bapp/src/test/kotlin/ir/atieh/formocr/pipeline/Review94PolicyTest.kt
+new file mode 100644
+index 0000000..b062013
+--- /dev/null
++++ bapp/src/test/kotlin/ir/atieh/formocr/pipeline/Review94PolicyTest.kt
+@@ -0,0 +1,17 @@
++package ir.atieh.formocr.pipeline
++import org.junit.Assert.*
++import org.junit.Test
++class Review94PolicyTest {
++ private fun r(s:String,c:Float)=DigitRecognizer.Reading(s,c,FloatArray(s.length){c})
++ @Test fun cleanedLowerConfidenceRequiresIndependentAgreement(){val d=NumericReviewPolicy.select(r("88",.75f),listOf(r("8",.699f)),"8");assertEquals("8",d.reading?.text);assertTrue(d.changed)}
++ @Test fun noWitnessDoesNotPromote(){assertEquals("88",NumericReviewPolicy.select(r("88",.75f),listOf(r("8",.699f)),null).reading?.text)}
++ @Test fun unsupportedConflictAbstains(){val d=NumericReviewPolicy.select(r("75",.8f),emptyList(),"705");assertNull(d.reading);assertTrue(d.conflict)}
++ @Test fun weakAlternativeNotSelected(){assertNull(NumericReviewPolicy.select(r("88",.75f),listOf(r("8",.49f)),"8").reading)}
++ @Test fun numericContradictionNeverVotedAway(){assertNull(NumericLineWitness.consensus(listOf("120","120","120","120","120","130")))}
++ @Test fun malformedNumericNoTrimming(){assertNull(NumericLineWitness.consensus(List(6){"1?20"}))}
++ @Test fun fiveWholeYearsAndOneAbstention(){assertEquals("1404",DateGroupWitness.supportedConsensus("year",listOf("1404","1404","140","1404","1404","1404")))}
++ @Test fun conflictingWholeYearAbstains(){assertNull(DateGroupWitness.supportedConsensus("year",List(5){"1404"}+"1401"))}
++ @Test fun loneValidDateIsNotEnough(){val cell=Gray.of(20,20);var n=0;val d=WholeCellDateFallback.readVerifiedChain(cell,{if(n++==0)"14040707"else"140407007"},{"?"});assertNull(d.canonical)}
++ @Test fun dateEngineConflictAbstains(){val d=WholeCellDateFallback.readVerifiedChain(Gray.of(20,20),{"14040707"},{"1404/02/07"});assertNull(d.canonical)}
++ @Test fun agreeingCompleteDateEvidenceAccepted(){assertEquals("1404/02/07",WholeCellDateFallback.readVerifiedChain(Gray.of(20,20),{"14040207"},{"1404/02/07"}).canonical)}
++}
