@@ -8,7 +8,7 @@ for p in files:
  suite=ET.parse(p).getroot()
  for k in counts:counts[k]+=int(suite.get(k,0))
  for fail in suite.iter('failure'):
-  text=p.name+': '+fail.get('message','')
+  text=p.name+': '+fail.get('message','')+' '+(fail.text or '')[:3000]
   print('::error title=JUnit failure::'+text[:4000].replace('%','%25').replace('\n','%0A').replace('\r','%0D'))
 Path('build-evidence/tests.json').write_text(json.dumps(counts,indent=2))
 print('::notice title=Real Gradle JUnit results::'+json.dumps(counts))

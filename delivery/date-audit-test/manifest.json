@@ -74,7 +74,7 @@
     {
       "path": "app/src/test/kotlin/ir/atieh/formocr/pipeline/PromotedDateImageSourceTest.kt",
       "before": null,
-      "after": "7b73f85293be7f9ecbdf27b0b2d9e622eabf04e46174f1a0207e1525f15e34bd"
+      "after": "7f28f2523af3fd29b6da429da9ec1813205227afda551275858cadd4c5371c7a"
     },
     {
       "path": "app/src/test/kotlin/ir/atieh/formocr/pipeline/WholeCellDateFallbackTest.kt",
@@ -82,7 +82,7 @@
       "after": "74cda22998cf8b1cb21514baf5478761a3159fa07fb6b21a74530082189aa94f"
     }
   ],
-  "patchSha256": "42ff7142d046fb6e972911c08008898cf80897b4a661e87cff1176307d764fe2",
+  "patchSha256": "81affde6fa6958b7e6abfdfb4d3825919a0cc202f2ae148061f01d091293f879",
   "scope": "Exact working app sources, inherited baseline plus locally tested date fixes; not delivered93",
   "packaging": {
     "applicationId": "ir.atieh.formocr.dateaudit",
@@ -383,7 +383,7 @@
     "app/src/test/kotlin/ir/atieh/formocr/pipeline/WorkFormRowIdentityTest.kt": "e8a52fbd2fa3243e4221920519e7fa1eb51539950fb470fb8f859bfe5b96d725",
     "app/src/test/kotlin/ir/atieh/formocr/pipeline/DateFallbackRegressionTest.kt": "ec70f42022705d58fa8aae3dae742b10d61a868c9b45723d4fe20a5ca2f32970",
     "app/src/test/kotlin/ir/atieh/formocr/pipeline/PrintedDateAuditTest.kt": "bde0b583c78f2b567a07e492e67e4db252f0b6207a64fd2680b1fc86371cb45d",
-    "app/src/test/kotlin/ir/atieh/formocr/pipeline/PromotedDateImageSourceTest.kt": "7b73f85293be7f9ecbdf27b0b2d9e622eabf04e46174f1a0207e1525f15e34bd",
+    "app/src/test/kotlin/ir/atieh/formocr/pipeline/PromotedDateImageSourceTest.kt": "7f28f2523af3fd29b6da429da9ec1813205227afda551275858cadd4c5371c7a",
     "app/src/test/kotlin/ir/atieh/formocr/pipeline/layout/LayoutFeaturesTest.kt": "e291c5472653da9455802c70ab0b9e69b3db4e417e23a08e2b9309dc54f51da8",
     "app/src/test/kotlin/ir/atieh/formocr/pipeline/training/DatasetBuilderTest.kt": "3cf0b6ea05b55005c5bdeb8787bafac7762a2534c1833056019bb6dcbbd8ad01",
     "app/src/test/kotlin/ir/atieh/formocr/pipeline/training/JsonTest.kt": "571ff984be5aa5a3155a097f969c7fa66c052ae39e550e2629510bbd84f8a9da",

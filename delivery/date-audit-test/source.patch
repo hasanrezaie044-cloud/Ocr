@@ -959,10 +959,10 @@ index 0000000..c3e2db9
 +}
 diff --git a/app/src/test/kotlin/ir/atieh/formocr/pipeline/PromotedDateImageSourceTest.kt b/app/src/test/kotlin/ir/atieh/formocr/pipeline/PromotedDateImageSourceTest.kt
 new file mode 100644
-index 0000000..de1ca7b
+index 0000000..2ff76f7
 --- /dev/null
 +++ b/app/src/test/kotlin/ir/atieh/formocr/pipeline/PromotedDateImageSourceTest.kt
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,194 @@
 +package ir.atieh.formocr.pipeline
 +
 +import org.junit.Assert.assertArrayEquals
@@ -972,6 +972,22 @@ index 0000000..de1ca7b
 +import org.junit.Test
 +
 +class PromotedDateImageSourceTest {
++    // Compose adds static $stable metadata. Schema/retention contracts concern
++    // instance fields; static compiler metadata does not add a captured page.
++    private fun instanceFields(type: Class<*>) = type.declaredFields.filterNot {
++        it.isSynthetic || java.lang.reflect.Modifier.isStatic(it.modifiers)
++    }
++
++    private class MetadataFixture(val capturedPage: Gray) {
++        companion object { @JvmField val compilerLikeStatic: Int = 1 }
++    }
++
++    @Test fun instanceSchemaExcludesStaticMetadataButStillDetectsCapturedPages() {
++        val fields = instanceFields(MetadataFixture::class.java)
++        assertEquals(listOf("capturedPage"), fields.map { it.name })
++        assertEquals(Gray::class.java, fields.single().type)
++    }
++
 +    private val generic = TableColumn.generic(0)
 +    private fun grid(columns: List<TableColumn> = listOf(generic), sloped: Boolean = false) =
 +        FormGridDetector.Grid(
@@ -1006,7 +1022,7 @@ index 0000000..de1ca7b
 +        assertEquals(0, listOf(cell).indexOf(equal)); assertTrue(listOf(cell).contains(equal))
 +        assertEquals("found", mapOf(cell to "found")[equal])
 +        assertEquals(setOf("column", "row", "rect", "image"),
-+            CellExtractor.Cell::class.java.declaredFields.filterNot { it.isSynthetic }.map { it.name }.toSet())
++            instanceFields(CellExtractor.Cell::class.java).map { it.name }.toSet())
 +    }
 +
 +    @Test fun replayPreservesSlopesAndOriginalPixelsWithoutMutatingSources() {
@@ -1107,7 +1123,7 @@ index 0000000..de1ca7b
 +        val transform = CellExtractor.ExtractionTransform(360, 180, quad, null, 100, 60)
 +        val expected = transform.render(page); quad.fill(0f)
 +        samePixels(expected, transform.render(page))
-+        assertTrue(CellExtractor.ExtractionTransform::class.java.declaredFields.all {
++        assertTrue(instanceFields(CellExtractor.ExtractionTransform::class.java).all {
 +            it.type.isPrimitive || it.type == FloatArray::class.java || it.type == IntArray::class.java
 +        })
 +    }
@@ -1124,7 +1140,7 @@ index 0000000..de1ca7b
 +        assertEquals(1, result.cells.size)
 +        assertSame(cell, result.cells.single())
 +        samePixels(cell.image, result.promotedDateImage(result.entries.single(), page, generic))
-+        assertTrue(CellExtractor.Extraction::class.java.declaredFields.all {
++        assertTrue(instanceFields(CellExtractor.Extraction::class.java).all {
 +            it.type == List::class.java || it.type == Map::class.java
 +        })
 +    }

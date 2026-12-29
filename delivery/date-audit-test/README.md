@@ -21,3 +21,10 @@ The first real Android compile found an inherited unresolved KmCropGuard referen
 Its exact a89e62d committed implementation is restored in the isolated build only;
 the local deletion is preserved. This additional source is pinned in buildSupport.
 No new KM policy is designed or inferred, and Android tests will be rerun.
+
+## Real Gradle test portability fix
+The second build compiled main/instrumentation code and ran 649 real JUnit tests.
+Two inherited schema-reflection assertions mistakenly included Compose's static
+$stable field. Instance schema checks now exclude static/synthetic metadata while
+still checking every real field. A new control ensures captured Gray fields cannot
+be hidden by the filter. No production extraction/geometry code changed.
